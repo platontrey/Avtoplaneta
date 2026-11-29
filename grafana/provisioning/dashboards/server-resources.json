@@ -441,6 +441,209 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 58 },
+      "id": 200,
+      "title": "🌡️ Температура оборудования (CPU и NVMe)",
+      "type": "row"
+    },
+    {
+      "id": 15,
+      "title": "CPU Socket 0 (Package)",
+      "type": "stat",
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 59 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 1,
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 65 },
+              { "color": "red", "value": 80 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"] },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "expr": "node_hwmon_temp_celsius{chip=\"platform_coretemp_0\",sensor=\"temp1\"}",
+          "legendFormat": "Socket 0",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "CPU Socket 1 (Package)",
+      "type": "stat",
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 59 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 1,
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 65 },
+              { "color": "red", "value": 80 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"] },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "expr": "node_hwmon_temp_celsius{chip=\"platform_coretemp_1\",sensor=\"temp1\"}",
+          "legendFormat": "Socket 1",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "title": "NVMe SSD (Composite)",
+      "type": "stat",
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 59 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 1,
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 55 },
+              { "color": "red", "value": 70 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"] },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "expr": "node_hwmon_temp_celsius{chip=\"nvme_nvme0\",sensor=\"temp1\"}",
+          "legendFormat": "NVMe",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "title": "Макс. температура ядра CPU",
+      "type": "stat",
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 59 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 1,
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 65 },
+              { "color": "red", "value": 80 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"] },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "expr": "max(node_hwmon_temp_celsius{chip=~\"platform_coretemp_.*\"})",
+          "legendFormat": "Max Core",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "title": "Динамика температур (°C)",
+      "type": "timeseries",
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 65 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 1,
+          "color": { "mode": "palette-classic" },
+          "custom": { "lineWidth": 2, "fillOpacity": 10 }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": { "mode": "multi" },
+        "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "right" }
+      },
+      "targets": [
+        {
+          "expr": "node_hwmon_temp_celsius{chip=\"platform_coretemp_0\",sensor=\"temp1\"}",
+          "legendFormat": "CPU Socket 0 (Package)",
+          "refId": "A"
+        },
+        {
+          "expr": "node_hwmon_temp_celsius{chip=\"platform_coretemp_1\",sensor=\"temp1\"}",
+          "legendFormat": "CPU Socket 1 (Package)",
+          "refId": "B"
+        },
+        {
+          "expr": "max(node_hwmon_temp_celsius{chip=\"platform_coretemp_0\",sensor!=\"temp1\"})",
+          "legendFormat": "CPU Socket 0 (Макс. ядро)",
+          "refId": "C"
+        },
+        {
+          "expr": "max(node_hwmon_temp_celsius{chip=\"platform_coretemp_1\",sensor!=\"temp1\"})",
+          "legendFormat": "CPU Socket 1 (Макс. ядро)",
+          "refId": "D"
+        },
+        {
+          "expr": "node_hwmon_temp_celsius{chip=\"nvme_nvme0\",sensor=\"temp1\"}",
+          "legendFormat": "NVMe Composite (Sensor 1)",
+          "refId": "E"
+        },
+        {
+          "expr": "node_hwmon_temp_celsius{chip=\"nvme_nvme0\",sensor=\"temp3\"}",
+          "legendFormat": "NVMe Sensor 2",
+          "refId": "F"
+        }
+      ]
     }
   ],
   "refresh": "10s",
@@ -452,5 +655,5 @@
   "timezone": "browser",
   "title": "Ресурсы сервера",
   "uid": "server-resources",
-  "version": 3
+  "version": 4
 }

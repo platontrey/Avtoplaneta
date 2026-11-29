@@ -234,7 +234,7 @@ services:
       - "traefik.http.routers.orders-lan.priority=200"
       - "traefik.http.routers.orders-lan.entrypoints=websecure"
       - "traefik.http.routers.orders-lan.tls=true"
-      - "traefik.http.routers.orders-lan.middlewares=compress-res@file"
+      - "traefik.http.routers.orders-lan.middlewares=compress-res@file,auth-forward@file"
       - "traefik.http.routers.orders-lan.service=orders"
     environment:
       - NODE_ENV=production
@@ -341,7 +341,7 @@ services:
       - "traefik.http.routers.messaging-lan.rule=(Host(`192.168.1.108`) || Host(`83.172.6.190`)) && (PathPrefix(`/api/messaging`) || PathPrefix(`/api/v1/messaging`))"
       - "traefik.http.routers.messaging-lan.entrypoints=websecure"
       - "traefik.http.routers.messaging-lan.tls=true"
-      - "traefik.http.routers.messaging-lan.middlewares=compress-res@file"
+      - "traefik.http.routers.messaging-lan.middlewares=compress-res@file,auth-forward@file"
       - "traefik.http.routers.messaging-lan.service=messaging"
     environment:
       - NODE_ENV=production
@@ -455,7 +455,7 @@ services:
     environment:
       - discovery.type=single-node
       - xpack.security.enabled=false
-      - ES_JAVA_OPTS=-Xms2g -Xmx2g
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
       interval: 30s
@@ -526,6 +526,10 @@ services:
     privileged: true
     networks:
       - avtoplaneta_network
+    command:
+      - '--docker_only=true'
+      - '--housekeeping_interval=15s'
+      - '--disable_metrics=advtcp,cpu_topology,cpuset,disk,diskIO,hugetlb,memory_numa,network,oom_event,percpu,process,referenced_memory,resctrl,sched,tcp,udp'
     volumes:
       - /:/rootfs:ro
       - /var/run:/var/run:ro
