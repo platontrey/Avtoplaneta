@@ -35,7 +35,15 @@ func BuildElasticsearchQuery(params domain.InventoryQueryParams) map[string]inte
 
 	filter = append(filter, buildQueryFilters(params)...)
 
-	boolQuery := map[string]interface{}{}
+	boolQuery := map[string]interface{}{
+		"must_not": []map[string]interface{}{
+			{
+				"exists": map[string]interface{}{
+					"field": "to_delete_at",
+				},
+			},
+		},
+	}
 	if len(must) > 0 {
 		boolQuery["must"] = must
 	}

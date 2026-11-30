@@ -1,14 +1,18 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
+	"avtoplaneta/pkg/authcontext"
 	"avtoplaneta/pkg/logger"
 	"parts-service/internal/catalog"
+	"parts-service/internal/domain"
 	"parts-service/internal/service"
 )
 
@@ -29,6 +33,10 @@ func (h *Handler) PreviewDefectReportHandler(c *gin.Context) {
 
 	prepared, err := h.defectReports.Preview(c.Request.Context(), report)
 	if err != nil {
+		if errors.Is(err, domain.ErrValidation) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		slog.ErrorContext(c.Request.Context(), "PreviewDefectReport failed", logger.Err(err))
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Сервис дефектных ведомостей временно недоступен"})
 		return
@@ -51,15 +59,20 @@ func (h *Handler) CreateDefectReportHandler(c *gin.Context) {
 		return
 	}
 
-	userIDStr := c.GetHeader("X-User-ID")
-	if userIDStr != "" {
-		_, _ = fmt.Sscanf(userIDStr, "%d", &defectReportData.SellerID)
-	}
-	defectReportData.SellerName = c.GetHeader("X-User-Name")
-
-	if defectReportData.SellerName == "" {
-		defectReportData.SellerName = "System"
+	if user, ok := authcontext.FromRequest(c.Request); ok {
+		defectReportData.SellerID = user.ID
+		sellerName := strings.TrimSpace(user.Name)
+		if sellerName == "" {
+			sellerName = strings.TrimSpace(user.Email)
+		}
+		if sellerName == "" {
+			sellerName = "System"
+		}
+		defectReportData.SellerName = sellerName
+	} else {
+		// Не позволяем неаутентифицированному клиенту подменять seller_id / seller_name через тело JSON.
 		defectReportData.SellerID = 1
+		defectReportData.SellerName = "System"
 	}
 
 	if defectReportData.IdempotencyKey == "" {
@@ -72,6 +85,10 @@ func (h *Handler) CreateDefectReportHandler(c *gin.Context) {
 
 	createdParts, err := h.defectReports.Create(c.Request.Context(), &defectReportData, true)
 	if err != nil {
+		if errors.Is(err, domain.ErrValidation) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		slog.ErrorContext(c.Request.Context(), "Failed to process defect report", logger.Err(err))
 		if service.DefectReportUnavailable(err) {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Сервис дефектных ведомостей временно недоступен"})

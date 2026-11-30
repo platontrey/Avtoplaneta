@@ -183,11 +183,11 @@ func applyBulkOperations(builder squirrel.UpdateBuilder, ops *partsv1.BulkFieldO
 	if ops.Price != nil {
 		switch ops.Price.Mode {
 		case partsv1.PriceOperationMode_PRICE_OPERATION_MODE_PERCENT:
-			builder = builder.Set("price", squirrel.Expr("ROUND((price * (1.0 + ? / 100.0))::numeric, 2)::double precision", ops.Price.Value))
+			builder = builder.Set("price", squirrel.Expr("GREATEST(0.0, ROUND((price * (1.0 + ? / 100.0))::numeric, 2)::double precision)", ops.Price.Value))
 		case partsv1.PriceOperationMode_PRICE_OPERATION_MODE_OFFSET:
 			builder = builder.Set("price", squirrel.Expr("GREATEST(0.0, price + ?)", ops.Price.Value))
 		default:
-			builder = builder.Set("price", ops.Price.Value)
+			builder = builder.Set("price", squirrel.Expr("GREATEST(0.0, ?)", ops.Price.Value))
 		}
 	}
 	if ops.Name != nil {

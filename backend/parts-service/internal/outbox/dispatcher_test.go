@@ -40,6 +40,10 @@ func (m *MockRepository) FindAll(ctx context.Context) ([]domain.Part, error) {
 	args := m.Called(ctx)
 	return args.Get(0).([]domain.Part), args.Error(1)
 }
+func (m *MockRepository) FindVisibleForReindex(ctx context.Context) ([]domain.Part, error) {
+	args := m.Called(ctx)
+	return args.Get(0).([]domain.Part), args.Error(1)
+}
 func (m *MockRepository) Update(ctx context.Context, id int64, updates map[string]interface{}) error {
 	return m.Called(ctx, id, updates).Error(0)
 }
@@ -62,6 +66,13 @@ func (m *MockRepository) MarkForDeletion(ctx context.Context, id int64, deleteAt
 func (m *MockRepository) DeleteExpiredParts(ctx context.Context, before time.Time) error {
 	return m.Called(ctx, before).Error(0)
 }
+func (m *MockRepository) DeleteExpiredPartsWithPhotos(ctx context.Context, before time.Time) ([]domain.StringArray, error) {
+	args := m.Called(ctx, before)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).([]domain.StringArray), args.Error(1)
+}
 func (m *MockRepository) GetStatistics(ctx context.Context) (domain.InventoryStatistics, error) {
 	args := m.Called(ctx)
 	return args.Get(0).(domain.InventoryStatistics), args.Error(1)
@@ -69,6 +80,9 @@ func (m *MockRepository) GetStatistics(ctx context.Context) (domain.InventorySta
 func (m *MockRepository) InventoryVersion(ctx context.Context) (string, error) {
 	args := m.Called(ctx)
 	return args.String(0), args.Error(1)
+}
+func (m *MockRepository) GetEarningsVersion(ctx context.Context) (string, error) {
+	return "0", nil
 }
 func (m *MockRepository) RenameSeller(ctx context.Context, sellerID int64, name string) ([]domain.Part, error) {
 	args := m.Called(ctx, sellerID, name)
@@ -107,6 +121,12 @@ func (m *MockRepository) GetTotalEarnings(ctx context.Context) (float64, error) 
 }
 func (m *MockRepository) UpdateTotalEarnings(ctx context.Context, amount float64) error {
 	return m.Called(ctx, amount).Error(0)
+}
+func (m *MockRepository) UpdateTotalEarningsForOrder(ctx context.Context, orderID int64, delta float64) (float64, bool, error) {
+	return 0, true, nil
+}
+func (m *MockRepository) ReverseOrderEarnings(ctx context.Context, orderID int64) (float64, bool, error) {
+	return 0, false, nil
 }
 func (m *MockRepository) UpdatePartPhotos(ctx context.Context, id int64, photos domain.StringArray) error {
 	return m.Called(ctx, id, photos).Error(0)
@@ -314,6 +334,47 @@ func TestDispatcher_ProcessEvent_SoldPart_DeletesFromES(t *testing.T) {
 	mockRepo.On("FindByID", mock.Anything, int64(303)).Return(soldPart, nil)
 	mockES.On("DeletePartFromIndex", mock.Anything, int64(303)).Return(nil)
 	mockRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(30)).Return(nil)
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
+
+	err := dispatcher.Start(ctx)
+	assert.NoError(t, err)
+
+	mockRepo.AssertExpectations(t)
+	mockES.AssertExpectations(t)
+}
+
+func TestDispatcher_ProcessEvent_MarkedForDeletionPart_DeletesFromES(t *testing.T) {
+	mockRepo := new(MockRepository)
+	mockES := new(MockESClient)
+
+	dispatcher := NewDispatcher(nil, mockRepo, mockES, nil)
+	dispatcher.pollInterval = 10 * time.Millisecond
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+
+	deleteAt := time.Now().Add(14 * 24 * time.Hour)
+	markedPart := &domain.Part{
+		PartCore: domain.PartCore{
+			ID:         304,
+			Name:       "Отмеченный бампер",
+			Quantity:   2,
+			ToDeleteAt: &deleteAt,
+		},
+	}
+
+	event := sqlc.OutboxEvent{
+		ID:            31,
+		AggregateType: "part",
+		AggregateID:   304,
+		EventType:     constants.EventPartUpdated,
+		Status:        "pending",
+	}
+
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
+	mockRepo.On("FindByID", mock.Anything, int64(304)).Return(markedPart, nil)
+	mockES.On("DeletePartFromIndex", mock.Anything, int64(304)).Return(nil)
+	mockRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(31)).Return(nil)
 	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
 
 	err := dispatcher.Start(ctx)

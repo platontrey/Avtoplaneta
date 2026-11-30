@@ -36,6 +36,10 @@ func (m *MockPartRepository) FindByID(ctx context.Context, id int64) (*domain.Pa
 	return args.Get(0).(*domain.Part), args.Error(1)
 }
 
+func (m *MockPartRepository) FindVisibleForReindex(ctx context.Context) ([]domain.Part, error) {
+	return m.FindAll(ctx)
+}
+
 func (m *MockPartRepository) FindAll(ctx context.Context) ([]domain.Part, error) {
 	args := m.Called(ctx)
 	return args.Get(0).([]domain.Part), args.Error(1)
@@ -87,6 +91,22 @@ func (m *MockPartRepository) IncreaseQuantity(ctx context.Context, id int64, amo
 func (m *MockPartRepository) MarkForDeletion(ctx context.Context, id int64, deleteAt time.Time) error {
 	args := m.Called(ctx, id, deleteAt)
 	return args.Error(0)
+}
+
+func (m *MockPartRepository) DeleteExpiredPartsWithPhotos(ctx context.Context, before time.Time) ([]domain.StringArray, error) {
+	return nil, m.DeleteExpiredParts(ctx, before)
+}
+
+func (m *MockPartRepository) GetEarningsVersion(context.Context) (string, error) {
+	return "0", nil
+}
+
+func (m *MockPartRepository) UpdateTotalEarningsForOrder(context.Context, int64, float64) (float64, bool, error) {
+	return 0, true, nil
+}
+
+func (m *MockPartRepository) ReverseOrderEarnings(context.Context, int64) (float64, bool, error) {
+	return 0, false, nil
 }
 
 func (m *MockPartRepository) DeleteExpiredParts(ctx context.Context, before time.Time) error {

@@ -13,8 +13,8 @@ const BulkDeleteByIDs = `-- name: BulkDeleteByIDs :exec
 DELETE FROM parts WHERE id = ANY($1::bigint[])
 `
 
-func (q *Queries) BulkDeleteByIDs(ctx context.Context, dollar_1 []int64) error {
-	_, err := q.db.Exec(ctx, BulkDeleteByIDs, dollar_1)
+func (q *Queries) BulkDeleteByIDs(ctx context.Context, ids []int64) error {
+	_, err := q.db.Exec(ctx, BulkDeleteByIDs, ids)
 	return err
 }
 
@@ -23,11 +23,11 @@ UPDATE parts
 SET
     price = CASE
         WHEN $1::boolean AND $2::text = 'percent'
-            THEN ROUND((price * (1.0 + $3::float8 / 100.0))::numeric, 2)::double precision
+            THEN GREATEST(0.0, ROUND((price * (1.0 + $3::float8 / 100.0))::numeric, 2)::double precision)
         WHEN $1::boolean AND $2::text = 'offset'
             THEN GREATEST(0.0, price + $3::float8)
         WHEN $1::boolean AND $2::text = 'set'
-            THEN $3::float8
+            THEN GREATEST(0.0, $3::float8)
         ELSE price
     END,
     name = CASE WHEN $4::boolean THEN $5::text ELSE name END,

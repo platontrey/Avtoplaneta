@@ -115,7 +115,10 @@ func GetMonthlySalesGRPC(ctx context.Context) ([]domain.MonthlySales, error) {
 			slog.WarnContext(ctx, "orders-service is unavailable via gRPC")
 			return nil, errGRPCNotInitialized()
 		}
-		return nil, nil
+		slog.WarnContext(ctx, "Failed to fetch monthly sales via gRPC",
+			slog.String("code", st.Code().String()),
+			slog.String("message", st.Message()))
+		return nil, err
 	}
 
 	sales := make([]domain.MonthlySales, len(resp.Entries))

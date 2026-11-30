@@ -7,6 +7,7 @@ import (
 
 var (
 	ErrOrderAlreadyCompleted   = errors.New("order is already completed")
+	ErrOrderCancelled          = errors.New("order is cancelled")
 	ErrOrderEmpty              = errors.New("order has no items to complete")
 	ErrInvalidStatusTransition = errors.New("invalid order status transition")
 )
@@ -37,10 +38,18 @@ func (o *Order) IsCompleted() bool {
 	return o.Status == OrderStatusCompleted || o.Status == OrderStatusGreen || o.AutoDeleted
 }
 
+// IsCancelled возвращает true, если заказ отменён
+func (o *Order) IsCancelled() bool {
+	return o.Status == OrderStatusCancelled || o.Status == "Отменен" || o.Status == "Возврат"
+}
+
 // CanTransitionTo проверяет допустимость перехода заказа в целевой статус
 func (o *Order) CanTransitionTo(targetStatus string) error {
 	if o.IsCompleted() {
 		return ErrOrderAlreadyCompleted
+	}
+	if o.IsCancelled() {
+		return ErrOrderCancelled
 	}
 
 	switch targetStatus {
@@ -56,6 +65,9 @@ func (o *Order) CanTransitionTo(targetStatus string) error {
 func (o *Order) CanBeCompleted() error {
 	if o.IsCompleted() {
 		return ErrOrderAlreadyCompleted
+	}
+	if o.IsCancelled() {
+		return ErrOrderCancelled
 	}
 	if len(o.Items) == 0 && o.PartID <= 0 {
 		return ErrOrderEmpty

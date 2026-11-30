@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 
 	"avtoplaneta/pkg/logger"
 	"parts-service/internal/domain"
@@ -116,6 +117,10 @@ func (h *Handler) AddPartHandler(c *gin.Context) {
 	ctx := c.Request.Context()
 	createdPart, err := h.inventoryService.AddPart(ctx, &part)
 	if err != nil {
+		if errors.Is(err, domain.ErrValidation) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		slog.ErrorContext(ctx, "AddPart failed", logger.Err(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось добавить запчасть"})
 		return
@@ -143,6 +148,10 @@ func (h *Handler) DuplicatePartHandler(c *gin.Context) {
 	ctx := c.Request.Context()
 	duplicatedPart, err := h.inventoryService.DuplicatePart(ctx, partID)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, domain.ErrPartNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Запчасть не найдена"})
+			return
+		}
 		slog.ErrorContext(ctx, "DuplicatePart failed", logger.Err(err), slog.Int64("part_id", partID))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось продублировать часть"})
 		return
@@ -175,6 +184,14 @@ func (h *Handler) UpdatePartHandler(c *gin.Context) {
 
 	ctx := c.Request.Context()
 	if err := h.inventoryService.UpdatePart(ctx, partID, updateData); err != nil {
+		if errors.Is(err, domain.ErrValidation) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, domain.ErrPartNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Запчасть не найдена"})
+			return
+		}
 		slog.ErrorContext(ctx, "UpdatePart failed", slog.Int64("part_id", partID), logger.Err(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось обновить часть"})
 		return
@@ -196,18 +213,23 @@ func (h *Handler) DeletePartHandler(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
+	part, _ := h.inventoryService.GetPartByID(ctx, partID)
+	partName := "Unknown"
+	if part != nil && part.Name != "" {
+		partName = part.Name
+	}
+
 	if err := h.inventoryService.DeletePart(ctx, partID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, domain.ErrPartNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Запчасть не найдена"})
+			return
+		}
 		slog.ErrorContext(ctx, "DeletePart failed", slog.Int64("part_id", partID), logger.Err(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось удалить часть"})
 		return
 	}
 
 	// Логируем удаление запчасти
-	part, _ := h.inventoryService.GetPartByID(ctx, partID)
-	partName := "Unknown"
-	if part != nil {
-		partName = part.Name
-	}
 	h.logUserActivity(c, "delete_part", "part", fmt.Sprintf("Deleted part: %s (ID: %d)", partName, partID), &partID)
 
 	c.JSON(http.StatusOK, gin.H{"message": "Запчасть удалена успешно"})
@@ -224,6 +246,10 @@ func (h *Handler) MarkPartForDeletionHandler(c *gin.Context) {
 
 	ctx := c.Request.Context()
 	if err := h.inventoryService.MarkPartForDeletion(ctx, partID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, domain.ErrPartNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Запчасть не найдена"})
+			return
+		}
 		slog.ErrorContext(ctx, "MarkPartForDeletion failed", slog.Int64("part_id", partID), logger.Err(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось отметить часть для удаления"})
 		return

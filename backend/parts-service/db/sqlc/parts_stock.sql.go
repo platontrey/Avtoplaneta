@@ -11,10 +11,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const DecreasePartQuantity = `-- name: DecreasePartQuantity :exec
+const DecreasePartQuantity = `-- name: DecreasePartQuantity :execrows
 UPDATE parts
-SET quantity = CASE WHEN quantity - $1::integer <= 0 THEN -1 ELSE quantity - $1::integer END
+SET quantity = CASE
+        WHEN quantity - $1::integer <= 0 THEN -1
+        ELSE quantity - $1::integer
+    END,
+    updated_at = NOW()
 WHERE id = $2
+  AND deleted_at IS NULL
+  AND to_delete_at IS NULL
+  AND quantity >= $1::integer
 `
 
 type DecreasePartQuantityParams struct {
@@ -22,9 +29,12 @@ type DecreasePartQuantityParams struct {
 	ID     int64 `json:"id"`
 }
 
-func (q *Queries) DecreasePartQuantity(ctx context.Context, arg DecreasePartQuantityParams) error {
-	_, err := q.db.Exec(ctx, DecreasePartQuantity, arg.Amount, arg.ID)
-	return err
+func (q *Queries) DecreasePartQuantity(ctx context.Context, arg DecreasePartQuantityParams) (int64, error) {
+	result, err := q.db.Exec(ctx, DecreasePartQuantity, arg.Amount, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const GetInventoryVersion = `-- name: GetInventoryVersion :one
@@ -45,10 +55,40 @@ func (q *Queries) GetInventoryVersion(ctx context.Context) (GetInventoryVersionR
 	return i, err
 }
 
-const IncreasePartQuantity = `-- name: IncreasePartQuantity :exec
+const GetPartStockState = `-- name: GetPartStockState :one
+SELECT id, quantity, to_delete_at, deleted_at
+FROM parts
+WHERE id = $1
+`
+
+type GetPartStockStateRow struct {
+	ID         int64              `json:"id"`
+	Quantity   int32              `json:"quantity"`
+	ToDeleteAt pgtype.Timestamptz `json:"to_delete_at"`
+	DeletedAt  pgtype.Timestamptz `json:"deleted_at"`
+}
+
+func (q *Queries) GetPartStockState(ctx context.Context, id int64) (GetPartStockStateRow, error) {
+	row := q.db.QueryRow(ctx, GetPartStockState, id)
+	var i GetPartStockStateRow
+	err := row.Scan(
+		&i.ID,
+		&i.Quantity,
+		&i.ToDeleteAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const IncreasePartQuantity = `-- name: IncreasePartQuantity :execrows
 UPDATE parts
-SET quantity = CASE WHEN quantity = -1 THEN $1::integer ELSE quantity + $1::integer END
+SET quantity = CASE
+        WHEN quantity = -1 THEN $1::integer
+        ELSE quantity + $1::integer
+    END,
+    updated_at = NOW()
 WHERE id = $2
+  AND deleted_at IS NULL
 `
 
 type IncreasePartQuantityParams struct {
@@ -56,9 +96,12 @@ type IncreasePartQuantityParams struct {
 	ID     int64 `json:"id"`
 }
 
-func (q *Queries) IncreasePartQuantity(ctx context.Context, arg IncreasePartQuantityParams) error {
-	_, err := q.db.Exec(ctx, IncreasePartQuantity, arg.Amount, arg.ID)
-	return err
+func (q *Queries) IncreasePartQuantity(ctx context.Context, arg IncreasePartQuantityParams) (int64, error) {
+	result, err := q.db.Exec(ctx, IncreasePartQuantity, arg.Amount, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const RecordStockOperation = `-- name: RecordStockOperation :execrows

@@ -39,8 +39,10 @@ type InventoryService interface {
 	UpdatePart(ctx context.Context, id int64, updates map[string]interface{}) error                       // Обновляет существующую запчасть
 	DeletePart(ctx context.Context, id int64) error                                                          // Удаляет запчасть
 	MarkPartForDeletion(ctx context.Context, id int64) error                                                 // Отмечает запчасть для отложенного удаления
+	CleanupExpiredParts(ctx context.Context, before time.Time) error                                         // Удаляет просроченные позиции и их фото
 	GetStatistics(ctx context.Context) (domain.InventoryStatistics, error)                                   // Получает статистику по инвентарю
 	InventoryVersion(ctx context.Context) (string, error)                                                    // Отпечаток состояния склада для условных запросов
+	StatisticsVersion(ctx context.Context) (string, error)                                                   // Отпечаток состояния статистики (склад + выручка)
 	RenameSeller(ctx context.Context, sellerID int64, name string) ([]domain.Part, error)                   // Приводит копию имени продавца в строках к справочнику
 	PartsForExport(ctx context.Context) ([]domain.Part, error)                                              // Запчасти для выгрузки прайс-листа
 
@@ -71,7 +73,10 @@ type InventoryService interface {
 	IncreasePartQuantity(ctx context.Context, id int64, amount int, operationID string) error
 
 	// UpdateEarnings Обновление общего заработка
+	GetTotalEarnings(ctx context.Context) (float64, error)
 	UpdateEarnings(ctx context.Context, amount float64) error
+	UpdateEarningsForOrder(ctx context.Context, orderID int64, amount float64) error
+	ReverseEarningsForOrder(ctx context.Context, orderID int64) error
 	ReindexAllParts(ctx context.Context) error
 	SetMonthlySalesProvider(fn func(ctx context.Context) ([]domain.MonthlySales, error))
 }
@@ -93,6 +98,7 @@ func NewInventoryService(repo repository.PartRepository, es search.Elasticsearch
 	// Инициализация Redis клиента с настройками для IPv4
 	rdb := redis.NewClient(&redis.Options{
 		Addr:         config.RedisURL,
+		Password:     config.RedisPassword,
 		Network:      "tcp", // Явно указываем TCP для IPv4
 		DialTimeout:  5 * time.Second,
 		ReadTimeout:  3 * time.Second,
@@ -169,9 +175,9 @@ func (s *inventoryService) PartsForExport(ctx context.Context) ([]domain.Part, e
 	return s.repo.GetPartsForXML(ctx)
 }
 
-// ReindexAllParts переиндексирует все запчасти в Elasticsearch
+// ReindexAllParts переиндексирует все видимые запчасти в Elasticsearch.
 func (s *inventoryService) ReindexAllParts(ctx context.Context) error {
-	parts, err := s.repo.FindAll(ctx)
+	parts, err := s.repo.FindVisibleForReindex(ctx)
 	if err != nil {
 		return fmt.Errorf("не удалось получить запчасти: %w", err)
 	}

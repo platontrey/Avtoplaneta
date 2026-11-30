@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -65,6 +67,14 @@ func (m *MockInventoryService) MarkPartForDeletion(ctx context.Context, id int64
 func (m *MockInventoryService) GetStatistics(ctx context.Context) (domain.InventoryStatistics, error) {
 	args := m.Called(ctx)
 	return args.Get(0).(domain.InventoryStatistics), args.Error(1)
+}
+
+func (m *MockInventoryService) CleanupExpiredParts(context.Context, time.Time) error {
+	return nil
+}
+
+func (m *MockInventoryService) StatisticsVersion(ctx context.Context) (string, error) {
+	return m.InventoryVersion(ctx)
 }
 
 func (m *MockInventoryService) InventoryVersion(context.Context) (string, error) {
@@ -168,6 +178,18 @@ func (m *MockInventoryService) DecreasePartQuantity(ctx context.Context, id int6
 func (m *MockInventoryService) IncreasePartQuantity(ctx context.Context, id int64, amount int, operationID string) error {
 	args := m.Called(ctx, id, amount, operationID)
 	return args.Error(0)
+}
+
+func (m *MockInventoryService) GetTotalEarnings(context.Context) (float64, error) {
+	return 0, nil
+}
+
+func (m *MockInventoryService) UpdateEarningsForOrder(ctx context.Context, _ int64, amount float64) error {
+	return m.UpdateEarnings(ctx, amount)
+}
+
+func (m *MockInventoryService) ReverseEarningsForOrder(context.Context, int64) error {
+	return nil
 }
 
 func (m *MockInventoryService) UpdateEarnings(ctx context.Context, amount float64) error {

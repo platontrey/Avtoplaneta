@@ -1,49 +1,114 @@
 package domain
 
 import (
-	"errors"
+	"fmt"
+	"math"
 	"strconv"
+	"strings"
 )
 
 // ValidatePart выполняет валидацию данных запчасти
 func ValidatePart(part *Part) error {
+	if part == nil {
+		return NewDomainError(ErrValidation, "данные запчасти не заданы")
+	}
 	if len(part.Name) > 255 {
-		return errors.New("название слишком длинное")
+		return NewDomainError(ErrValidation, "название слишком длинное")
 	}
 	if len(part.Description) > 1000 {
-		return errors.New("описание слишком длинное")
+		return NewDomainError(ErrValidation, "описание слишком длинное")
 	}
 	if part.Quantity < 0 {
-		return errors.New("количество должно быть не менее 0")
+		return NewDomainError(ErrValidation, "количество должно быть не менее 0")
 	}
-	if part.Price < 0 {
-		return errors.New("цена не может быть отрицательной")
+	if math.IsNaN(part.Price) || math.IsInf(part.Price, 0) || part.Price < 0 {
+		return NewDomainError(ErrValidation, "цена не может быть отрицательной")
 	}
 	return nil
 }
 
 func normalizeQuantity(value interface{}) (interface{}, error) {
-	qty, ok := value.(float64)
-	if !ok {
-		return value, nil
+	switch v := value.(type) {
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v != math.Trunc(v) {
+			return nil, NewDomainError(ErrValidation, "количество должно быть целым числом")
+		}
+		intQty := int(v)
+		if intQty < 0 {
+			return nil, NewDomainError(ErrValidation, "количество должно быть не менее 0")
+		}
+		return intQty, nil
+	case int:
+		if v < 0 {
+			return nil, NewDomainError(ErrValidation, "количество должно быть не менее 0")
+		}
+		return v, nil
+	case int32:
+		if v < 0 {
+			return nil, NewDomainError(ErrValidation, "количество должно быть не менее 0")
+		}
+		return int(v), nil
+	case int64:
+		if v < 0 {
+			return nil, NewDomainError(ErrValidation, "количество должно быть не менее 0")
+		}
+		return int(v), nil
+	case string:
+		trimmed := strings.TrimSpace(v)
+		parsed, err := strconv.Atoi(trimmed)
+		if err != nil {
+			return nil, NewDomainError(ErrValidation, "неверный формат количества")
+		}
+		if parsed < 0 {
+			return nil, NewDomainError(ErrValidation, "количество должно быть не менее 0")
+		}
+		return parsed, nil
+	default:
+		return nil, NewDomainError(ErrValidation, "неверный формат количества")
 	}
-	intQty := int(qty)
-	if intQty < 0 {
-		return nil, errors.New("количество должно быть не менее 0")
-	}
-	return intQty, nil
 }
 
 func normalizePrice(value interface{}) (interface{}, error) {
-	price, ok := value.(string)
-	if !ok {
-		return value, nil
+	var parsed float64
+	switch v := value.(type) {
+	case float64:
+		parsed = v
+	case float32:
+		parsed = float64(v)
+	case int:
+		parsed = float64(v)
+	case int32:
+		parsed = float64(v)
+	case int64:
+		parsed = float64(v)
+	case string:
+		p, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		if err != nil {
+			return nil, NewDomainError(ErrValidation, "неверный формат цены")
+		}
+		parsed = p
+	default:
+		return nil, NewDomainError(ErrValidation, "неверный формат цены")
 	}
-	parsedPrice, err := strconv.ParseFloat(price, 64)
-	if err != nil {
-		return nil, errors.New("неверный формат цены")
+	if math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed < 0 {
+		return nil, NewDomainError(ErrValidation, "цена не может быть отрицательной")
 	}
-	return parsedPrice, nil
+	return parsed, nil
+}
+
+func normalizeStatus(value interface{}) (bool, error) {
+	switch v := value.(type) {
+	case bool:
+		return v, nil
+	case string:
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "true", "1", "active", "yes", "on":
+			return true, nil
+		case "false", "0", "inactive", "no", "off":
+			return false, nil
+		}
+	}
+	return false, NewDomainError(ErrValidation, "неверный формат статуса")
 }
 
 func normalizePhotos(value interface{}) interface{} {
@@ -82,24 +147,42 @@ func ProcessPartUpdates(updates map[string]interface{}, part *Part) (map[string]
 	processedUpdates := make(map[string]interface{})
 	for key, value := range updates {
 		switch key {
+		case "name":
+			if str, ok := value.(string); ok {
+				if len(str) > 255 {
+					return nil, NewDomainError(ErrValidation, "название слишком длинное")
+				}
+				processedUpdates[key] = str
+			} else {
+				processedUpdates[key] = value
+			}
+		case "description":
+			if str, ok := value.(string); ok {
+				if len(str) > 1000 {
+					return nil, NewDomainError(ErrValidation, "описание слишком длинное")
+				}
+				processedUpdates[key] = str
+			} else {
+				processedUpdates[key] = value
+			}
 		case "quantity":
 			val, err := normalizeQuantity(value)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("quantity: %w", err)
 			}
 			processedUpdates[key] = val
 		case "price":
 			val, err := normalizePrice(value)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("price: %w", err)
 			}
 			processedUpdates[key] = val
 		case "status":
-			if status, ok := value.(bool); ok {
-				processedUpdates[key] = status
-			} else {
-				processedUpdates[key] = value
+			status, err := normalizeStatus(value)
+			if err != nil {
+				return nil, err
 			}
+			processedUpdates[key] = status
 		case "photo":
 			if photos, ok := resolveSinglePhoto(value, part, updates); ok {
 				processedUpdates["photos"] = photos

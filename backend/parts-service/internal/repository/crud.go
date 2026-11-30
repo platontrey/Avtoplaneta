@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"avtoplaneta/pkg/constants"
 	"parts-service/db/sqlc"
 	"parts-service/internal/domain"
 )
@@ -208,7 +209,7 @@ func (r *partRepository) Create(ctx context.Context, part *domain.Part) error {
 		Profile:            part.Profile,
 		TireQuantity:       part.TireQuantity,
 		Drilling:           part.Drilling,
-		Offset:             part.Offset,
+		TireOffset:         part.Offset,
 		CenterHoleDiameter: part.CenterHoleDiameter,
 		TireModel:          part.TireModel,
 	})
@@ -257,6 +258,18 @@ func (r *partRepository) FindAll(ctx context.Context) ([]domain.Part, error) {
 	return res, nil
 }
 
+func (r *partRepository) FindVisibleForReindex(ctx context.Context) ([]domain.Part, error) {
+	parts, err := r.queries.GetVisiblePartsForReindex(ctx)
+	if err != nil {
+		return nil, err
+	}
+	res := make([]domain.Part, len(parts))
+	for i, p := range parts {
+		res[i] = *sqlcPartToDomain(p)
+	}
+	return res, nil
+}
+
 func (r *partRepository) Update(ctx context.Context, id int64, updates map[string]interface{}) error {
 	if len(updates) == 0 {
 		return nil
@@ -283,8 +296,12 @@ func (r *partRepository) Update(ctx context.Context, id int64, updates map[strin
 	}
 	defer tx.Rollback(ctx)
 
-	if _, err := tx.Exec(ctx, sqlStr, args...); err != nil {
+	res, err := tx.Exec(ctx, sqlStr, args...)
+	if err != nil {
 		return err
+	}
+	if res.RowsAffected() == 0 {
+		return fmt.Errorf("part %d not found: %w", id, pgx.ErrNoRows)
 	}
 
 	qtx := r.queries.WithTx(tx)
@@ -359,7 +376,7 @@ func (r *partRepository) CreateBatch(ctx context.Context, parts []domain.Part) (
 			Profile:            part.Profile,
 			TireQuantity:       part.TireQuantity,
 			Drilling:           part.Drilling,
-			Offset:             part.Offset,
+			TireOffset:         part.Offset,
 			CenterHoleDiameter: part.CenterHoleDiameter,
 			TireModel:          part.TireModel,
 		}
@@ -418,6 +435,10 @@ func (r *partRepository) CreateBatch(ctx context.Context, parts []domain.Part) (
 }
 
 func (r *partRepository) DecreaseQuantity(ctx context.Context, id int64, amount int, operationID string) error {
+	if amount <= 0 {
+		return fmt.Errorf("invalid decrease amount %d for part %d: %w", amount, id, domain.ErrInvalidStockAmount)
+	}
+
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -444,11 +465,25 @@ func (r *partRepository) DecreaseQuantity(ctx context.Context, id int64, amount 
 		}
 	}
 
-	if err := q.DecreasePartQuantity(ctx, sqlc.DecreasePartQuantityParams{
+	affected, err := q.DecreasePartQuantity(ctx, sqlc.DecreasePartQuantityParams{
 		ID:     id,
 		Amount: int32(amount),
-	}); err != nil {
-		return err
+	})
+	if err != nil {
+		return fmt.Errorf("failed to decrease part %d quantity: %w", id, err)
+	}
+	if affected == 0 {
+		state, stateErr := q.GetPartStockState(ctx, id)
+		if errors.Is(stateErr, pgx.ErrNoRows) || (stateErr == nil && state.DeletedAt.Valid) {
+			return fmt.Errorf("part %d not found for decrease: %w", id, domain.ErrPartNotFound)
+		}
+		if stateErr == nil && state.ToDeleteAt.Valid {
+			return fmt.Errorf("part %d is marked for deletion: %w", id, domain.ErrPartMarkedForDeletion)
+		}
+		if stateErr == nil && state.Quantity == constants.PartQuantitySold {
+			return fmt.Errorf("part %d is already sold: %w", id, domain.ErrPartAlreadySold)
+		}
+		return fmt.Errorf("insufficient stock for part %d (requested %d): %w", id, amount, domain.ErrInsufficientQuantity)
 	}
 
 	payload, err := json.Marshal(map[string]interface{}{"id": id, "amount": amount, "operation": "decrease"})
@@ -469,6 +504,10 @@ func (r *partRepository) DecreaseQuantity(ctx context.Context, id int64, amount 
 }
 
 func (r *partRepository) IncreaseQuantity(ctx context.Context, id int64, amount int, operationID string) error {
+	if amount <= 0 {
+		return fmt.Errorf("invalid increase amount %d for part %d: %w", amount, id, domain.ErrInvalidStockAmount)
+	}
+
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -495,11 +534,15 @@ func (r *partRepository) IncreaseQuantity(ctx context.Context, id int64, amount 
 		}
 	}
 
-	if err := q.IncreasePartQuantity(ctx, sqlc.IncreasePartQuantityParams{
+	affected, err := q.IncreasePartQuantity(ctx, sqlc.IncreasePartQuantityParams{
 		ID:     id,
 		Amount: int32(amount),
-	}); err != nil {
-		return err
+	})
+	if err != nil {
+		return fmt.Errorf("failed to increase part %d quantity: %w", id, err)
+	}
+	if affected == 0 {
+		return fmt.Errorf("part %d not found for increase: %w", id, domain.ErrPartNotFound)
 	}
 
 	payload, err := json.Marshal(map[string]interface{}{"id": id, "amount": amount, "operation": "increase"})
@@ -527,8 +570,12 @@ func (r *partRepository) Delete(ctx context.Context, id int64) error {
 	defer tx.Rollback(ctx)
 
 	qtx := r.queries.WithTx(tx)
-	if err := qtx.DeletePart(ctx, id); err != nil {
+	affected, err := qtx.DeletePart(ctx, id)
+	if err != nil {
 		return err
+	}
+	if affected == 0 {
+		return fmt.Errorf("part %d not found for delete: %w", id, pgx.ErrNoRows)
 	}
 
 	_, err = qtx.CreateOutboxEvent(ctx, sqlc.CreateOutboxEventParams{

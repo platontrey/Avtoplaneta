@@ -184,8 +184,11 @@ func (s *ordersService) GetCustomer(ctx context.Context, id int64) (*domain.Cust
 
 	var totalSpent float64
 	var lastOrderAt *time.Time
-	for _, o := range orders {
-		totalSpent += o.TotalAmount
+	for i := range orders {
+		o := orders[i]
+		if !o.IsCancelled() {
+			totalSpent += o.TotalAmount
+		}
 		if lastOrderAt == nil || o.CreatedAt.After(*lastOrderAt) {
 			t := o.CreatedAt
 			lastOrderAt = &t

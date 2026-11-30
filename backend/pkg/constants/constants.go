@@ -72,6 +72,7 @@ const (
 	EventOrderCreated     = "order_created"
 	EventOrderDeleted     = "order_deleted"
 	EventOrderCompleted   = "order_completed"
+	EventOrderCancelled   = "order_cancelled"
 	EventOrderItemAdded   = "order_item_added"
 	EventOrderItemUpdated = "order_item_updated"
 	EventOrderItemDeleted = "order_item_deleted"

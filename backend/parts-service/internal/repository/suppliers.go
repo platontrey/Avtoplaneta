@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -15,18 +16,30 @@ import (
 
 // ─── Supplier operations ────────────────────────────────────────────────────
 
-func (r *partRepository) DeleteZeroQuantityPartsWithIDs(ctx context.Context, supplierCode string) ([]int64, error) {
+func decodeZeroQtyPhotos(raw []byte) domain.StringArray {
+	if len(raw) == 0 {
+		return nil
+	}
+	var photos domain.StringArray
+	if err := json.Unmarshal(raw, &photos); err != nil {
+		return nil
+	}
+	return photos
+}
+
+func (r *partRepository) DeleteZeroQuantityPartsWithPhotos(ctx context.Context, supplierCode string) ([]int64, []domain.StringArray, error) {
 	supplierCode = strings.TrimSpace(supplierCode)
-	slog.InfoContext(ctx, "Repository: DeleteZeroQuantityPartsWithIDs", slog.String("supplier_code", supplierCode))
+	slog.InfoContext(ctx, "Repository: DeleteZeroQuantityPartsWithPhotos", slog.String("supplier_code", supplierCode))
 
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to begin tx for delete zero-quantity parts: %w", err)
+		return nil, nil, fmt.Errorf("failed to begin tx for delete zero-quantity parts: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
 	qtx := r.queries.WithTx(tx)
 	var deletedIDs []int64
+	var photosList []domain.StringArray
 
 	if strings.HasPrefix(supplierCode, "car:") {
 		raw := strings.TrimPrefix(supplierCode, "car:")
@@ -34,33 +47,57 @@ func (r *partRepository) DeleteZeroQuantityPartsWithIDs(ctx context.Context, sup
 		for len(parts) < 4 {
 			parts = append(parts, "")
 		}
-		deletedIDs, err = qtx.DeleteZeroQuantityPartsByCar(ctx, sqlc.DeleteZeroQuantityPartsByCarParams{
+		rows, queryErr := qtx.DeleteZeroQuantityPartsByCar(ctx, sqlc.DeleteZeroQuantityPartsByCarParams{
 			Brand:          parts[0],
 			Model:          parts[1],
 			CarReleaseDate: parts[2],
 			Vin:            parts[3],
 		})
+		if queryErr != nil {
+			return nil, nil, queryErr
+		}
+		deletedIDs = make([]int64, len(rows))
+		photosList = make([]domain.StringArray, 0, len(rows))
+		for i, row := range rows {
+			deletedIDs[i] = row.ID
+			if photos := decodeZeroQtyPhotos(row.Photos); len(photos) > 0 {
+				photosList = append(photosList, photos)
+			}
+		}
 	} else {
-		deletedIDs, err = qtx.DeleteZeroQuantityPartsBySupplierCode(ctx, supplierCode)
-	}
-	if err != nil {
-		return nil, err
+		rows, queryErr := qtx.DeleteZeroQuantityPartsBySupplierCode(ctx, supplierCode)
+		if queryErr != nil {
+			return nil, nil, queryErr
+		}
+		deletedIDs = make([]int64, len(rows))
+		photosList = make([]domain.StringArray, 0, len(rows))
+		for i, row := range rows {
+			deletedIDs[i] = row.ID
+			if photos := decodeZeroQtyPhotos(row.Photos); len(photos) > 0 {
+				photosList = append(photosList, photos)
+			}
+		}
 	}
 
 	if err := emitPartOutboxBatch(ctx, qtx, deletedIDs, constants.EventPartDeleted); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("failed to commit delete zero-quantity parts: %w", err)
+		return nil, nil, fmt.Errorf("failed to commit delete zero-quantity parts: %w", err)
 	}
 
 	slog.InfoContext(ctx, "Repository: Successfully deleted zero-quantity parts", slog.Int("deleted", len(deletedIDs)))
-	return deletedIDs, nil
+	return deletedIDs, photosList, nil
+}
+
+func (r *partRepository) DeleteZeroQuantityPartsWithIDs(ctx context.Context, supplierCode string) ([]int64, error) {
+	ids, _, err := r.DeleteZeroQuantityPartsWithPhotos(ctx, supplierCode)
+	return ids, err
 }
 
 func (r *partRepository) DeleteZeroQuantityPartsBySupplier(ctx context.Context, supplierCode string) (int64, error) {
-	ids, err := r.DeleteZeroQuantityPartsWithIDs(ctx, supplierCode)
+	ids, _, err := r.DeleteZeroQuantityPartsWithPhotos(ctx, supplierCode)
 	if err != nil {
 		return 0, err
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -31,6 +32,9 @@ import (
 )
 
 func main() {
+	reindexFlag := flag.Bool("reindex", false, "Переиндексировать все видимые запчасти в Elasticsearch при старте")
+	flag.Parse()
+
 	runtime.GOMAXPROCS(runtime.NumCPU())
 
 	gin.SetMode(gin.ReleaseMode)
@@ -90,7 +94,8 @@ func main() {
 	svc := service.NewInventoryService(repo, esClient, cfg, userDir)
 	svc.SetMonthlySalesProvider(grpc.GetMonthlySalesGRPC)
 
-	if esClient != nil {
+	if *reindexFlag && esClient != nil {
+		slog.Info("Running explicit Elasticsearch reindex due to -reindex flag")
 		if err := svc.ReindexAllParts(ctx); err != nil {
 			slog.Warn("Failed to reindex parts", logger.Err(err))
 		}
@@ -131,7 +136,7 @@ func main() {
 
 	g, gCtx := errgroup.WithContext(ctx)
 
-	// Фоновая очистка просроченных деталей раз в 15 минут (вместо синхронного DELETE внутри GET /inventory)
+	// Фоновая очистка просроченных деталей раз в 15 минут (to_delete_at <= NOW())
 	g.Go(func() error {
 		ticker := time.NewTicker(15 * time.Minute)
 		defer ticker.Stop()
@@ -140,7 +145,7 @@ func main() {
 			case <-gCtx.Done():
 				return nil
 			case <-ticker.C:
-				if err := repo.DeleteExpiredParts(gCtx, time.Now().AddDate(0, 0, -14)); err != nil && !errors.Is(err, context.Canceled) {
+				if err := svc.CleanupExpiredParts(gCtx, time.Now()); err != nil && !errors.Is(err, context.Canceled) {
 					slog.WarnContext(gCtx, "Background expired parts cleanup failed", logger.Err(err))
 				}
 			}

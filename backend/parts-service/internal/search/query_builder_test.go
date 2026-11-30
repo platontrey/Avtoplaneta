@@ -204,3 +204,56 @@ func TestBuildElasticsearchQuery_ExactCodes(t *testing.T) {
 	assert.True(t, foundMfr, "Фильтр по коду производителя должен присутствовать")
 }
 
+func TestBuildElasticsearchQuery_ExcludesToDeleteAtAndCaseInsensitiveFilters(t *testing.T) {
+	params := domain.InventoryQueryParams{
+		Brand:  "toyota",
+		VIN:    "jtm53rev",
+		Status: "ACTIVE",
+	}
+
+	query := BuildElasticsearchQuery(params)
+	boolQ, ok := query["bool"].(map[string]interface{})
+	require.True(t, ok)
+
+	mustNot, ok := boolQ["must_not"].([]map[string]interface{})
+	require.True(t, ok)
+	require.Len(t, mustNot, 1)
+	existsMap, ok := mustNot[0]["exists"].(map[string]interface{})
+	require.True(t, ok)
+	assert.Equal(t, "to_delete_at", existsMap["field"])
+
+	filters := boolQ["filter"].([]map[string]interface{})
+	foundBrandCaseInsensitive := false
+	foundVINCaseInsensitive := false
+	foundStatusTrue := false
+
+	for _, f := range filters {
+		if termMap, ok := f["term"].(map[string]interface{}); ok {
+			if v, ok := termMap["status"].(bool); ok && v {
+				foundStatusTrue = true
+			}
+		}
+		subBool, ok := f["bool"].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		shouldList, ok := subBool["should"].([]map[string]interface{})
+		if !ok {
+			continue
+		}
+		for _, clause := range shouldList {
+			if termMap, ok := clause["term"].(map[string]interface{}); ok {
+				if bObj, ok := termMap["brand"].(map[string]interface{}); ok && bObj["case_insensitive"] == true {
+					foundBrandCaseInsensitive = true
+				}
+				if vObj, ok := termMap["vin"].(map[string]interface{}); ok && vObj["case_insensitive"] == true {
+					foundVINCaseInsensitive = true
+				}
+			}
+		}
+	}
+
+	assert.True(t, foundBrandCaseInsensitive, "brand term filter must set case_insensitive=true")
+	assert.True(t, foundVINCaseInsensitive, "vin term filter must set case_insensitive=true")
+	assert.True(t, foundStatusTrue, "status=ACTIVE must resolve to boolean true")
+}

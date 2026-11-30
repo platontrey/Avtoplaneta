@@ -60,7 +60,7 @@ func defectReportDedupKey(report *catalog.DefectReportRequest) string {
 		sum := sha256.Sum256([]byte(fmt.Sprintf("key:%d:%s", report.SellerID, key)))
 		return hex.EncodeToString(sum[:])
 	}
-	raw := strings.Join([]string{
+	parts := []string{
 		strconv.FormatInt(report.SellerID, 10),
 		strings.ToLower(strings.TrimSpace(report.Brand)),
 		strings.ToLower(strings.TrimSpace(report.Model)),
@@ -75,7 +75,24 @@ func defectReportDedupKey(report *catalog.DefectReportRequest) string {
 		strings.ToLower(strings.TrimSpace(report.TransmissionModel)),
 		strings.ToLower(strings.TrimSpace(report.Drive)),
 		strings.ToLower(strings.TrimSpace(report.SupplierCode)),
-	}, "|")
+		strconv.Itoa(len(report.SelectedParts)),
+	}
+	for _, sp := range report.SelectedParts {
+		parts = append(parts,
+			strings.ToLower(strings.TrimSpace(sp.Name)),
+			strings.ToLower(strings.TrimSpace(sp.Category)),
+			strconv.Itoa(sp.Quantity),
+			strconv.FormatFloat(sp.Price, 'f', 2, 64),
+			strings.ToLower(strings.TrimSpace(sp.Location)),
+			strings.ToLower(strings.TrimSpace(sp.Number)),
+			strings.ToLower(strings.TrimSpace(sp.OEMCode)),
+			strings.ToLower(strings.TrimSpace(sp.ManufacturerCode)),
+			strings.ToLower(strings.TrimSpace(sp.Condition)),
+			strings.ToLower(strings.TrimSpace(sp.Defect)),
+			strings.ToLower(strings.TrimSpace(sp.Color)),
+		)
+	}
+	raw := strings.Join(parts, "|")
 	sum := sha256.Sum256([]byte("payload:" + raw))
 	return hex.EncodeToString(sum[:])
 }

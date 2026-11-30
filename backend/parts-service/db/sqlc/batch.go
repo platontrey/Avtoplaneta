@@ -144,7 +144,7 @@ type CreatePartBatchParams struct {
 	Profile            string             `json:"profile"`
 	TireQuantity       string             `json:"tire_quantity"`
 	Drilling           string             `json:"drilling"`
-	Offset             string             `json:"offset"`
+	TireOffset         string             `json:"tire_offset"`
 	CenterHoleDiameter string             `json:"center_hole_diameter"`
 	TireModel          string             `json:"tire_model"`
 }
@@ -193,7 +193,7 @@ func (q *Queries) CreatePartBatch(ctx context.Context, arg []CreatePartBatchPara
 			a.Profile,
 			a.TireQuantity,
 			a.Drilling,
-			a.Offset,
+			a.TireOffset,
 			a.CenterHoleDiameter,
 			a.TireModel,
 		}

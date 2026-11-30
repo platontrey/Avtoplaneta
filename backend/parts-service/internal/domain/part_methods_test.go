@@ -2,6 +2,7 @@ package domain
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -21,6 +22,19 @@ func TestPart_InventoryInvariants(t *testing.T) {
 	assert.False(t, partInStock.IsDefective())
 	assert.NoError(t, partInStock.CanDecreaseQuantity(2))
 	assert.ErrorIs(t, partInStock.CanDecreaseQuantity(10), ErrInsufficientQuantity)
+	assert.ErrorIs(t, partInStock.CanDecreaseQuantity(0), ErrInvalidStockAmount)
+	assert.ErrorIs(t, partInStock.CanDecreaseQuantity(-1), ErrInvalidStockAmount)
+
+	// 1a. Помеченная на удаление деталь (to_delete_at != nil) не должна списываться
+	now := time.Now()
+	partMarked := &Part{
+		PartCore: PartCore{
+			ID:         11,
+			Quantity:   3,
+			ToDeleteAt: &now,
+		},
+	}
+	assert.ErrorIs(t, partMarked.CanDecreaseQuantity(1), ErrPartMarkedForDeletion)
 
 	// 2. Дефектная ведомость (quantity == 0) — обязана быть видимой!
 	partDefective := &Part{

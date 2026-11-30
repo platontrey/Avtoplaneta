@@ -230,6 +230,66 @@ func TestHandler_CreateOrder(t *testing.T) {
 	mockPub.AssertExpectations(t)
 }
 
+func TestHandler_ErrorMappingAndOperatorRestrictions(t *testing.T) {
+	mockSvc := new(MockOrdersService)
+	mockPub := new(MockEventPublisher)
+	router := setupTestRouter(mockSvc, mockPub)
+
+	t.Run("CompleteOrder returns 409 on ConflictError", func(t *testing.T) {
+		mockSvc.On("CompleteOrder", mock.Anything, int64(77)).
+			Return(domain.ConflictError{Resource: "part", Message: "insufficient quantity"}).Once()
+
+		req, _ := http.NewRequest(http.MethodPut, "/orders/77/complete", nil)
+		req.Header.Set("X-User-ID", "1")
+		req.Header.Set("X-User-Role", "admin")
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+
+		assert.Equal(t, http.StatusConflict, resp.Code)
+	})
+
+	t.Run("CompleteOrder returns 503 on UnavailableError", func(t *testing.T) {
+		mockSvc.On("CompleteOrder", mock.Anything, int64(78)).
+			Return(domain.UnavailableError{Service: "parts-service", Message: "dial tcp refused"}).Once()
+
+		req, _ := http.NewRequest(http.MethodPut, "/orders/78/complete", nil)
+		req.Header.Set("X-User-ID", "1")
+		req.Header.Set("X-User-Role", "admin")
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+
+		assert.Equal(t, http.StatusServiceUnavailable, resp.Code)
+	})
+
+	t.Run("Operator forbidden from setting shipped or completed in UpdateOrderDetails", func(t *testing.T) {
+		body := []byte(`{"warehouse_status":"shipped"}`)
+		req, _ := http.NewRequest(http.MethodPatch, "/orders/79", bytes.NewBuffer(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-User-ID", "2")
+		req.Header.Set("X-User-Role", "operator")
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+
+		assert.Equal(t, http.StatusForbidden, resp.Code)
+		mockSvc.AssertNotCalled(t, "UpdateOrderDetails", mock.Anything, int64(79), mock.Anything)
+	})
+
+	t.Run("Operator forbidden from cancelling via UpdateOrderStatus", func(t *testing.T) {
+		body := []byte(`{"status":"cancelled"}`)
+		req, _ := http.NewRequest(http.MethodPut, "/orders/79/status", bytes.NewBuffer(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-User-ID", "2")
+		req.Header.Set("X-User-Role", "operator")
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+
+		assert.Equal(t, http.StatusForbidden, resp.Code)
+		mockSvc.AssertNotCalled(t, "UpdateOrderStatus", mock.Anything, int64(79), mock.Anything)
+	})
+
+	mockSvc.AssertExpectations(t)
+}
+
 func TestHandler_CustomerEndpoints(t *testing.T) {
 	mockSvc := new(MockOrdersService)
 	mockPub := new(MockEventPublisher)

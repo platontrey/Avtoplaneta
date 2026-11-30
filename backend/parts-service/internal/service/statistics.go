@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"math"
 	"sort"
@@ -10,6 +11,27 @@ import (
 	"avtoplaneta/pkg/logger"
 	"parts-service/internal/domain"
 )
+
+// StatisticsVersion объединяет версию склада и версию выручки для условного кэширования /api/statistics.
+func (s *inventoryService) StatisticsVersion(ctx context.Context) (string, error) {
+	invVer, err := s.repo.InventoryVersion(ctx)
+	if err != nil {
+		return "", err
+	}
+	if invVer == "" {
+		return "", nil
+	}
+
+	earnVer, err := s.repo.GetEarningsVersion(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "Failed to read earnings version for statistics ETag", logger.Err(err))
+		return "", nil
+	}
+	if earnVer == "" || earnVer == "0" {
+		return invVer, nil
+	}
+	return fmt.Sprintf("%s:%s", invVer, earnVer), nil
+}
 
 // GetStatistics получает статистику с кэшированием
 func (s *inventoryService) GetStatistics(ctx context.Context) (domain.InventoryStatistics, error) {
@@ -46,9 +68,11 @@ func (s *inventoryService) GetStatistics(ctx context.Context) (domain.InventoryS
 	}
 
 	// Получаем месячные продажи из orders-service
+	monthlySalesFailed := false
 	monthlySales, err := s.getMonthlySalesFromOrdersService(ctx)
 	if err != nil {
-		slog.WarnContext(ctx, "Failed to get monthly sales from orders service, using empty list", logger.Err(err))
+		monthlySalesFailed = true
+		slog.WarnContext(ctx, "Failed to get monthly sales from orders service, using empty list without caching", logger.Err(err))
 		stats.MonthlySales = []domain.MonthlySales{}
 	} else {
 		stats.MonthlySales = monthlySales
@@ -70,8 +94,8 @@ func (s *inventoryService) GetStatistics(ctx context.Context) (domain.InventoryS
 		}
 	}
 
-	// Кэшируем результат
-	if s.redis != nil {
+	// Кэшируем результат только если данные от orders-service получены без ошибки
+	if s.redis != nil && !monthlySalesFailed {
 		if data, err := json.Marshal(stats); err == nil {
 			if err := s.redis.Set(ctx, statisticsCacheKey, data, statisticsCacheTTL).Err(); err != nil {
 				slog.WarnContext(ctx, "Failed to cache statistics", logger.Err(err))
@@ -93,14 +117,17 @@ func (s *inventoryService) SetMonthlySalesProvider(fn func(ctx context.Context) 
 
 // getMonthlySalesFromOrdersService получает месячные продажи через зарегистрированного провайдера
 func (s *inventoryService) getMonthlySalesFromOrdersService(ctx context.Context) ([]domain.MonthlySales, error) {
-	if s.monthlySalesProvider != nil {
-		sales, err := s.monthlySalesProvider(ctx)
-		if err == nil {
-			return sales, nil
-		}
-		slog.WarnContext(ctx, "Failed to get monthly sales via provider, returning empty list", logger.Err(err))
+	if s.monthlySalesProvider == nil {
+		return []domain.MonthlySales{}, nil
 	}
-	return []domain.MonthlySales{}, nil
+	sales, err := s.monthlySalesProvider(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if sales == nil {
+		return []domain.MonthlySales{}, nil
+	}
+	return sales, nil
 }
 
 // invalidateStatisticsCache инвалидирует кэш статистики
@@ -113,6 +140,18 @@ func (s *inventoryService) invalidateStatisticsCache(ctx context.Context) {
 	} else {
 		slog.InfoContext(ctx, "Statistics cache invalidated")
 	}
+}
+
+// GetTotalEarnings возвращает актуальный общий заработок из БД.
+func (s *inventoryService) GetTotalEarnings(ctx context.Context) (float64, error) {
+	total, err := s.repo.GetTotalEarnings(ctx)
+	if err != nil {
+		return 0, err
+	}
+	s.earningsMu.Lock()
+	s.totalEarnings = total
+	s.earningsMu.Unlock()
+	return total, nil
 }
 
 // UpdateEarnings атомарно увеличивает общий заработок на delta в базе данных.
@@ -131,5 +170,57 @@ func (s *inventoryService) UpdateEarnings(ctx context.Context, delta float64) er
 	slog.InfoContext(ctx, "Incremented total earnings in database",
 		slog.Float64("delta", delta),
 		slog.Float64("cached_total", current))
+	return nil
+}
+
+// UpdateEarningsForOrder идемпотентно начисляет выручку по конкретному заказу.
+func (s *inventoryService) UpdateEarningsForOrder(ctx context.Context, orderID int64, amount float64) error {
+	newTotal, updated, err := s.repo.UpdateTotalEarningsForOrder(ctx, orderID, amount)
+	if err != nil {
+		slog.ErrorContext(ctx, "Failed to record order earnings in database",
+			logger.Err(err),
+			slog.Int64("order_id", orderID),
+			slog.Float64("amount", amount))
+		return err
+	}
+
+	s.earningsMu.Lock()
+	s.totalEarnings = newTotal
+	s.earningsMu.Unlock()
+
+	if updated {
+		s.invalidateStatisticsCache(ctx)
+		slog.InfoContext(ctx, "Recorded order earnings in database",
+			slog.Int64("order_id", orderID),
+			slog.Float64("amount", amount),
+			slog.Float64("total_earnings", newTotal))
+	} else {
+		slog.InfoContext(ctx, "Skipped duplicate earnings update for order",
+			slog.Int64("order_id", orderID),
+			slog.Float64("total_earnings", newTotal))
+	}
+	return nil
+}
+
+// ReverseEarningsForOrder идемпотентно откатывает начисленную выручку при удалении/отмене заказа.
+func (s *inventoryService) ReverseEarningsForOrder(ctx context.Context, orderID int64) error {
+	newTotal, reversed, err := s.repo.ReverseOrderEarnings(ctx, orderID)
+	if err != nil {
+		slog.ErrorContext(ctx, "Failed to reverse order earnings in database",
+			logger.Err(err),
+			slog.Int64("order_id", orderID))
+		return err
+	}
+
+	s.earningsMu.Lock()
+	s.totalEarnings = newTotal
+	s.earningsMu.Unlock()
+
+	if reversed {
+		s.invalidateStatisticsCache(ctx)
+		slog.InfoContext(ctx, "Reversed order earnings in database",
+			slog.Int64("order_id", orderID),
+			slog.Float64("total_earnings", newTotal))
+	}
 	return nil
 }

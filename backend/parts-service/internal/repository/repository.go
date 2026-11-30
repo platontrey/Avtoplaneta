@@ -18,6 +18,7 @@ type PartRepository interface {
 	CreateBatch(ctx context.Context, parts []domain.Part) ([]domain.Part, error)
 	FindByID(ctx context.Context, id int64) (*domain.Part, error)
 	FindAll(ctx context.Context) ([]domain.Part, error)
+	FindVisibleForReindex(ctx context.Context) ([]domain.Part, error)
 	Update(ctx context.Context, id int64, updates map[string]interface{}) error
 	Delete(ctx context.Context, id int64) error
 
@@ -29,8 +30,10 @@ type PartRepository interface {
 
 	MarkForDeletion(ctx context.Context, id int64, deleteAt time.Time) error
 	DeleteExpiredParts(ctx context.Context, before time.Time) error
+	DeleteExpiredPartsWithPhotos(ctx context.Context, before time.Time) ([]domain.StringArray, error)
 	GetStatistics(ctx context.Context) (domain.InventoryStatistics, error)
 	InventoryVersion(ctx context.Context) (string, error)
+	GetEarningsVersion(ctx context.Context) (string, error)
 	RenameSeller(ctx context.Context, sellerID int64, name string) ([]domain.Part, error)
 	BulkDelete(ctx context.Context, ids []int64) error
 	BulkUpdate(ctx context.Context, updates []map[string]interface{}) (int, error)
@@ -43,6 +46,8 @@ type PartRepository interface {
 
 	GetTotalEarnings(ctx context.Context) (float64, error)
 	UpdateTotalEarnings(ctx context.Context, amount float64) error
+	UpdateTotalEarningsForOrder(ctx context.Context, orderID int64, delta float64) (float64, bool, error)
+	ReverseOrderEarnings(ctx context.Context, orderID int64) (float64, bool, error)
 
 	UpdatePartPhotos(ctx context.Context, id int64, photos domain.StringArray) error
 	GetPartsForXML(ctx context.Context) ([]domain.Part, error)

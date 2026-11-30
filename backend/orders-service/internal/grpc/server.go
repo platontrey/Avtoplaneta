@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"errors"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -27,6 +28,25 @@ func NewOrdersGRPCServer(service service.OrdersService, publisher domain.EventPu
 	}
 }
 
+func mapOrderGRPCError(err error, fallbackMsg string) error {
+	switch {
+	case domain.IsNotFoundError(err):
+		return status.Errorf(codes.NotFound, "%v", err)
+	case domain.IsValidationError(err):
+		return status.Errorf(codes.InvalidArgument, "%v", err)
+	case domain.IsConflictError(err),
+		errors.Is(err, domain.ErrOrderAlreadyCompleted),
+		errors.Is(err, domain.ErrOrderCancelled),
+		errors.Is(err, domain.ErrInvalidStatusTransition),
+		errors.Is(err, domain.ErrOrderEmpty):
+		return status.Errorf(codes.FailedPrecondition, "%v", err)
+	case domain.IsUnavailableError(err):
+		return status.Errorf(codes.Unavailable, "%v", err)
+	default:
+		return status.Error(codes.Internal, fallbackMsg)
+	}
+}
+
 // CreateOrder создаёт новый заказ
 func (s *ordersGRPCServer) CreateOrder(ctx context.Context, req *ordersv1.CreateOrderRequest) (*ordersv1.CreateOrderResponse, error) {
 	createReq := domain.CreateOrderInput{
@@ -45,10 +65,7 @@ func (s *ordersGRPCServer) CreateOrder(ctx context.Context, req *ordersv1.Create
 
 	order, err := s.service.CreateOrder(ctx, createReq, req.GetSellerId(), "")
 	if err != nil {
-		if domain.IsValidationError(err) {
-			return nil, status.Errorf(codes.InvalidArgument, "%v", err)
-		}
-		return nil, status.Error(codes.Internal, "не удалось создать заказ")
+		return nil, mapOrderGRPCError(err, "не удалось создать заказ")
 	}
 
 	return &ordersv1.CreateOrderResponse{Order: order.ToProto()}, nil
@@ -75,10 +92,7 @@ func (s *ordersGRPCServer) GetOrders(ctx context.Context, req *ordersv1.GetOrder
 // UpdateOrderStatus обновляет статус заказа
 func (s *ordersGRPCServer) UpdateOrderStatus(ctx context.Context, req *ordersv1.UpdateOrderStatusRequest) (*ordersv1.UpdateOrderStatusResponse, error) {
 	if err := s.service.UpdateOrderStatus(ctx, req.GetId(), req.GetStatus()); err != nil {
-		if domain.IsValidationError(err) {
-			return nil, status.Errorf(codes.InvalidArgument, "%v", err)
-		}
-		return nil, status.Error(codes.Internal, "не удалось обновить статус заказа")
+		return nil, mapOrderGRPCError(err, "не удалось обновить статус заказа")
 	}
 
 	return &ordersv1.UpdateOrderStatusResponse{
@@ -89,10 +103,7 @@ func (s *ordersGRPCServer) UpdateOrderStatus(ctx context.Context, req *ordersv1.
 // CompleteOrder завершает заказ
 func (s *ordersGRPCServer) CompleteOrder(ctx context.Context, req *ordersv1.CompleteOrderRequest) (*ordersv1.CompleteOrderResponse, error) {
 	if err := s.service.CompleteOrder(ctx, req.GetId()); err != nil {
-		if domain.IsNotFoundError(err) {
-			return nil, status.Errorf(codes.NotFound, "%v", err)
-		}
-		return nil, status.Error(codes.Internal, "не удалось завершить заказ")
+		return nil, mapOrderGRPCError(err, "не удалось завершить заказ")
 	}
 
 	return &ordersv1.CompleteOrderResponse{
@@ -103,10 +114,7 @@ func (s *ordersGRPCServer) CompleteOrder(ctx context.Context, req *ordersv1.Comp
 // DeleteOrder удаляет заказ
 func (s *ordersGRPCServer) DeleteOrder(ctx context.Context, req *ordersv1.DeleteOrderRequest) (*ordersv1.DeleteOrderResponse, error) {
 	if err := s.service.DeleteOrder(ctx, req.GetId()); err != nil {
-		if domain.IsNotFoundError(err) {
-			return nil, status.Errorf(codes.NotFound, "%v", err)
-		}
-		return nil, status.Error(codes.Internal, "не удалось удалить заказ")
+		return nil, mapOrderGRPCError(err, "не удалось удалить заказ")
 	}
 
 	return &ordersv1.DeleteOrderResponse{}, nil
@@ -120,13 +128,7 @@ func (s *ordersGRPCServer) AddOrderItem(ctx context.Context, req *ordersv1.AddOr
 	}
 
 	if err := s.service.AddOrderItem(ctx, req.GetOrderId(), addReq); err != nil {
-		if domain.IsNotFoundError(err) {
-			return nil, status.Errorf(codes.NotFound, "%v", err)
-		}
-		if domain.IsValidationError(err) {
-			return nil, status.Errorf(codes.InvalidArgument, "%v", err)
-		}
-		return nil, status.Error(codes.Internal, "не удалось добавить позицию")
+		return nil, mapOrderGRPCError(err, "не удалось добавить позицию")
 	}
 
 	return &ordersv1.AddOrderItemResponse{

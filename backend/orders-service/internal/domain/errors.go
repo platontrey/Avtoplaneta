@@ -45,6 +45,16 @@ func (e BusinessLogicError) Error() string {
 	return fmt.Sprintf("business logic error in %s: %s", e.Operation, e.Message)
 }
 
+// UnavailableError представляет временную недоступность зависимого сервиса
+type UnavailableError struct {
+	Service string
+	Message string
+}
+
+func (e UnavailableError) Error() string {
+	return fmt.Sprintf("service %s is unavailable: %s", e.Service, e.Message)
+}
+
 // IsValidationError проверяет, является ли ошибка ValidationError
 func IsValidationError(err error) bool {
 	var validationErr ValidationError
@@ -67,4 +77,10 @@ func IsConflictError(err error) bool {
 func IsBusinessLogicError(err error) bool {
 	var businessErr BusinessLogicError
 	return errors.Is(err, businessErr) || errors.As(err, &businessErr)
+}
+
+// IsUnavailableError проверяет, является ли ошибка UnavailableError
+func IsUnavailableError(err error) bool {
+	var unavailableErr UnavailableError
+	return errors.Is(err, unavailableErr) || errors.As(err, &unavailableErr)
 }

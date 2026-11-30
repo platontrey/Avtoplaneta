@@ -138,8 +138,7 @@ func (d *Dispatcher) handlePartUpsert(ctx context.Context, partID int64) error {
 			if delErr := d.deleteFromES(ctx, partID); delErr != nil {
 				return delErr
 			}
-			d.invalidateCachesAndPublish(ctx, constants.EventPartDeleteRequested, partID)
-			return nil
+			return d.invalidateCachesAndPublish(ctx, constants.EventPartDeleteRequested, partID)
 		}
 		return fmt.Errorf("failed to fetch part %d from DB: %w", partID, err)
 	}
@@ -150,30 +149,29 @@ func (d *Dispatcher) handlePartUpsert(ctx context.Context, partID int64) error {
 	}
 
 	// 2. Сбрасываем кэши инвентаря и статистики и уведомляем внешние сервисы (export-service, orders-service).
-	// Для проданной детали (quantity == -1) отправляем part_delete_requested, чтобы не вернуть её в поиск и XML.
+	// Для проданной/отмеченной к удалению детали отправляем part_delete_requested, чтобы не вернуть её в поиск и XML.
 	streamEventType := constants.EventPartDeleteRequested
-	if constants.IsVisiblePart(int32(part.Quantity)) {
+	if constants.IsVisiblePart(int32(part.Quantity)) && part.ToDeleteAt == nil {
 		streamEventType = constants.EventPartIndexRequested
 	}
-	d.invalidateCachesAndPublish(ctx, streamEventType, partID)
-	return nil
+	return d.invalidateCachesAndPublish(ctx, streamEventType, partID)
 }
 
-// syncElasticsearch обновляет или удаляет деталь в поисковом индексе в зависимости от остатка
+// syncElasticsearch обновляет или удаляет деталь в поисковом индексе в зависимости от остатка и статуса удаления
 func (d *Dispatcher) syncElasticsearch(ctx context.Context, part *domain.Part) error {
 	if d.esClient == nil {
 		return nil
 	}
-	if constants.IsVisiblePart(int32(part.Quantity)) {
+	if constants.IsVisiblePart(int32(part.Quantity)) && part.ToDeleteAt == nil {
 		if err := d.esClient.IndexPart(ctx, part); err != nil {
 			return fmt.Errorf("failed to index part %d in Elasticsearch: %w", part.ID, err)
 		}
 		return nil
 	}
 
-	// Запчасть списана/продана (quantity == constants.PartQuantitySold), удаляем из активного индекса
+	// Запчасть списана/продана или отмечена для удаления — удаляем из активного индекса
 	if err := d.esClient.DeletePartFromIndex(ctx, part.ID); err != nil {
-		return fmt.Errorf("failed to delete sold part %d from Elasticsearch: %w", part.ID, err)
+		return fmt.Errorf("failed to delete invisible part %d from Elasticsearch: %w", part.ID, err)
 	}
 	return nil
 }
@@ -193,19 +191,19 @@ func (d *Dispatcher) handlePartDelete(ctx context.Context, partID int64) error {
 	if err := d.deleteFromES(ctx, partID); err != nil {
 		return err
 	}
-	d.invalidateCachesAndPublish(ctx, constants.EventPartDeleteRequested, partID)
-	return nil
+	return d.invalidateCachesAndPublish(ctx, constants.EventPartDeleteRequested, partID)
 }
 
 // invalidateCachesAndPublish сбрасывает кэши в Redis и публикует событие в стрим
-func (d *Dispatcher) invalidateCachesAndPublish(ctx context.Context, eventType string, partID int64) {
+func (d *Dispatcher) invalidateCachesAndPublish(ctx context.Context, eventType string, partID int64) error {
 	if d.redisClient == nil {
-		return
+		return nil
 	}
 
 	// Инвалидация кэшей
 	if err := d.redisClient.Del(ctx, inventoryCacheKey, inventoryCacheKeyWithoutPhotos, statisticsCacheKey).Err(); err != nil {
 		slog.WarnContext(ctx, "Outbox dispatcher: failed to invalidate Redis caches", logger.Err(err))
+		return fmt.Errorf("failed to invalidate Redis caches for part %d: %w", partID, err)
 	}
 
 	// Публикация в Redis Stream events:orders для внешних слушателей (export-service, orders-service).
@@ -223,5 +221,7 @@ func (d *Dispatcher) invalidateCachesAndPublish(ctx context.Context, eventType s
 			logger.Err(err),
 			slog.String("type", eventType),
 			slog.Int64("part_id", partID))
+		return fmt.Errorf("failed to publish %s event for part %d to Redis stream: %w", eventType, partID, err)
 	}
+	return nil
 }

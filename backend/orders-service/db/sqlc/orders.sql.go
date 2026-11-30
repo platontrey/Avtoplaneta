@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const CompleteOrderRecord = `-- name: CompleteOrderRecord :exec
+const CompleteOrderRecord = `-- name: CompleteOrderRecord :execrows
 UPDATE orders
 SET status = 'completed',
     status_text = 'Выдан / Завершён',
@@ -21,11 +21,16 @@ SET status = 'completed',
     completed_at = NOW(),
     updated_at = NOW()
 WHERE id = $1
+  AND auto_deleted = FALSE
+  AND status NOT IN ('completed', 'green', 'cancelled', 'Отменен', 'Возврат')
 `
 
-func (q *Queries) CompleteOrderRecord(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, CompleteOrderRecord, id)
-	return err
+func (q *Queries) CompleteOrderRecord(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, CompleteOrderRecord, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const CreateOrder = `-- name: CreateOrder :one
@@ -123,14 +128,17 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order
 	return i, err
 }
 
-const DeleteOrder = `-- name: DeleteOrder :exec
+const DeleteOrder = `-- name: DeleteOrder :execrows
 DELETE FROM orders
 WHERE id = $1
 `
 
-func (q *Queries) DeleteOrder(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, DeleteOrder, id)
-	return err
+func (q *Queries) DeleteOrder(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, DeleteOrder, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const FindAllOrders = `-- name: FindAllOrders :many
@@ -270,6 +278,43 @@ func (q *Queries) GetOrderByID(ctx context.Context, id int64) (Order, error) {
 	return i, err
 }
 
+const GetOrderByIDForUpdate = `-- name: GetOrderByIDForUpdate :one
+SELECT id, customer_id, seller_id, part_id, created_at, auto_deleted, status, seller, part, location, buyer_number, status_text, order_number, source, payment_status, warehouse_status, delivery_method, transport_company, tracking_number, notes, discount, completed_at, updated_at FROM orders
+WHERE id = $1
+FOR UPDATE
+`
+
+func (q *Queries) GetOrderByIDForUpdate(ctx context.Context, id int64) (Order, error) {
+	row := q.db.QueryRow(ctx, GetOrderByIDForUpdate, id)
+	var i Order
+	err := row.Scan(
+		&i.ID,
+		&i.CustomerID,
+		&i.SellerID,
+		&i.PartID,
+		&i.CreatedAt,
+		&i.AutoDeleted,
+		&i.Status,
+		&i.Seller,
+		&i.Part,
+		&i.Location,
+		&i.BuyerNumber,
+		&i.StatusText,
+		&i.OrderNumber,
+		&i.Source,
+		&i.PaymentStatus,
+		&i.WarehouseStatus,
+		&i.DeliveryMethod,
+		&i.TransportCompany,
+		&i.TrackingNumber,
+		&i.Notes,
+		&i.Discount,
+		&i.CompletedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const GetOrdersByCustomerID = `-- name: GetOrdersByCustomerID :many
 SELECT id, customer_id, seller_id, part_id, created_at, auto_deleted, status, seller, part, location, buyer_number, status_text, order_number, source, payment_status, warehouse_status, delivery_method, transport_company, tracking_number, notes, discount, completed_at, updated_at FROM orders
 WHERE customer_id = $1
@@ -326,41 +371,45 @@ SET auto_deleted = TRUE
 WHERE created_at <= $1 AND auto_deleted = FALSE
 `
 
-func (q *Queries) MarkExpiredAsAutoDeleted(ctx context.Context, createdAt pgtype.Timestamptz) error {
-	_, err := q.db.Exec(ctx, MarkExpiredAsAutoDeleted, createdAt)
+func (q *Queries) MarkExpiredAsAutoDeleted(ctx context.Context, before pgtype.Timestamptz) error {
+	_, err := q.db.Exec(ctx, MarkExpiredAsAutoDeleted, before)
 	return err
 }
 
-const UpdateOrderStatus = `-- name: UpdateOrderStatus :exec
+const UpdateOrderStatus = `-- name: UpdateOrderStatus :execrows
 UPDATE orders
-SET status = $2,
+SET status = $1,
     status_text = $2,
     updated_at = NOW()
-WHERE id = $1
+WHERE id = $3
 `
 
 type UpdateOrderStatusParams struct {
-	ID     int64  `json:"id"`
-	Status string `json:"status"`
+	Status     string `json:"status"`
+	StatusText string `json:"status_text"`
+	ID         int64  `json:"id"`
 }
 
-func (q *Queries) UpdateOrderStatus(ctx context.Context, arg UpdateOrderStatusParams) error {
-	_, err := q.db.Exec(ctx, UpdateOrderStatus, arg.ID, arg.Status)
-	return err
+func (q *Queries) UpdateOrderStatus(ctx context.Context, arg UpdateOrderStatusParams) (int64, error) {
+	result, err := q.db.Exec(ctx, UpdateOrderStatus, arg.Status, arg.StatusText, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const UpdateSellerName = `-- name: UpdateSellerName :exec
 UPDATE orders
-SET seller = $2
-WHERE seller_id = $1
+SET seller = $1
+WHERE seller_id = $2
 `
 
 type UpdateSellerNameParams struct {
-	SellerID int64  `json:"seller_id"`
 	Seller   string `json:"seller"`
+	SellerID int64  `json:"seller_id"`
 }
 
 func (q *Queries) UpdateSellerName(ctx context.Context, arg UpdateSellerNameParams) error {
-	_, err := q.db.Exec(ctx, UpdateSellerName, arg.SellerID, arg.Seller)
+	_, err := q.db.Exec(ctx, UpdateSellerName, arg.Seller, arg.SellerID)
 	return err
 }

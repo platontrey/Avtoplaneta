@@ -42,7 +42,7 @@ WHERE (supplier_code IS NULL OR BTRIM(supplier_code) = '')
   AND COALESCE(BTRIM(car_release_date), '') = $3
   AND COALESCE(BTRIM(vin), '') = $4
   AND quantity = 0 AND to_delete_at IS NULL AND deleted_at IS NULL
-RETURNING id
+RETURNING id, photos
 `
 
 type DeleteZeroQuantityPartsByCarParams struct {
@@ -52,7 +52,12 @@ type DeleteZeroQuantityPartsByCarParams struct {
 	Vin            string `json:"vin"`
 }
 
-func (q *Queries) DeleteZeroQuantityPartsByCar(ctx context.Context, arg DeleteZeroQuantityPartsByCarParams) ([]int64, error) {
+type DeleteZeroQuantityPartsByCarRow struct {
+	ID     int64  `json:"id"`
+	Photos []byte `json:"photos"`
+}
+
+func (q *Queries) DeleteZeroQuantityPartsByCar(ctx context.Context, arg DeleteZeroQuantityPartsByCarParams) ([]DeleteZeroQuantityPartsByCarRow, error) {
 	rows, err := q.db.Query(ctx, DeleteZeroQuantityPartsByCar,
 		arg.Brand,
 		arg.Model,
@@ -63,13 +68,13 @@ func (q *Queries) DeleteZeroQuantityPartsByCar(ctx context.Context, arg DeleteZe
 		return nil, err
 	}
 	defer rows.Close()
-	items := []int64{}
+	items := []DeleteZeroQuantityPartsByCarRow{}
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var i DeleteZeroQuantityPartsByCarRow
+		if err := rows.Scan(&i.ID, &i.Photos); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -81,22 +86,27 @@ const DeleteZeroQuantityPartsBySupplierCode = `-- name: DeleteZeroQuantityPartsB
 DELETE FROM parts
 WHERE BTRIM(supplier_code) = BTRIM($1)
   AND quantity = 0 AND to_delete_at IS NULL AND deleted_at IS NULL
-RETURNING id
+RETURNING id, photos
 `
 
-func (q *Queries) DeleteZeroQuantityPartsBySupplierCode(ctx context.Context, btrim string) ([]int64, error) {
-	rows, err := q.db.Query(ctx, DeleteZeroQuantityPartsBySupplierCode, btrim)
+type DeleteZeroQuantityPartsBySupplierCodeRow struct {
+	ID     int64  `json:"id"`
+	Photos []byte `json:"photos"`
+}
+
+func (q *Queries) DeleteZeroQuantityPartsBySupplierCode(ctx context.Context, supplierCode string) ([]DeleteZeroQuantityPartsBySupplierCodeRow, error) {
+	rows, err := q.db.Query(ctx, DeleteZeroQuantityPartsBySupplierCode, supplierCode)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []int64{}
+	items := []DeleteZeroQuantityPartsBySupplierCodeRow{}
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var i DeleteZeroQuantityPartsBySupplierCodeRow
+		if err := rows.Scan(&i.ID, &i.Photos); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -86,72 +86,121 @@ func (s *inventoryService) shouldUseElasticsearch(params domain.InventoryQueryPa
 // Fallback на PostgreSQL выполняется ТОЛЬКО при реальной ошибке/недоступности Elasticsearch.
 func (s *inventoryService) getInventoryFromElasticsearchPage(ctx context.Context, params domain.InventoryQueryParams, cur inventoryCursor) (domain.InventoryPage, error) {
 	esQuery := s.buildElasticsearchQuery(params)
-	searchSize := params.Limit
-	if searchSize > 0 {
-		searchSize = params.Limit + 1
+
+	const maxESRefillBatches = 4
+	parts := make([]domain.Part, 0, max(params.Limit, 16))
+	searchAfter := cur.ESSort
+	var totalES int64
+	var staleTotal int64
+	var lastProcessedHit search.SearchHit
+	hasLastHit := false
+	hasMore := false
+
+	for attempt := 0; attempt < maxESRefillBatches; attempt++ {
+		need := params.Limit
+		if params.Limit > 0 {
+			need = params.Limit - len(parts)
+			if need <= 0 {
+				break
+			}
+		}
+
+		searchSize := need
+		if searchSize > 0 {
+			searchSize = need + 1
+		}
+
+		hits, batchTotal, err := s.es.SearchParts(ctx, esQuery, searchAfter, searchSize)
+		if err != nil {
+			if attempt == 0 {
+				slog.WarnContext(ctx, "Error searching with Elasticsearch, falling back to database", logger.Err(err))
+				return s.getInventoryFromDatabasePage(ctx, params, cur)
+			}
+			slog.WarnContext(ctx, "Error refilling underfilled Elasticsearch page, returning partial verified batch", logger.Err(err))
+			break
+		}
+		if attempt == 0 {
+			totalES = batchTotal
+		}
+
+		if len(hits) == 0 {
+			hasMore = false
+			break
+		}
+
+		batchHasMore := false
+		if need > 0 && len(hits) > need {
+			batchHasMore = true
+			hits = hits[:need]
+		}
+
+		partIDs := make([]int64, len(hits))
+		for i, hit := range hits {
+			partIDs[i] = hit.Part.ID
+		}
+
+		// Получаем актуальные строки из PostgreSQL (Source of Truth)
+		filters := map[string]interface{}{
+			"ids_in":               partIDs,
+			"to_delete_at_is_null": true,
+			"quantity_gte":         0,
+		}
+		validParts, err := s.repo.FindWithFilters(ctx, filters, 0, 0)
+		if err != nil {
+			return domain.InventoryPage{}, err
+		}
+
+		validPartsMap := make(map[int64]domain.Part, len(validParts))
+		for _, part := range validParts {
+			validPartsMap[part.ID] = part
+		}
+
+		validInBatch := 0
+		for _, hit := range hits {
+			lastProcessedHit = hit
+			hasLastHit = true
+			if part, ok := validPartsMap[hit.Part.ID]; ok {
+				parts = append(parts, part)
+				validInBatch++
+			}
+		}
+		staleTotal += int64(len(hits) - validInBatch)
+		hasMore = batchHasMore
+
+		if !hasMore || params.Limit <= 0 || len(parts) >= params.Limit || len(lastProcessedHit.Sort) == 0 {
+			break
+		}
+		searchAfter = lastProcessedHit.Sort
 	}
 
-	hits, totalES, err := s.es.SearchParts(ctx, esQuery, cur.ESSort, searchSize)
-	if err != nil {
-		slog.WarnContext(ctx, "Error searching with Elasticsearch, falling back to database", logger.Err(err))
-		return s.getInventoryFromDatabasePage(ctx, params, cur)
-	}
-
-	if len(hits) == 0 {
+	if len(parts) == 0 && !hasMore {
 		return domain.InventoryPage{
 			Parts: []domain.Part{},
-			Total: totalES,
+			Total: 0,
 			Limit: params.Limit,
 		}, nil
 	}
 
-	hasMore := false
-	if params.Limit > 0 && len(hits) > params.Limit {
-		hasMore = true
-		hits = hits[:params.Limit]
+	adjustedTotal := totalES - staleTotal
+	if adjustedTotal < int64(len(parts)) {
+		adjustedTotal = int64(len(parts))
 	}
-
-	partIDs := make([]int64, len(hits))
-	for i, hit := range hits {
-		partIDs[i] = hit.Part.ID
-	}
-
-	// Получаем актуальные строки из PostgreSQL (Source of Truth)
-	filters := map[string]interface{}{
-		"ids_in":               partIDs,
-		"to_delete_at_is_null": true,
-		"quantity_gte":         0,
-	}
-	validParts, err := s.repo.FindWithFilters(ctx, filters, 0, 0)
-	if err != nil {
-		return domain.InventoryPage{}, err
-	}
-
-	validPartsMap := make(map[int64]domain.Part, len(validParts))
-	for _, part := range validParts {
-		validPartsMap[part.ID] = part
-	}
-
-	parts := make([]domain.Part, 0, len(hits))
-	for _, hit := range hits {
-		if part, ok := validPartsMap[hit.Part.ID]; ok {
-			parts = append(parts, part)
-		}
+	if len(cur.ESSort) == 0 && !hasMore {
+		adjustedTotal = int64(len(parts))
 	}
 
 	var nextCursor string
-	if hasMore && len(hits) > 0 {
-		lastHit := hits[len(hits)-1]
-		lastID := lastHit.Part.ID
+	if hasMore && hasLastHit {
+		lastID := lastProcessedHit.Part.ID
 		if len(parts) > 0 {
 			lastID = parts[len(parts)-1].ID
 		}
-		nextCursor = encodeInventoryCursor(lastID, lastHit.Sort)
+		nextCursor = encodeInventoryCursor(lastID, lastProcessedHit.Sort)
 	}
 
 	return domain.InventoryPage{
 		Parts:      parts,
-		Total:      totalES,
+		Total:      adjustedTotal,
 		Limit:      params.Limit,
 		NextCursor: nextCursor,
 		HasMore:    hasMore,

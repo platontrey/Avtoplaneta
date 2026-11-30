@@ -21,6 +21,10 @@ func (s *versionedInventoryService) InventoryVersion(context.Context) (string, e
 	return s.version, nil
 }
 
+func (s *versionedInventoryService) StatisticsVersion(context.Context) (string, error) {
+	return s.version, nil
+}
+
 func (s *versionedInventoryService) GetStatistics(context.Context) (domain.InventoryStatistics, error) {
 	return domain.InventoryStatistics{TotalParts: 42}, nil
 }

@@ -7,9 +7,12 @@ import (
 )
 
 var (
-	ErrValidation           = errors.New("ошибка валидации")
-	ErrInsufficientQuantity = errors.New("insufficient part quantity for decrease operation")
-	ErrPartAlreadySold      = errors.New("part is already sold out and depleted")
+	ErrValidation            = errors.New("ошибка валидации")
+	ErrPartNotFound          = errors.New("part not found")
+	ErrPartMarkedForDeletion = errors.New("part is marked for deletion")
+	ErrInvalidStockAmount    = errors.New("stock operation amount must be greater than zero")
+	ErrInsufficientQuantity  = errors.New("insufficient part quantity for decrease operation")
+	ErrPartAlreadySold       = errors.New("part is already sold out and depleted")
 )
 
 // DomainError структурированная ошибка домена с безопасным для клиента сообщением.
@@ -51,6 +54,12 @@ func (p *Part) IsDefective() bool {
 
 // CanDecreaseQuantity проверяет, достаточно ли остатка для списания количества amount
 func (p *Part) CanDecreaseQuantity(amount int) error {
+	if amount <= 0 {
+		return ErrInvalidStockAmount
+	}
+	if p.ToDeleteAt != nil {
+		return ErrPartMarkedForDeletion
+	}
 	if p.IsSoldOut() {
 		return ErrPartAlreadySold
 	}

@@ -88,6 +88,13 @@ type PartStockOperation struct {
 	OperationType string             `json:"operation_type"`
 }
 
+type ProcessedOrderEarning struct {
+	OrderID     int64              `json:"order_id"`
+	Amount      float64            `json:"amount"`
+	ProcessedAt pgtype.Timestamptz `json:"processed_at"`
+	ReversedAt  pgtype.Timestamptz `json:"reversed_at"`
+}
+
 type WarehouseShelf struct {
 	ID        int64              `json:"id"`
 	Name      string             `json:"name"`

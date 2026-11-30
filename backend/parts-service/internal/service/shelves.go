@@ -10,15 +10,41 @@ import (
 	"parts-service/internal/domain"
 )
 
-// DeleteZeroQuantityPartsBySupplier удаляет запчасти с нулевым количеством по поставщику.
+// DeleteZeroQuantityPartsBySupplier удаляет запчасти с нулевым количеством по поставщику и их фотофайлы после коммита БД.
 // Синхронизация Elasticsearch и сброс Redis выполняются транзакционно через Outbox.
 func (s *inventoryService) DeleteZeroQuantityPartsBySupplier(ctx context.Context, supplierCode string) (int64, error) {
 	slog.InfoContext(ctx, "DeleteZeroQuantityPartsBySupplier started", slog.String("supplier_code", supplierCode))
 
-	deletedCount, err := s.repo.DeleteZeroQuantityPartsBySupplier(ctx, supplierCode)
+	var (
+		deletedCount int64
+		photosList   []domain.StringArray
+		err          error
+	)
+
+	if photoDeleter, ok := s.repo.(interface {
+		DeleteZeroQuantityPartsWithPhotos(ctx context.Context, supplierCode string) ([]int64, []domain.StringArray, error)
+	}); ok {
+		var ids []int64
+		ids, photosList, err = photoDeleter.DeleteZeroQuantityPartsWithPhotos(ctx, supplierCode)
+		deletedCount = int64(len(ids))
+	} else {
+		deletedCount, err = s.repo.DeleteZeroQuantityPartsBySupplier(ctx, supplierCode)
+	}
 	if err != nil {
 		slog.ErrorContext(ctx, "DeleteZeroQuantityPartsBySupplier failed", slog.String("supplier_code", supplierCode), logger.Err(err))
 		return 0, err
+	}
+
+	for _, photos := range photosList {
+		for _, photoPath := range photos {
+			if photoPath != "" {
+				if delErr := DeletePhotoFile(photoPath); delErr != nil {
+					slog.WarnContext(ctx, "Failed to delete photo file for zero-quantity part",
+						slog.String("path", photoPath),
+						logger.Err(delErr))
+				}
+			}
+		}
 	}
 
 	slog.InfoContext(ctx, "DeleteZeroQuantityPartsBySupplier completed successfully",

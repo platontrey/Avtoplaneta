@@ -1,10 +1,10 @@
 -- name: CountZeroQuantityBySupplier :one
 SELECT COUNT(*)::bigint FROM parts
-WHERE supplier_code = $1 AND quantity = 0 AND to_delete_at IS NULL AND deleted_at IS NULL;
+WHERE supplier_code = sqlc.arg(supplier_code) AND quantity = 0 AND to_delete_at IS NULL AND deleted_at IS NULL;
 
 -- name: DeleteZeroQuantityBySupplier :execrows
 DELETE FROM parts
-WHERE supplier_code = $1 AND quantity = 0 AND to_delete_at IS NULL AND deleted_at IS NULL;
+WHERE supplier_code = sqlc.arg(supplier_code) AND quantity = 0 AND to_delete_at IS NULL AND deleted_at IS NULL;
 
 -- name: GetSupplierCodes :many
 SELECT DISTINCT supplier_code FROM parts
@@ -21,19 +21,19 @@ WHERE supplier_code ~ '^[0-9]+$' AND LENGTH(supplier_code) < 10;
 
 -- name: DeleteZeroQuantityPartsBySupplierCode :many
 DELETE FROM parts
-WHERE BTRIM(supplier_code) = BTRIM($1)
+WHERE BTRIM(supplier_code) = BTRIM(sqlc.arg(supplier_code))
   AND quantity = 0 AND to_delete_at IS NULL AND deleted_at IS NULL
-RETURNING id;
+RETURNING id, photos;
 
 -- name: DeleteZeroQuantityPartsByCar :many
 DELETE FROM parts
 WHERE (supplier_code IS NULL OR BTRIM(supplier_code) = '')
-  AND COALESCE(BTRIM(brand), '') = $1
-  AND COALESCE(BTRIM(model), '') = $2
-  AND COALESCE(BTRIM(car_release_date), '') = $3
-  AND COALESCE(BTRIM(vin), '') = $4
+  AND COALESCE(BTRIM(brand), '') = sqlc.arg(brand)
+  AND COALESCE(BTRIM(model), '') = sqlc.arg(model)
+  AND COALESCE(BTRIM(car_release_date), '') = sqlc.arg(car_release_date)
+  AND COALESCE(BTRIM(vin), '') = sqlc.arg(vin)
   AND quantity = 0 AND to_delete_at IS NULL AND deleted_at IS NULL
-RETURNING id;
+RETURNING id, photos;
 
 -- name: GetSupplierBatches :many
 WITH batch_identifiers AS (

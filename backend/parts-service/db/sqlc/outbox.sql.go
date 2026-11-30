@@ -122,12 +122,9 @@ func (q *Queries) FetchPendingOutboxEvents(ctx context.Context, limitCount int32
 const MarkOutboxEventFailed = `-- name: MarkOutboxEventFailed :exec
 UPDATE outbox_events
 SET retry_count = retry_count + 1,
-    status = CASE WHEN retry_count + 1 >= 5 THEN 'failed' ELSE 'pending' END,
+    status = 'pending',
     locked_until = NULL,
-    next_retry_at = CASE
-        WHEN retry_count + 1 >= 5 THEN NULL
-        ELSE NOW() + make_interval(secs => LEAST(300, (2 * POWER(2, LEAST(retry_count, 8)))::int))
-    END,
+    next_retry_at = NOW() + make_interval(secs => LEAST(600, (2 * POWER(2, LEAST(retry_count, 9)))::int)),
     last_error = $1
 WHERE id = $2
 `

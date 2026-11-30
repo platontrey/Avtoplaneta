@@ -7,10 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"orders-service/db/sqlc"
 	"orders-service/internal/domain"
@@ -27,6 +29,13 @@ func (m *MockOrderRepo) CreateItem(ctx context.Context, item *domain.OrderItem) 
 	return m.Called(ctx, item).Error(0)
 }
 func (m *MockOrderRepo) FindByID(ctx context.Context, id int64) (*domain.Order, error) {
+	args := m.Called(ctx, id)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*domain.Order), args.Error(1)
+}
+func (m *MockOrderRepo) FindByIDForUpdate(ctx context.Context, id int64) (*domain.Order, error) {
 	args := m.Called(ctx, id)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
@@ -58,6 +67,13 @@ func (m *MockOrderRepo) FindWithItems(ctx context.Context) ([]domain.Order, erro
 }
 func (m *MockOrderRepo) FindOrderItem(ctx context.Context, orderID, partID int64) (*domain.OrderItem, error) {
 	args := m.Called(ctx, orderID, partID)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*domain.OrderItem), args.Error(1)
+}
+func (m *MockOrderRepo) FindItemByIDForUpdate(ctx context.Context, orderID, itemID int64) (*domain.OrderItem, error) {
+	args := m.Called(ctx, orderID, itemID)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
 	}
@@ -232,7 +248,7 @@ func TestDispatcher_ProcessOrderCreated_Success(t *testing.T) {
 	mockPartRepo.AssertExpectations(t)
 }
 
-func TestDispatcher_ProcessOrderDeleted_Success(t *testing.T) {
+func TestDispatcher_ProcessOrderDeleted_SuccessAndSkipsMissingPart(t *testing.T) {
 	mockOrderRepo := new(MockOrderRepo)
 	mockPartRepo := new(MockPartRepoForOrders)
 	mockCache := new(MockCache)
@@ -247,6 +263,7 @@ func TestDispatcher_ProcessOrderDeleted_Success(t *testing.T) {
 		"order_id": 56,
 		"items": []map[string]interface{}{
 			{"part_id": 202, "quantity": 1},
+			{"part_id": 203, "quantity": 1},
 		},
 	})
 	event := sqlc.OutboxEvent{
@@ -259,7 +276,8 @@ func TestDispatcher_ProcessOrderDeleted_Success(t *testing.T) {
 	}
 
 	mockOrderRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
-	mockPartRepo.On("IncreaseQuantity", mock.Anything, int64(202), 1, "delete-order-56-part-202").Return(nil)
+	mockPartRepo.On("IncreaseQuantity", mock.Anything, int64(202), 1, "delete-order-56-part-202").Return(nil).Once()
+	mockPartRepo.On("IncreaseQuantity", mock.Anything, int64(203), 1, "delete-order-56-part-203").Return(status.Error(codes.NotFound, "part missing")).Once()
 	mockOrderRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(2)).Return(nil)
 	mockOrderRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
 
@@ -314,46 +332,126 @@ func TestDispatcher_ProcessOrderCreated_PartsServiceFailure(t *testing.T) {
 	mockPartRepo.AssertExpectations(t)
 }
 
-func TestDispatcher_ProcessOrderCompleted_Success(t *testing.T) {
+func TestDispatcher_ProcessOrderCompleted_GuaranteedDelivery(t *testing.T) {
+	t.Run("DeductsItemsFromPayloadAndProcesses", func(t *testing.T) {
+		mockOrderRepo := new(MockOrderRepo)
+		mockPartRepo := new(MockPartRepoForOrders)
+		mockCache := new(MockCache)
+
+		dispatcher := NewDispatcher(nil, mockOrderRepo, mockPartRepo, nil, mockCache)
+		dispatcher.pollInterval = 10 * time.Millisecond
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+
+		payload, _ := json.Marshal(map[string]interface{}{
+			"order_id": 58,
+			"amount":   1000.0,
+			"items": []map[string]interface{}{
+				{"part_id": 204, "quantity": 1, "operation_id": "create-order-58-part-204"},
+			},
+		})
+		event := sqlc.OutboxEvent{
+			ID:            4,
+			AggregateType: "order",
+			AggregateID:   58,
+			EventType:     "order_completed",
+			Payload:       payload,
+			Status:        "pending",
+		}
+
+		mockOrderRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
+		mockPartRepo.On("DecreaseQuantity", mock.Anything, int64(204), 1, "create-order-58-part-204").Return(nil).Once()
+		mockCache.On("InvalidateOrders", mock.Anything).Return(nil)
+		mockOrderRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(4)).Return(nil)
+		mockOrderRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
+
+		err := dispatcher.Start(ctx)
+		assert.NoError(t, err)
+
+		mockOrderRepo.AssertExpectations(t)
+		mockPartRepo.AssertExpectations(t)
+		mockCache.AssertExpectations(t)
+	})
+
+	t.Run("RetriesIfDecreaseQuantityFails", func(t *testing.T) {
+		mockOrderRepo := new(MockOrderRepo)
+		mockPartRepo := new(MockPartRepoForOrders)
+
+		dispatcher := NewDispatcher(nil, mockOrderRepo, mockPartRepo, nil, nil)
+		dispatcher.pollInterval = 10 * time.Millisecond
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+
+		payload, _ := json.Marshal(map[string]interface{}{
+			"order_id": 59,
+			"amount":   2000.0,
+			"items": []map[string]interface{}{
+				{"part_id": 205, "quantity": 2, "operation_id": "create-order-59-part-205"},
+			},
+		})
+		event := sqlc.OutboxEvent{
+			ID:            5,
+			AggregateType: "order",
+			AggregateID:   59,
+			EventType:     "order_completed",
+			Payload:       payload,
+			Status:        "pending",
+		}
+
+		mockOrderRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
+		mockPartRepo.On("DecreaseQuantity", mock.Anything, int64(205), 2, "create-order-59-part-205").
+			Return(status.Error(codes.Unavailable, "parts-service unreachable")).Once()
+		mockOrderRepo.On("MarkOutboxEventFailed", mock.Anything, int64(5), mock.MatchedBy(func(errStr string) bool {
+			return assert.Contains(t, errStr, "failed to decrease part 205 quantity")
+		})).Return(nil).Once()
+		mockOrderRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
+
+		err := dispatcher.Start(ctx)
+		assert.NoError(t, err)
+
+		mockOrderRepo.AssertNotCalled(t, "MarkOutboxEventProcessed", mock.Anything, int64(5))
+		mockOrderRepo.AssertExpectations(t)
+		mockPartRepo.AssertExpectations(t)
+	})
+}
+
+func TestDispatcher_ProcessOrderCancelled_RestoresStock(t *testing.T) {
 	mockOrderRepo := new(MockOrderRepo)
 	mockPartRepo := new(MockPartRepoForOrders)
-	mockCache := new(MockCache)
 
-	dispatcher := NewDispatcher(nil, mockOrderRepo, mockPartRepo, nil, mockCache)
+	dispatcher := NewDispatcher(nil, mockOrderRepo, mockPartRepo, nil, nil)
 	dispatcher.pollInterval = 10 * time.Millisecond
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
 
-	testOrder := &domain.Order{
-		ID:       58,
-		Discount: 0,
-		Items: []domain.OrderItem{
-			{PartID: 204, Quantity: 1, Price: 1000},
+	payload, _ := json.Marshal(map[string]interface{}{
+		"order_id": 88,
+		"items": []map[string]interface{}{
+			{"part_id": 301, "quantity": 3, "operation_id": "cancel-order-88-part-301"},
 		},
-	}
-
-	payload, _ := json.Marshal(map[string]interface{}{"order_id": 58, "amount": 1000.0})
+	})
 	event := sqlc.OutboxEvent{
-		ID:            4,
+		ID:            6,
 		AggregateType: "order",
-		AggregateID:   58,
-		EventType:     "order_completed",
+		AggregateID:   88,
+		EventType:     "order_cancelled",
 		Payload:       payload,
 		Status:        "pending",
 	}
 
 	mockOrderRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
-	mockOrderRepo.On("FindWithItemsByID", mock.Anything, int64(58)).Return(testOrder, nil)
-	mockCache.On("InvalidateOrders", mock.Anything).Return(nil)
-	mockOrderRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(4)).Return(nil)
+	mockPartRepo.On("IncreaseQuantity", mock.Anything, int64(301), 3, "cancel-order-88-part-301").Return(nil).Once()
+	mockOrderRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(6)).Return(nil).Once()
 	mockOrderRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
 
 	mockOrderRepo.AssertExpectations(t)
-	mockCache.AssertExpectations(t)
+	mockPartRepo.AssertExpectations(t)
 }
 
 func TestDispatcher_ProcessOrderCreated_TransientDBErrorTriggersRetry(t *testing.T) {

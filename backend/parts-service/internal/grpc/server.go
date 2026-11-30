@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -30,6 +31,21 @@ func NewPartsGRPCServer(service service.InventoryService, defectReports *service
 	return &partsGRPCServer{
 		service:       service,
 		defectReports: defectReports,
+	}
+}
+
+func mapDomainErrorToGRPC(err error, fallbackMsg string) error {
+	switch {
+	case errors.Is(err, domain.ErrInvalidStockAmount), errors.Is(err, domain.ErrValidation):
+		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, domain.ErrPartNotFound), errors.Is(err, pgx.ErrNoRows):
+		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, domain.ErrInsufficientQuantity),
+		errors.Is(err, domain.ErrPartAlreadySold),
+		errors.Is(err, domain.ErrPartMarkedForDeletion):
+		return status.Error(codes.FailedPrecondition, err.Error())
+	default:
+		return status.Errorf(codes.Internal, "%s: %v", fallbackMsg, err)
 	}
 }
 
@@ -124,7 +140,7 @@ func (s *partsGRPCServer) GetPart(ctx context.Context, req *partsv1.GetPartReque
 func (s *partsGRPCServer) DuplicatePart(ctx context.Context, req *partsv1.DuplicatePartRequest) (*partsv1.DuplicatePartResponse, error) {
 	part, err := s.service.DuplicatePart(ctx, req.GetId())
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка дублирования запчасти: %v", err)
+		return nil, mapDomainErrorToGRPC(err, "ошибка дублирования запчасти")
 	}
 	return &partsv1.DuplicatePartResponse{Part: part.ToProto()}, nil
 }
@@ -133,7 +149,7 @@ func (s *partsGRPCServer) DuplicatePart(ctx context.Context, req *partsv1.Duplic
 func (s *partsGRPCServer) DecreasePartQuantity(ctx context.Context, req *partsv1.DecreasePartQuantityRequest) (*partsv1.DecreasePartQuantityResponse, error) {
 	err := s.service.DecreasePartQuantity(ctx, req.GetId(), int(req.GetAmount()), req.GetOperationId())
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка уменьшения количества: %v", err)
+		return nil, mapDomainErrorToGRPC(err, "ошибка уменьшения количества")
 	}
 
 	part, err := s.service.GetPartByID(ctx, req.GetId())
@@ -147,7 +163,7 @@ func (s *partsGRPCServer) DecreasePartQuantity(ctx context.Context, req *partsv1
 func (s *partsGRPCServer) IncreasePartQuantity(ctx context.Context, req *partsv1.IncreasePartQuantityRequest) (*partsv1.IncreasePartQuantityResponse, error) {
 	err := s.service.IncreasePartQuantity(ctx, req.GetId(), int(req.GetAmount()), req.GetOperationId())
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "ошибка увеличения количества: %v", err)
+		return nil, mapDomainErrorToGRPC(err, "ошибка увеличения количества")
 	}
 
 	part, err := s.service.GetPartByID(ctx, req.GetId())
@@ -352,13 +368,13 @@ func (s *partsGRPCServer) UpdatePart(ctx context.Context, req *partsv1.UpdatePar
 	}
 
 	if err := s.service.UpdatePart(ctx, req.GetId(), updates); err != nil {
-		return nil, status.Errorf(codes.Internal, "не удалось обновить запчасть: %v", err)
+		return nil, mapDomainErrorToGRPC(err, "не удалось обновить запчасть")
 	}
 
 	// Возвращаем обновлённую запчасть
 	updated, err := s.service.GetPartByID(ctx, req.GetId())
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "запчасть обновлена, но не удалось получить результат: %v", err)
+		return nil, mapDomainErrorToGRPC(err, "запчасть обновлена, но не удалось получить результат")
 	}
 
 	return &partsv1.UpdatePartResponse{Part: updated.ToProto()}, nil
@@ -367,7 +383,7 @@ func (s *partsGRPCServer) UpdatePart(ctx context.Context, req *partsv1.UpdatePar
 // DeletePart удаляет запчасть
 func (s *partsGRPCServer) DeletePart(ctx context.Context, req *partsv1.DeletePartRequest) (*partsv1.DeletePartResponse, error) {
 	if err := s.service.DeletePart(ctx, req.GetId()); err != nil {
-		return nil, status.Errorf(codes.Internal, "не удалось удалить запчасть: %v", err)
+		return nil, mapDomainErrorToGRPC(err, "не удалось удалить запчасть")
 	}
 	return &partsv1.DeletePartResponse{}, nil
 }
@@ -375,12 +391,12 @@ func (s *partsGRPCServer) DeletePart(ctx context.Context, req *partsv1.DeletePar
 // MarkPartForDeletion отмечает запчасть для отложенного удаления
 func (s *partsGRPCServer) MarkPartForDeletion(ctx context.Context, req *partsv1.MarkPartForDeletionRequest) (*partsv1.MarkPartForDeletionResponse, error) {
 	if err := s.service.MarkPartForDeletion(ctx, req.GetId()); err != nil {
-		return nil, status.Errorf(codes.Internal, "не удалось отметить запчасть для удаления: %v", err)
+		return nil, mapDomainErrorToGRPC(err, "не удалось отметить запчасть для удаления")
 	}
 
 	part, err := s.service.GetPartByID(ctx, req.GetId())
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "не удалось получить запчасть: %v", err)
+		return nil, mapDomainErrorToGRPC(err, "не удалось получить запчасть")
 	}
 
 	return &partsv1.MarkPartForDeletionResponse{Part: part.ToProto()}, nil
@@ -475,7 +491,11 @@ func (s *partsGRPCServer) UpdateEarnings(ctx context.Context, req *partsv1.Updat
 	if err := s.service.UpdateEarnings(ctx, req.GetAmount()); err != nil {
 		return nil, status.Errorf(codes.Internal, "не удалось обновить заработок: %v", err)
 	}
-	return &partsv1.UpdateEarningsResponse{TotalEarnings: req.GetAmount()}, nil
+	total, err := s.service.GetTotalEarnings(ctx)
+	if err != nil {
+		return &partsv1.UpdateEarningsResponse{TotalEarnings: req.GetAmount()}, nil
+	}
+	return &partsv1.UpdateEarningsResponse{TotalEarnings: total}, nil
 }
 
 func defectReportRequestFromProto(req *partsv1.CreateDefectReportRequest) catalog.DefectReportRequest {

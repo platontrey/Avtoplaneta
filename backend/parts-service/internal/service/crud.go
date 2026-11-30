@@ -121,6 +121,28 @@ func (s *inventoryService) MarkPartForDeletion(ctx context.Context, id int64) er
 	return s.repo.MarkForDeletion(ctx, id, fourteenDaysFromNow)
 }
 
+// CleanupExpiredParts удаляет запчасти с истекшим сроком отложенного удаления и их фотофайлы.
+func (s *inventoryService) CleanupExpiredParts(ctx context.Context, before time.Time) error {
+	photosList, err := s.repo.DeleteExpiredPartsWithPhotos(ctx, before)
+	if err != nil {
+		return err
+	}
+
+	for _, photos := range photosList {
+		for _, photoPath := range photos {
+			if photoPath != "" {
+				if delErr := DeletePhotoFile(photoPath); delErr != nil {
+					slog.WarnContext(ctx, "Failed to delete expired part photo file",
+						slog.String("path", photoPath),
+						logger.Err(delErr))
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
 // GetPartByID получает запчасть по ID
 func (s *inventoryService) GetPartByID(ctx context.Context, id int64) (*domain.Part, error) {
 	part, err := s.repo.FindByID(ctx, id)

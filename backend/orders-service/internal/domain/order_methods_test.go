@@ -30,15 +30,26 @@ func TestOrder_StatusTransitions(t *testing.T) {
 	}
 
 	assert.False(t, order.IsCompleted())
+	assert.False(t, order.IsCancelled())
 	assert.NoError(t, order.CanTransitionTo(OrderStatusBrown))
 	assert.NoError(t, order.CanTransitionTo(OrderStatusYellow))
 	assert.NoError(t, order.CanTransitionTo(OrderStatusGreen))
+	assert.NoError(t, order.CanTransitionTo(OrderStatusCancelled))
 	assert.ErrorIs(t, order.CanTransitionTo("invalid_status"), ErrInvalidStatusTransition)
 
 	// Завершенный заказ нельзя менять
 	order.Status = OrderStatusGreen
 	assert.True(t, order.IsCompleted())
 	assert.ErrorIs(t, order.CanTransitionTo(OrderStatusRed), ErrOrderAlreadyCompleted)
+
+	// Отмененный заказ нельзя менять или завершать
+	cancelled := &Order{
+		Status: OrderStatusCancelled,
+		Items:  []OrderItem{{PartID: 10, Quantity: 1}},
+	}
+	assert.True(t, cancelled.IsCancelled())
+	assert.ErrorIs(t, cancelled.CanTransitionTo(OrderStatusCompleted), ErrOrderCancelled)
+	assert.ErrorIs(t, cancelled.CanBeCompleted(), ErrOrderCancelled)
 }
 
 func TestOrder_CanBeCompleted(t *testing.T) {

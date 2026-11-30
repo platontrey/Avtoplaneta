@@ -14,6 +14,31 @@ import (
 
 // ─── FindWithFilters (Squirrel dynamic query) ───────────────────────────────
 
+func asString(value interface{}) (string, bool) {
+	s, ok := value.(string)
+	return s, ok
+}
+
+func asBool(value interface{}) (bool, bool) {
+	switch v := value.(type) {
+	case bool:
+		return v, true
+	case *bool:
+		if v == nil {
+			return false, false
+		}
+		return *v, true
+	case string:
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "true", "1", "active", "yes", "on":
+			return true, true
+		case "false", "0", "inactive", "no", "off":
+			return false, true
+		}
+	}
+	return false, false
+}
+
 func buildCategoryPredicates(value interface{}) squirrel.Sqlizer {
 	if variants, ok := value.([]string); ok {
 		conds := make([]squirrel.Sqlizer, 0, len(variants))
@@ -42,11 +67,18 @@ func buildSynonymPredicates(col string, synonyms []string) squirrel.Sqlizer {
 			conds = append(conds, squirrel.Expr(col+" ILIKE ?", "%"+syn+"%"))
 		}
 	}
+	if len(conds) == 0 {
+		return nil
+	}
 	return squirrel.Or(conds)
 }
 
 func buildCodePredicate(col string, value interface{}) squirrel.Sqlizer {
-	val := strings.TrimSpace(value.(string))
+	raw, ok := asString(value)
+	if !ok {
+		return nil
+	}
+	val := strings.TrimSpace(raw)
 	cleanVal := search.CleanPartNumber(val)
 	if cleanVal != "" {
 		return squirrel.Or{
@@ -131,6 +163,13 @@ func buildSearchPredicates(searchStr string) []squirrel.Sqlizer {
 	return nil
 }
 
+func appendILIKEPredicate(preds []squirrel.Sqlizer, col string, value interface{}) []squirrel.Sqlizer {
+	if s, ok := asString(value); ok {
+		return append(preds, squirrel.Expr(col+" ILIKE ?", "%"+s+"%"))
+	}
+	return preds
+}
+
 func (r *partRepository) buildFilterPredicates(filters map[string]interface{}) []squirrel.Sqlizer {
 	var preds []squirrel.Sqlizer
 
@@ -139,7 +178,7 @@ func (r *partRepository) buildFilterPredicates(filters map[string]interface{}) [
 		case "ids_in":
 			preds = append(preds, squirrel.Eq{"id": value})
 		case "to_delete_at_is_null":
-			if value.(bool) {
+			if b, ok := value.(bool); ok && b {
 				preds = append(preds, squirrel.Expr("to_delete_at IS NULL"))
 			}
 		case "quantity_gte":
@@ -149,49 +188,59 @@ func (r *partRepository) buildFilterPredicates(filters map[string]interface{}) [
 				preds = append(preds, pred)
 			}
 		case "brand_ilike":
-			preds = append(preds, squirrel.Expr("brand ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "brand", value)
 		case "model_ilike":
-			preds = append(preds, squirrel.Expr("model ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "model", value)
 		case "location_ilike":
-			preds = append(preds, squirrel.Expr("location ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "location", value)
 		case "address_ilike":
-			preds = append(preds, squirrel.Expr("address ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "address", value)
 		case "salesman_ilike":
-			preds = append(preds, squirrel.Expr("salesman ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "salesman", value)
 		case "status":
-			preds = append(preds, squirrel.Eq{"status": value})
-		case "has_photo":
-			if value.(bool) {
-				preds = append(preds, squirrel.Expr("photos IS NOT NULL AND CASE WHEN jsonb_typeof(photos) = 'array' THEN jsonb_array_length(photos) > 0 ELSE false END"))
+			if b, ok := asBool(value); ok {
+				preds = append(preds, squirrel.Eq{"status": b})
 			} else {
-				preds = append(preds, squirrel.Expr("(photos IS NULL OR CASE WHEN jsonb_typeof(photos) = 'array' THEN jsonb_array_length(photos) = 0 ELSE true END)"))
+				preds = append(preds, squirrel.Expr("FALSE"))
+			}
+		case "has_photo":
+			if b, ok := value.(bool); ok {
+				if b {
+					preds = append(preds, squirrel.Expr("photos IS NOT NULL AND CASE WHEN jsonb_typeof(photos) = 'array' THEN jsonb_array_length(photos) > 0 ELSE false END"))
+				} else {
+					preds = append(preds, squirrel.Expr("(photos IS NULL OR CASE WHEN jsonb_typeof(photos) = 'array' THEN jsonb_array_length(photos) = 0 ELSE true END)"))
+				}
 			}
 		case "number_ilike":
-			preds = append(preds, buildCodePredicate("number", value))
+			if pred := buildCodePredicate("number", value); pred != nil {
+				preds = append(preds, pred)
+			}
 		case "oem_code_ilike":
-			preds = append(preds, buildCodePredicate("oem_code", value))
+			if pred := buildCodePredicate("oem_code", value); pred != nil {
+				preds = append(preds, pred)
+			}
 		case "vin_ilike":
-			preds = append(preds, squirrel.Expr("vin ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "vin", value)
 		case "body_brand_ilike":
-			preds = append(preds, squirrel.Expr("body_brand ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "body_brand", value)
 		case "engine_brand_ilike":
-			preds = append(preds, squirrel.Expr("engine_brand ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "engine_brand", value)
 		case "car_release_date_ilike":
-			preds = append(preds, squirrel.Expr("car_release_date ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "car_release_date", value)
 		case "car_release_period_ilike":
-			preds = append(preds, squirrel.Expr("car_release_period ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "car_release_period", value)
 		case "transmission_ilike":
-			preds = append(preds, squirrel.Expr("transmission ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "transmission", value)
 		case "drive_ilike":
-			preds = append(preds, squirrel.Expr("drive ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "drive", value)
 		case "condition_ilike":
-			preds = append(preds, squirrel.Expr("condition ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "condition", value)
 		case "manufacturer_ilike":
-			preds = append(preds, squirrel.Expr("manufacturer ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "manufacturer", value)
 		case "defect_ilike":
-			preds = append(preds, squirrel.Expr("defect ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "defect", value)
 		case "color_ilike":
-			preds = append(preds, squirrel.Expr("color ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "color", value)
 		case "min_price":
 			preds = append(preds, squirrel.GtOrEq{"price": value})
 		case "max_price":
@@ -201,40 +250,58 @@ func (r *partRepository) buildFilterPredicates(filters map[string]interface{}) [
 		case "max_quantity":
 			preds = append(preds, squirrel.LtOrEq{"quantity": value})
 		case "front_rear_ilike":
-			preds = append(preds, buildSynonymPredicates("front_rear", catalog.ExpandFrontRearSynonyms(value.(string))))
+			if s, ok := asString(value); ok {
+				if pred := buildSynonymPredicates("front_rear", catalog.ExpandFrontRearSynonyms(s)); pred != nil {
+					preds = append(preds, pred)
+				}
+			}
 		case "left_right_ilike":
-			preds = append(preds, buildSynonymPredicates("left_right", catalog.ExpandLeftRightSynonyms(value.(string))))
+			if s, ok := asString(value); ok {
+				if pred := buildSynonymPredicates("left_right", catalog.ExpandLeftRightSynonyms(s)); pred != nil {
+					preds = append(preds, pred)
+				}
+			}
 		case "top_bottom_ilike":
-			preds = append(preds, buildSynonymPredicates("top_bottom", catalog.ExpandTopBottomSynonyms(value.(string))))
+			if s, ok := asString(value); ok {
+				if pred := buildSynonymPredicates("top_bottom", catalog.ExpandTopBottomSynonyms(s)); pred != nil {
+					preds = append(preds, pred)
+				}
+			}
 		case "manufacturer_code_ilike":
-			preds = append(preds, buildCodePredicate("manufacturer_code", value))
+			if pred := buildCodePredicate("manufacturer_code", value); pred != nil {
+				preds = append(preds, pred)
+			}
 		case "supplier_code_ilike":
-			preds = append(preds, squirrel.Expr("supplier_code ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "supplier_code", value)
 		case "transmission_model_ilike":
-			preds = append(preds, squirrel.Expr("transmission_model ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "transmission_model", value)
 		case "wear_percentage_ilike":
-			preds = append(preds, squirrel.Expr("wear_percentage ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "wear_percentage", value)
 		case "season_ilike":
-			preds = append(preds, squirrel.Expr("season ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "season", value)
 		case "diameter_ilike":
-			preds = append(preds, squirrel.Expr("diameter ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "diameter", value)
 		case "width_ilike":
-			preds = append(preds, squirrel.Expr("width ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "width", value)
 		case "profile_ilike":
-			preds = append(preds, squirrel.Expr("profile ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "profile", value)
 		case "tire_quantity_ilike":
-			preds = append(preds, squirrel.Expr("tire_quantity ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "tire_quantity", value)
 		case "drilling_ilike":
-			preds = append(preds, squirrel.Expr("drilling ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "drilling", value)
 		case "offset_ilike":
-			preds = append(preds, squirrel.Expr("\"offset\" ILIKE ?", "%"+value.(string)+"%"))
+			if s, ok := asString(value); ok {
+				preds = append(preds, squirrel.Expr(`"offset" ILIKE ?`, "%"+s+"%"))
+			}
 		case "center_hole_diameter_ilike":
-			preds = append(preds, squirrel.Expr("center_hole_diameter ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "center_hole_diameter", value)
 		case "tire_model_ilike":
-			preds = append(preds, squirrel.Expr("tire_model ILIKE ?", "%"+value.(string)+"%"))
+			preds = appendILIKEPredicate(preds, "tire_model", value)
 		case "search":
-			if sp := buildSearchPredicates(value.(string)); len(sp) > 0 {
-				preds = append(preds, sp...)
+			if s, ok := asString(value); ok {
+				if sp := buildSearchPredicates(s); len(sp) > 0 {
+					preds = append(preds, sp...)
+				}
 			}
 		}
 	}

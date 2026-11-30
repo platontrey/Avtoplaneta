@@ -34,6 +34,7 @@ func NewRedisEventConsumer(client *redis.Client, orderRepo repository.OrderRepos
 		Group:         "orders-service-group",
 		BatchSize:     10,
 		BlockDuration: 5 * time.Second,
+		EnableDLQ:     true,
 	}
 
 	consumer.worker = redisstream.NewConsumerGroupWorker(client, consumer.processMessage, cfg)

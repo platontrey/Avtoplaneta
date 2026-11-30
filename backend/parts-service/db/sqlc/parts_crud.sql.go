@@ -72,7 +72,7 @@ type CreatePartParams struct {
 	Profile            string             `json:"profile"`
 	TireQuantity       string             `json:"tire_quantity"`
 	Drilling           string             `json:"drilling"`
-	Offset             string             `json:"offset"`
+	TireOffset         string             `json:"tire_offset"`
 	CenterHoleDiameter string             `json:"center_hole_diameter"`
 	TireModel          string             `json:"tire_model"`
 }
@@ -125,7 +125,7 @@ func (q *Queries) CreatePart(ctx context.Context, arg CreatePartParams) (CreateP
 		arg.Profile,
 		arg.TireQuantity,
 		arg.Drilling,
-		arg.Offset,
+		arg.TireOffset,
 		arg.CenterHoleDiameter,
 		arg.TireModel,
 	)
@@ -134,25 +134,48 @@ func (q *Queries) CreatePart(ctx context.Context, arg CreatePartParams) (CreateP
 	return i, err
 }
 
-const DeleteExpiredParts = `-- name: DeleteExpiredParts :execrows
-DELETE FROM parts WHERE to_delete_at IS NOT NULL AND to_delete_at <= $1
+const DeleteExpiredParts = `-- name: DeleteExpiredParts :many
+DELETE FROM parts
+WHERE to_delete_at IS NOT NULL
+  AND to_delete_at <= $1
+RETURNING id, photos
 `
 
-func (q *Queries) DeleteExpiredParts(ctx context.Context, toDeleteAt pgtype.Timestamptz) (int64, error) {
-	result, err := q.db.Exec(ctx, DeleteExpiredParts, toDeleteAt)
+type DeleteExpiredPartsRow struct {
+	ID     int64  `json:"id"`
+	Photos []byte `json:"photos"`
+}
+
+func (q *Queries) DeleteExpiredParts(ctx context.Context, before pgtype.Timestamptz) ([]DeleteExpiredPartsRow, error) {
+	rows, err := q.db.Query(ctx, DeleteExpiredParts, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeleteExpiredPartsRow{}
+	for rows.Next() {
+		var i DeleteExpiredPartsRow
+		if err := rows.Scan(&i.ID, &i.Photos); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const DeletePart = `-- name: DeletePart :execrows
+DELETE FROM parts WHERE id = $1 AND deleted_at IS NULL
+`
+
+func (q *Queries) DeletePart(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, DeletePart, id)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const DeletePart = `-- name: DeletePart :exec
-DELETE FROM parts WHERE id = $1
-`
-
-func (q *Queries) DeletePart(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, DeletePart, id)
-	return err
 }
 
 const GetAllParts = `-- name: GetAllParts :many
@@ -417,34 +440,113 @@ func (q *Queries) GetPartsForXML(ctx context.Context) ([]Part, error) {
 	return items, nil
 }
 
-const MarkForDeletion = `-- name: MarkForDeletion :exec
-UPDATE parts SET to_delete_at = $2, updated_at = NOW() WHERE id = $1
+const GetVisiblePartsForReindex = `-- name: GetVisiblePartsForReindex :many
+SELECT id, seller_id, price, created_at, updated_at, deleted_at, to_delete_at, quantity, status, name, description, category, salesman, location, address, brand, model, photos, vin, body_brand, engine_brand, car_release_date, front_rear, left_right, top_bottom, number, manufacturer, manufacturer_code, oem_code, color, condition, supplier_code, defect, transmission, transmission_model, drive, wear_percentage, season, diameter, width, profile, tire_quantity, drilling, "offset", center_hole_diameter, tire_model, car_release_period FROM parts
+WHERE deleted_at IS NULL
+  AND to_delete_at IS NULL
+  AND quantity >= 0
+ORDER BY id
+`
+
+func (q *Queries) GetVisiblePartsForReindex(ctx context.Context) ([]Part, error) {
+	rows, err := q.db.Query(ctx, GetVisiblePartsForReindex)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Part{}
+	for rows.Next() {
+		var i Part
+		if err := rows.Scan(
+			&i.ID,
+			&i.SellerID,
+			&i.Price,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.ToDeleteAt,
+			&i.Quantity,
+			&i.Status,
+			&i.Name,
+			&i.Description,
+			&i.Category,
+			&i.Salesman,
+			&i.Location,
+			&i.Address,
+			&i.Brand,
+			&i.Model,
+			&i.Photos,
+			&i.Vin,
+			&i.BodyBrand,
+			&i.EngineBrand,
+			&i.CarReleaseDate,
+			&i.FrontRear,
+			&i.LeftRight,
+			&i.TopBottom,
+			&i.Number,
+			&i.Manufacturer,
+			&i.ManufacturerCode,
+			&i.OemCode,
+			&i.Color,
+			&i.Condition,
+			&i.SupplierCode,
+			&i.Defect,
+			&i.Transmission,
+			&i.TransmissionModel,
+			&i.Drive,
+			&i.WearPercentage,
+			&i.Season,
+			&i.Diameter,
+			&i.Width,
+			&i.Profile,
+			&i.TireQuantity,
+			&i.Drilling,
+			&i.Offset,
+			&i.CenterHoleDiameter,
+			&i.TireModel,
+			&i.CarReleasePeriod,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const MarkForDeletion = `-- name: MarkForDeletion :execrows
+UPDATE parts SET to_delete_at = $1, updated_at = NOW() WHERE id = $2 AND deleted_at IS NULL
 `
 
 type MarkForDeletionParams struct {
-	ID         int64              `json:"id"`
 	ToDeleteAt pgtype.Timestamptz `json:"to_delete_at"`
+	ID         int64              `json:"id"`
 }
 
-func (q *Queries) MarkForDeletion(ctx context.Context, arg MarkForDeletionParams) error {
-	_, err := q.db.Exec(ctx, MarkForDeletion, arg.ID, arg.ToDeleteAt)
-	return err
+func (q *Queries) MarkForDeletion(ctx context.Context, arg MarkForDeletionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, MarkForDeletion, arg.ToDeleteAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const RenameSellerInParts = `-- name: RenameSellerInParts :many
 UPDATE parts
-SET salesman = $2, updated_at = NOW()
-WHERE seller_id = $1 AND deleted_at IS NULL AND salesman IS DISTINCT FROM $2
+SET salesman = $1, updated_at = NOW()
+WHERE seller_id = $2 AND deleted_at IS NULL AND salesman IS DISTINCT FROM $1
 RETURNING id
 `
 
 type RenameSellerInPartsParams struct {
-	SellerID int64  `json:"seller_id"`
 	Salesman string `json:"salesman"`
+	SellerID int64  `json:"seller_id"`
 }
 
 func (q *Queries) RenameSellerInParts(ctx context.Context, arg RenameSellerInPartsParams) ([]int64, error) {
-	rows, err := q.db.Query(ctx, RenameSellerInParts, arg.SellerID, arg.Salesman)
+	rows, err := q.db.Query(ctx, RenameSellerInParts, arg.Salesman, arg.SellerID)
 	if err != nil {
 		return nil, err
 	}
@@ -463,25 +565,31 @@ func (q *Queries) RenameSellerInParts(ctx context.Context, arg RenameSellerInPar
 	return items, nil
 }
 
-const SoftDeletePart = `-- name: SoftDeletePart :exec
-UPDATE parts SET deleted_at = NOW() WHERE id = $1
+const SoftDeletePart = `-- name: SoftDeletePart :execrows
+UPDATE parts SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL
 `
 
-func (q *Queries) SoftDeletePart(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, SoftDeletePart, id)
-	return err
+func (q *Queries) SoftDeletePart(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, SoftDeletePart, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const UpdatePartPhotos = `-- name: UpdatePartPhotos :exec
-UPDATE parts SET photos = $2, updated_at = NOW() WHERE id = $1
+const UpdatePartPhotos = `-- name: UpdatePartPhotos :execrows
+UPDATE parts SET photos = $1, updated_at = NOW() WHERE id = $2 AND deleted_at IS NULL
 `
 
 type UpdatePartPhotosParams struct {
-	ID     int64  `json:"id"`
 	Photos []byte `json:"photos"`
+	ID     int64  `json:"id"`
 }
 
-func (q *Queries) UpdatePartPhotos(ctx context.Context, arg UpdatePartPhotosParams) error {
-	_, err := q.db.Exec(ctx, UpdatePartPhotos, arg.ID, arg.Photos)
-	return err
+func (q *Queries) UpdatePartPhotos(ctx context.Context, arg UpdatePartPhotosParams) (int64, error) {
+	result, err := q.db.Exec(ctx, UpdatePartPhotos, arg.Photos, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

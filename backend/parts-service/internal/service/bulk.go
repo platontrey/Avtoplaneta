@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 
 	partsv1 "avtoplaneta/gen/parts/v1"
@@ -34,6 +35,40 @@ func isFilterEmpty(f *partsv1.GetInventoryRequest) bool {
 		f.GetWearPercentage() == "" && f.GetSeason() == "" && f.GetDiameter() == "" &&
 		f.GetWidth() == "" && f.GetProfile() == "" && f.GetTireQuantity() == "" && f.GetDrilling() == "" &&
 		f.GetOffset() == "" && f.GetCenterHoleDiameter() == "" && f.GetTireModel() == ""
+}
+
+func validateBulkOperations(ops *partsv1.BulkFieldOperations) error {
+	if ops == nil {
+		return nil
+	}
+	if ops.Quantity != nil && ops.GetQuantity() < 0 {
+		return domain.NewDomainError(domain.ErrValidation, "количество должно быть не менее 0")
+	}
+	if ops.Price != nil {
+		val := ops.Price.Value
+		if math.IsNaN(val) || math.IsInf(val, 0) {
+			return domain.NewDomainError(domain.ErrValidation, "некорректное значение цены")
+		}
+		switch ops.Price.Mode {
+		case partsv1.PriceOperationMode_PRICE_OPERATION_MODE_PERCENT:
+			if val < -100 {
+				return domain.NewDomainError(domain.ErrValidation, "процент изменения цены не может быть меньше -100%")
+			}
+		case partsv1.PriceOperationMode_PRICE_OPERATION_MODE_OFFSET:
+			// Смещение цены может быть отрицательным (скидка); итоговое значение ограничивается в SQL через GREATEST(0.0, ...).
+		default:
+			if val < 0 {
+				return domain.NewDomainError(domain.ErrValidation, "цена не может быть отрицательной")
+			}
+		}
+	}
+	if ops.Name != nil && len(ops.GetName()) > 255 {
+		return domain.NewDomainError(domain.ErrValidation, "название слишком длинное")
+	}
+	if ops.Description != nil && len(ops.GetDescription()) > 1000 {
+		return domain.NewDomainError(domain.ErrValidation, "описание слишком длинное")
+	}
+	return nil
 }
 
 func inventoryQueryParamsFromProtoFilter(f *partsv1.GetInventoryRequest) domain.InventoryQueryParams {
@@ -156,7 +191,7 @@ func (s *inventoryService) resolveDeleteIDs(ctx context.Context, req *partsv1.Bu
 	scope := req.GetScope()
 	if scope != nil && scope.GetType() == partsv1.BulkScopeType_BULK_SCOPE_TYPE_FILTER {
 		if isFilterEmpty(scope.GetFilter()) && !req.GetConfirmEntireCatalog() {
-			return nil, errors.New("массовое удаление всего каталога требует явного подтверждения (confirm_entire_catalog)")
+			return nil, ErrEntireCatalogConfirmationRequired
 		}
 		resolved, err := s.resolvePartIDsFromFilter(ctx, scope.GetFilter())
 		if err != nil {
@@ -227,10 +262,32 @@ func convertLegacyPartsUpdates(parts []*partsv1.BulkUpdatePartData) []map[string
 	return updates
 }
 
+func validateLegacyPartsUpdates(updates []map[string]interface{}) ([]map[string]interface{}, error) {
+	processed := make([]map[string]interface{}, len(updates))
+	for i, update := range updates {
+		rawFields := make(map[string]interface{}, len(update))
+		for k, v := range update {
+			if k == "id" {
+				continue
+			}
+			rawFields[k] = v
+		}
+		cleanFields, err := domain.ProcessPartUpdates(rawFields, nil)
+		if err != nil {
+			return nil, fmt.Errorf("элемент #%d: %w", i, err)
+		}
+		if idVal, exists := update["id"]; exists {
+			cleanFields["id"] = idVal
+		}
+		processed[i] = cleanFields
+	}
+	return processed, nil
+}
+
 func (s *inventoryService) prepareBulkUpdateFilter(ctx context.Context, req *partsv1.BulkUpdatePartsRequest) (map[string]interface{}, bool, error) {
 	if req.GetScope().GetType() == partsv1.BulkScopeType_BULK_SCOPE_TYPE_FILTER {
 		if isFilterEmpty(req.GetScope().GetFilter()) && !req.GetConfirmEntireCatalog() {
-			return nil, false, errors.New("массовая операция над всем каталогом требует явного подтверждения (confirm_entire_catalog)")
+			return nil, false, ErrEntireCatalogConfirmationRequired
 		}
 
 		params := inventoryQueryParamsFromProtoFilter(req.GetScope().GetFilter())
@@ -261,7 +318,11 @@ func (s *inventoryService) prepareBulkUpdateFilter(ctx context.Context, req *par
 }
 
 func (s *inventoryService) executeLegacyBulkUpdate(ctx context.Context, parts []*partsv1.BulkUpdatePartData) (int, error) {
-	updates := convertLegacyPartsUpdates(parts)
+	rawUpdates := convertLegacyPartsUpdates(parts)
+	updates, err := validateLegacyPartsUpdates(rawUpdates)
+	if err != nil {
+		return 0, err
+	}
 	count, err := s.repo.BulkUpdate(ctx, updates)
 	if err != nil {
 		slog.ErrorContext(ctx, "InventoryService.BulkUpdateParts: Failed legacy bulk update", logger.Err(err))
@@ -274,6 +335,10 @@ func (s *inventoryService) executeLegacyBulkUpdate(ctx context.Context, parts []
 func (s *inventoryService) BulkUpdateParts(ctx context.Context, req *partsv1.BulkUpdatePartsRequest) (int, error) {
 	if req == nil {
 		return 0, nil
+	}
+
+	if err := validateBulkOperations(req.GetOperations()); err != nil {
+		return 0, err
 	}
 
 	slog.InfoContext(ctx, "InventoryService.BulkUpdateParts: Starting bulk update",

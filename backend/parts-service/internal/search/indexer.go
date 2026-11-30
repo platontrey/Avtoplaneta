@@ -28,6 +28,7 @@ func partToESPart(part *domain.Part) ElasticsearchPart {
 		Brand:              part.Brand,
 		Model:              part.Model,
 		Photos:             part.Photos,
+		ToDeleteAt:         part.ToDeleteAt,
 		FrontRear:          part.FrontRear,
 		LeftRight:          part.LeftRight,
 		TopBottom:          part.TopBottom,

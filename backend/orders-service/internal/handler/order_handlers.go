@@ -1,10 +1,12 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -12,6 +14,35 @@ import (
 	"avtoplaneta/pkg/logger"
 	"orders-service/internal/domain"
 )
+
+func writeOrderError(c *gin.Context, err error, fallbackMsg string) {
+	switch {
+	case domain.IsNotFoundError(err):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case domain.IsValidationError(err):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	case domain.IsConflictError(err),
+		errors.Is(err, domain.ErrOrderAlreadyCompleted),
+		errors.Is(err, domain.ErrOrderCancelled),
+		errors.Is(err, domain.ErrInvalidStatusTransition),
+		errors.Is(err, domain.ErrOrderEmpty):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case domain.IsUnavailableError(err):
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fallbackMsg})
+	}
+}
+
+func isOperatorRestrictedOrderStatus(raw string) bool {
+	switch strings.TrimSpace(raw) {
+	case "completed", "green", "Выдан клиенту", "Выдан / Завершён", "Завершён",
+		"cancelled", "Отменен", "Отменён", "Возврат":
+		return true
+	default:
+		return false
+	}
+}
 
 // GetOrdersHandler обрабатывает запрос на получение заказов (активных или завершённых по ?state=completed)
 func (h *Handler) GetOrdersHandler(c *gin.Context) {
@@ -133,13 +164,7 @@ func (h *Handler) CreateOrderHandler(c *gin.Context) {
 			logger.Err(err),
 		)
 
-		if domain.IsValidationError(err) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error": "Failed to create order",
-			})
-		}
+		writeOrderError(c, err, "Failed to create order")
 		return
 	}
 
@@ -170,12 +195,15 @@ func (h *Handler) UpdateOrderStatusHandler(c *gin.Context) {
 		return
 	}
 
-	if err := h.ordersService.UpdateOrderStatus(ctx, orderID, req.Status); err != nil {
-		if domain.IsValidationError(err) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update order status"})
+	if user, ok := authcontext.FromRequest(c.Request); ok && user.Role == "operator" {
+		if isOperatorRestrictedOrderStatus(req.Status) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Операторы склада не могут завершать или отменять заказы"})
+			return
 		}
+	}
+
+	if err := h.ordersService.UpdateOrderStatus(ctx, orderID, req.Status); err != nil {
+		writeOrderError(c, err, "Failed to update order status")
 		return
 	}
 
@@ -199,7 +227,15 @@ func (h *Handler) UpdateOrderDetailsHandler(c *gin.Context) {
 
 	user, ok := authcontext.FromRequest(c.Request)
 	if ok && user.Role == "operator" {
-		// Оператор склада может менять только складской статус и заметки, но не финансовые данные
+		if req.Status != nil && isOperatorRestrictedOrderStatus(*req.Status) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Операторы склада не могут завершать или отменять заказы"})
+			return
+		}
+		if req.WarehouseStatus != nil && strings.TrimSpace(*req.WarehouseStatus) == "shipped" {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Операторы склада не могут переводить заказ в отгруженный/завершённый статус"})
+			return
+		}
+		// Оператор склада может менять только промежуточный складской статус и заметки, но не финансовые данные
 		req.PaymentStatus = nil
 		req.Discount = nil
 	}
@@ -220,13 +256,7 @@ func (h *Handler) UpdateOrderDetailsHandler(c *gin.Context) {
 
 	updated, err := h.ordersService.UpdateOrderDetails(ctx, orderID, input)
 	if err != nil {
-		if domain.IsNotFoundError(err) {
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-		} else if domain.IsValidationError(err) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update order"})
-		}
+		writeOrderError(c, err, "Failed to update order")
 		return
 	}
 
@@ -250,11 +280,7 @@ func (h *Handler) CompleteOrderHandler(c *gin.Context) {
 	}
 
 	if err := h.ordersService.CompleteOrder(ctx, orderID); err != nil {
-		if domain.IsNotFoundError(err) {
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to complete order"})
-		}
+		writeOrderError(c, err, "Failed to complete order")
 		return
 	}
 
@@ -280,11 +306,7 @@ func (h *Handler) DeleteOrderHandler(c *gin.Context) {
 	}
 
 	if err := h.ordersService.DeleteOrder(ctx, orderID); err != nil {
-		if domain.IsNotFoundError(err) {
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete order"})
-		}
+		writeOrderError(c, err, "Failed to delete order")
 		return
 	}
 
@@ -329,15 +351,7 @@ func (h *Handler) AddOrderItemHandler(c *gin.Context) {
 			logger.Err(err),
 		)
 
-		if domain.IsNotFoundError(err) {
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-		} else if domain.IsValidationError(err) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error": "Failed to add item to order",
-			})
-		}
+		writeOrderError(c, err, "Failed to add item to order")
 		return
 	}
 
@@ -376,13 +390,7 @@ func (h *Handler) UpdateOrderItemHandler(c *gin.Context) {
 	}
 
 	if err := h.ordersService.UpdateOrderItem(ctx, orderID, itemID, input); err != nil {
-		if domain.IsNotFoundError(err) {
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-		} else if domain.IsValidationError(err) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update order item"})
-		}
+		writeOrderError(c, err, "Failed to update order item")
 		return
 	}
 
@@ -410,13 +418,7 @@ func (h *Handler) DeleteOrderItemHandler(c *gin.Context) {
 	}
 
 	if err := h.ordersService.DeleteOrderItem(ctx, orderID, itemID); err != nil {
-		if domain.IsNotFoundError(err) {
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-		} else if domain.IsValidationError(err) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete order item"})
-		}
+		writeOrderError(c, err, "Failed to delete order item")
 		return
 	}
 

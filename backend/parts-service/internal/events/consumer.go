@@ -80,8 +80,10 @@ func (c *RedisEventConsumer) processMessage(ctx context.Context, msg redis.XMess
 	}
 
 	switch eventType {
-	case "order_completed":
+	case constants.EventOrderCompleted:
 		return c.handleOrderCompleted(ctx, msg)
+	case constants.EventOrderDeleted, constants.EventOrderCancelled:
+		return c.handleOrderReversed(ctx, msg)
 	case "defect_report_created":
 		slog.InfoContext(ctx, "Legacy defect_report_created event acknowledged without processing (now processed synchronously)", slog.String("message_id", msg.ID))
 		return nil
@@ -127,8 +129,8 @@ func (c *RedisEventConsumer) handleOrderCompleted(ctx context.Context, msg redis
 		return err
 	}
 
-	// Обновляем статистику доходов
-	if err := c.service.UpdateEarnings(ctx, amount); err != nil {
+	// Идемпотентно обновляем статистику доходов по order_id
+	if err := c.service.UpdateEarningsForOrder(ctx, orderID, amount); err != nil {
 		slog.ErrorContext(ctx, "Failed to update earnings", logger.Err(err), slog.Int64("order_id", orderID))
 		return err
 	}
@@ -137,6 +139,34 @@ func (c *RedisEventConsumer) handleOrderCompleted(ctx context.Context, msg redis
 		slog.Int64("order_id", orderID),
 		slog.Float64("amount", amount))
 
+	return nil
+}
+
+// handleOrderReversed откатывает начисленную выручку, если отменённый или удалённый заказ был завершён.
+func (c *RedisEventConsumer) handleOrderReversed(ctx context.Context, msg redis.XMessage) error {
+	wasCompleted, _ := msg.Values["was_completed"].(string)
+	if wasCompleted != "true" {
+		return nil
+	}
+
+	orderIDStr, ok := msg.Values["order_id"].(string)
+	if !ok {
+		slog.WarnContext(ctx, "Invalid order reversal event: missing order_id", slog.String("message_id", msg.ID))
+		return nil
+	}
+
+	orderID, err := strconv.ParseInt(orderIDStr, 10, 64)
+	if err != nil || orderID <= 0 {
+		slog.ErrorContext(ctx, "Invalid order_id format in reversal event", logger.Err(err), slog.String("order_id", orderIDStr))
+		return err
+	}
+
+	if err := c.service.ReverseEarningsForOrder(ctx, orderID); err != nil {
+		slog.ErrorContext(ctx, "Failed to reverse earnings", logger.Err(err), slog.Int64("order_id", orderID))
+		return err
+	}
+
+	slog.InfoContext(ctx, "Successfully processed order earnings reversal event", slog.Int64("order_id", orderID))
 	return nil
 }
 
@@ -191,12 +221,12 @@ func (c *RedisEventConsumer) handlePartIndexRequested(ctx context.Context, msg r
 		return nil
 	}
 
-	if !constants.IsVisiblePart(int32(part.Quantity)) {
+	if !constants.IsVisiblePart(int32(part.Quantity)) || part.ToDeleteAt != nil {
 		if err := c.es.DeletePartFromIndex(ctx, part.ID); err != nil {
-			slog.ErrorContext(ctx, "Failed to delete sold part from Elasticsearch index", logger.Err(err), slog.Int64("part_id", partID))
+			slog.ErrorContext(ctx, "Failed to delete invisible part from Elasticsearch index", logger.Err(err), slog.Int64("part_id", partID))
 			return err
 		}
-		slog.InfoContext(ctx, "Removed sold part from Elasticsearch via Redis Streams", slog.Int64("part_id", partID))
+		slog.InfoContext(ctx, "Removed invisible part from Elasticsearch via Redis Streams", slog.Int64("part_id", partID))
 		return nil
 	}
 

@@ -130,17 +130,24 @@ WITH order_totals AS (
 )
 SELECT c.id, c.name, c.phone, c.city, c.preferred_tk, c.passport_or_inn,
        c.category, c.discount_percent, c.notes, c.created_at, c.updated_at,
-       COUNT(o.id)::bigint AS total_orders,
-       COALESCE(SUM(CASE WHEN o.auto_deleted = TRUE OR o.status IN ('green', 'completed') OR o.payment_status = 'paid' THEN order_totals.total ELSE 0 END), 0)::double precision AS total_spent,
-       MAX(o.created_at)::timestamptz AS last_order_at
+       COUNT(o.id) FILTER (WHERE o.status NOT IN ('cancelled', 'Отменен', 'Возврат'))::bigint AS total_orders,
+       COALESCE(SUM(
+           CASE
+               WHEN o.status NOT IN ('cancelled', 'Отменен', 'Возврат')
+                    AND (o.auto_deleted = TRUE OR o.status IN ('green', 'completed') OR o.payment_status = 'paid')
+               THEN GREATEST(COALESCE(order_totals.total, 0) - COALESCE(o.discount, 0), 0)
+               ELSE 0
+           END
+       ), 0)::double precision AS total_spent,
+       MAX(o.created_at) FILTER (WHERE o.status NOT IN ('cancelled', 'Отменен', 'Возврат'))::timestamptz AS last_order_at
 FROM customers c
 LEFT JOIN orders o ON o.customer_id = c.id
 LEFT JOIN order_totals ON order_totals.order_id = o.id
 WHERE ($1::text = '' OR c.category = $1::text)
-  AND ($2::text = '' OR 
-       c.name ILIKE '%' || $2::text || '%' OR 
-       c.phone ILIKE '%' || $2::text || '%' OR 
-       c.city ILIKE '%' || $2::text || '%' OR 
+  AND ($2::text = '' OR
+       c.name ILIKE '%' || $2::text || '%' OR
+       c.phone ILIKE '%' || $2::text || '%' OR
+       c.city ILIKE '%' || $2::text || '%' OR
        c.preferred_tk ILIKE '%' || $2::text || '%')
 GROUP BY c.id
 ORDER BY c.updated_at DESC
@@ -213,21 +220,20 @@ func (q *Queries) ListCustomersWithStats(ctx context.Context, arg ListCustomersW
 
 const UpdateCustomer = `-- name: UpdateCustomer :one
 UPDATE customers
-SET name = $2,
-    phone = $3,
-    city = $4,
-    preferred_tk = $5,
-    passport_or_inn = $6,
-    category = $7,
-    discount_percent = $8,
-    notes = $9,
+SET name = $1,
+    phone = $2,
+    city = $3,
+    preferred_tk = $4,
+    passport_or_inn = $5,
+    category = $6,
+    discount_percent = $7,
+    notes = $8,
     updated_at = NOW()
-WHERE id = $1
+WHERE id = $9
 RETURNING id, discount_percent, created_at, updated_at, category, name, phone, city, preferred_tk, passport_or_inn, notes
 `
 
 type UpdateCustomerParams struct {
-	ID              int64   `json:"id"`
 	Name            string  `json:"name"`
 	Phone           string  `json:"phone"`
 	City            string  `json:"city"`
@@ -236,11 +242,11 @@ type UpdateCustomerParams struct {
 	Category        string  `json:"category"`
 	DiscountPercent float64 `json:"discount_percent"`
 	Notes           string  `json:"notes"`
+	ID              int64   `json:"id"`
 }
 
 func (q *Queries) UpdateCustomer(ctx context.Context, arg UpdateCustomerParams) (Customer, error) {
 	row := q.db.QueryRow(ctx, UpdateCustomer,
-		arg.ID,
 		arg.Name,
 		arg.Phone,
 		arg.City,
@@ -249,6 +255,7 @@ func (q *Queries) UpdateCustomer(ctx context.Context, arg UpdateCustomerParams) 
 		arg.Category,
 		arg.DiscountPercent,
 		arg.Notes,
+		arg.ID,
 	)
 	var i Customer
 	err := row.Scan(

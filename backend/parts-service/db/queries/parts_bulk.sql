@@ -1,16 +1,16 @@
 -- name: BulkDeleteByIDs :exec
-DELETE FROM parts WHERE id = ANY($1::bigint[]);
+DELETE FROM parts WHERE id = ANY(sqlc.arg(ids)::bigint[]);
 
 -- name: BulkUpdateFieldsByIDs :many
 UPDATE parts
 SET
     price = CASE
         WHEN sqlc.arg(has_price)::boolean AND sqlc.arg(price_mode)::text = 'percent'
-            THEN ROUND((price * (1.0 + sqlc.arg(price_val)::float8 / 100.0))::numeric, 2)::double precision
+            THEN GREATEST(0.0, ROUND((price * (1.0 + sqlc.arg(price_val)::float8 / 100.0))::numeric, 2)::double precision)
         WHEN sqlc.arg(has_price)::boolean AND sqlc.arg(price_mode)::text = 'offset'
             THEN GREATEST(0.0, price + sqlc.arg(price_val)::float8)
         WHEN sqlc.arg(has_price)::boolean AND sqlc.arg(price_mode)::text = 'set'
-            THEN sqlc.arg(price_val)::float8
+            THEN GREATEST(0.0, sqlc.arg(price_val)::float8)
         ELSE price
     END,
     name = CASE WHEN sqlc.arg(has_name)::boolean THEN sqlc.arg(name)::text ELSE name END,

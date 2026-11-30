@@ -6,18 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"log/slog"
-
-	"avtoplaneta/pkg/logger"
-	"google.golang.org/protobuf/encoding/protojson"
 
 	partsv1 "avtoplaneta/gen/parts/v1"
+	"avtoplaneta/pkg/logger"
+	"google.golang.org/protobuf/encoding/protojson"
 	"parts-service/internal/domain"
+	"parts-service/internal/service"
 )
 
 func parseBulkDeleteLegacyJSON(bodyBytes []byte) (*partsv1.BulkDeletePartsRequest, error) {
@@ -43,8 +43,13 @@ func parseLegacyUpdateItem(item map[string]interface{}) *partsv1.BulkUpdatePartD
 	}
 	for k, v := range item {
 		if k == "id" {
-			if idFloat, ok := v.(float64); ok {
-				partData.Id = int64(idFloat)
+			switch idVal := v.(type) {
+			case float64:
+				partData.Id = int64(idVal)
+			case int64:
+				partData.Id = idVal
+			case int:
+				partData.Id = int64(idVal)
 			}
 			continue
 		}
@@ -92,6 +97,10 @@ func (h *Handler) BulkDeletePartsHandler(c *gin.Context) {
 	ctx := c.Request.Context()
 	deletedCount, err := h.inventoryService.BulkDeletePartsWithProto(ctx, protoReq)
 	if err != nil {
+		if errors.Is(err, domain.ErrValidation) || errors.Is(err, service.ErrEntireCatalogConfirmationRequired) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		slog.ErrorContext(ctx, "BulkDeletePartsHandler: Failed to bulk delete parts", logger.Err(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось удалить запчасти"})
 		return
@@ -136,6 +145,10 @@ func (h *Handler) BulkUpdatePartsHandler(c *gin.Context) {
 	ctx := c.Request.Context()
 	updatedCount, err := h.inventoryService.BulkUpdateParts(ctx, &protoReq)
 	if err != nil {
+		if errors.Is(err, domain.ErrValidation) || errors.Is(err, service.ErrEntireCatalogConfirmationRequired) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		slog.ErrorContext(ctx, "BulkUpdatePartsHandler: Failed to bulk update parts", logger.Err(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось обновить запчасти"})
 		return

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"testing"
+	"time"
 
 	partsv1 "avtoplaneta/gen/parts/v1"
 	"github.com/gin-gonic/gin"
@@ -19,9 +20,12 @@ import (
 )
 
 type inventoryParamsCaptureService struct {
-	params domain.InventoryQueryParams
-	parts  []domain.Part
-	err    error
+	params        domain.InventoryQueryParams
+	parts         []domain.Part
+	err           error
+	decreaseErr   error
+	increaseErr   error
+	totalEarnings float64
 }
 
 func (s *inventoryParamsCaptureService) GetInventory(_ context.Context, params domain.InventoryQueryParams) ([]domain.Part, error) {
@@ -67,7 +71,7 @@ func (s *inventoryParamsCaptureService) DuplicatePart(_ context.Context, id int6
 			return &dup, nil
 		}
 	}
-	return nil, nil
+	return nil, domain.ErrPartNotFound
 }
 
 func (s *inventoryParamsCaptureService) snapshot() []domain.Part {
@@ -85,12 +89,18 @@ func (s *inventoryParamsCaptureService) AddPartsBatch(_ context.Context, parts [
 func (s *inventoryParamsCaptureService) UpdatePart(context.Context, int64, map[string]interface{}) error {
 	return nil
 }
-func (s *inventoryParamsCaptureService) DeletePart(context.Context, int64) error          { return nil }
-func (s *inventoryParamsCaptureService) MarkPartForDeletion(context.Context, int64) error { return nil }
+func (s *inventoryParamsCaptureService) DeletePart(context.Context, int64) error            { return nil }
+func (s *inventoryParamsCaptureService) MarkPartForDeletion(context.Context, int64) error   { return nil }
+func (s *inventoryParamsCaptureService) CleanupExpiredParts(context.Context, time.Time) error {
+	return nil
+}
 func (s *inventoryParamsCaptureService) GetStatistics(context.Context) (domain.InventoryStatistics, error) {
 	return domain.InventoryStatistics{}, nil
 }
 func (s *inventoryParamsCaptureService) InventoryVersion(context.Context) (string, error) {
+	return "", nil
+}
+func (s *inventoryParamsCaptureService) StatisticsVersion(context.Context) (string, error) {
 	return "", nil
 }
 func (s *inventoryParamsCaptureService) RenameSeller(context.Context, int64, string) ([]domain.Part, error) {
@@ -138,13 +148,26 @@ func (s *inventoryParamsCaptureService) GetPartByID(context.Context, int64) (*do
 	return nil, nil
 }
 func (s *inventoryParamsCaptureService) DecreasePartQuantity(context.Context, int64, int, string) error {
-	return nil
+	return s.decreaseErr
 }
 func (s *inventoryParamsCaptureService) IncreasePartQuantity(context.Context, int64, int, string) error {
+	return s.increaseErr
+}
+func (s *inventoryParamsCaptureService) GetTotalEarnings(context.Context) (float64, error) {
+	return s.totalEarnings, nil
+}
+func (s *inventoryParamsCaptureService) UpdateEarnings(_ context.Context, amount float64) error {
+	s.totalEarnings += amount
 	return nil
 }
-func (s *inventoryParamsCaptureService) UpdateEarnings(context.Context, float64) error { return nil }
-func (s *inventoryParamsCaptureService) ReindexAllParts(context.Context) error          { return nil }
+func (s *inventoryParamsCaptureService) UpdateEarningsForOrder(_ context.Context, _ int64, amount float64) error {
+	s.totalEarnings += amount
+	return nil
+}
+func (s *inventoryParamsCaptureService) ReverseEarningsForOrder(context.Context, int64) error {
+	return nil
+}
+func (s *inventoryParamsCaptureService) ReindexAllParts(context.Context) error { return nil }
 func (s *inventoryParamsCaptureService) SetMonthlySalesProvider(func(context.Context) ([]domain.MonthlySales, error)) {
 }
 
@@ -265,6 +288,37 @@ func TestPartsGRPCServerGetInventoryInvalidCursor(t *testing.T) {
 	st, ok := status.FromError(err)
 	require.True(t, ok)
 	require.Equal(t, codes.InvalidArgument, st.Code())
+}
+
+func TestPartsGRPCServerDecreaseQuantityErrorMappingAndUpdateEarningsTotal(t *testing.T) {
+	cases := []struct {
+		name     string
+		err      error
+		wantCode codes.Code
+	}{
+		{"invalid_amount", domain.ErrInvalidStockAmount, codes.InvalidArgument},
+		{"not_found", domain.ErrPartNotFound, codes.NotFound},
+		{"insufficient", domain.ErrInsufficientQuantity, codes.FailedPrecondition},
+		{"marked_for_deletion", domain.ErrPartMarkedForDeletion, codes.FailedPrecondition},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &inventoryParamsCaptureService{decreaseErr: tc.err}
+			srv := NewPartsGRPCServer(svc, nil)
+			_, err := srv.DecreasePartQuantity(context.Background(), &partsv1.DecreasePartQuantityRequest{
+				Id: 1, Amount: 1, OperationId: "op-1",
+			})
+			require.Error(t, err)
+			require.Equal(t, tc.wantCode, status.Code(err))
+		})
+	}
+
+	svc := &inventoryParamsCaptureService{totalEarnings: 1000}
+	srv := NewPartsGRPCServer(svc, nil)
+	resp, err := srv.UpdateEarnings(context.Background(), &partsv1.UpdateEarningsRequest{Amount: 250})
+	require.NoError(t, err)
+	require.Equal(t, 1250.0, resp.GetTotalEarnings())
 }
 
 func TestInventoryGatewayContractAcceptsAdvancedQueryParameters(t *testing.T) {

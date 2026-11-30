@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
@@ -14,11 +15,13 @@ import (
 )
 
 type mockInventoryService struct {
-	updatedEarnings float64
-	renamedSellerID int64
-	renamedName     string
-	getPartCalls    int
-	partByID        *domain.Part
+	updatedEarnings   float64
+	lastOrderID       int64
+	reversedOrderIDs  []int64
+	renamedSellerID   int64
+	renamedName       string
+	getPartCalls      int
+	partByID          *domain.Part
 }
 
 func (m *mockInventoryService) GetInventory(context.Context, domain.InventoryQueryParams) ([]domain.Part, error) {
@@ -38,10 +41,14 @@ func (m *mockInventoryService) UpdatePart(context.Context, int64, map[string]int
 }
 func (m *mockInventoryService) DeletePart(context.Context, int64) error         { return nil }
 func (m *mockInventoryService) MarkPartForDeletion(context.Context, int64) error { return nil }
+func (m *mockInventoryService) CleanupExpiredParts(context.Context, time.Time) error {
+	return nil
+}
 func (m *mockInventoryService) GetStatistics(context.Context) (domain.InventoryStatistics, error) {
 	return domain.InventoryStatistics{}, nil
 }
-func (m *mockInventoryService) InventoryVersion(context.Context) (string, error) { return "", nil }
+func (m *mockInventoryService) InventoryVersion(context.Context) (string, error)  { return "", nil }
+func (m *mockInventoryService) StatisticsVersion(context.Context) (string, error) { return "", nil }
 func (m *mockInventoryService) RenameSeller(_ context.Context, id int64, name string) ([]domain.Part, error) {
 	m.renamedSellerID = id
 	m.renamedName = name
@@ -86,8 +93,20 @@ func (m *mockInventoryService) DecreasePartQuantity(context.Context, int64, int,
 func (m *mockInventoryService) IncreasePartQuantity(context.Context, int64, int, string) error {
 	return nil
 }
+func (m *mockInventoryService) GetTotalEarnings(context.Context) (float64, error) {
+	return m.updatedEarnings, nil
+}
 func (m *mockInventoryService) UpdateEarnings(_ context.Context, amount float64) error {
 	m.updatedEarnings += amount
+	return nil
+}
+func (m *mockInventoryService) UpdateEarningsForOrder(_ context.Context, orderID int64, amount float64) error {
+	m.lastOrderID = orderID
+	m.updatedEarnings += amount
+	return nil
+}
+func (m *mockInventoryService) ReverseEarningsForOrder(_ context.Context, orderID int64) error {
+	m.reversedOrderIDs = append(m.reversedOrderIDs, orderID)
 	return nil
 }
 func (m *mockInventoryService) ReindexAllParts(context.Context) error { return nil }
@@ -111,7 +130,39 @@ func TestProcessMessageOrderCompleted(t *testing.T) {
 
 	err := consumer.processMessage(context.Background(), msg)
 	require.NoError(t, err)
+	require.Equal(t, int64(123), svc.lastOrderID)
 	require.Equal(t, 450.50, svc.updatedEarnings)
+}
+
+func TestProcessMessageOrderReversed(t *testing.T) {
+	svc := &mockInventoryService{}
+	consumer := &RedisEventConsumer{
+		service: svc,
+	}
+
+	// Незавершённый заказ не откатывает выручку
+	err := consumer.processMessage(context.Background(), redis.XMessage{
+		ID: "1-1",
+		Values: map[string]interface{}{
+			"type":          constants.EventOrderDeleted,
+			"order_id":      "10",
+			"was_completed": "false",
+		},
+	})
+	require.NoError(t, err)
+	require.Empty(t, svc.reversedOrderIDs)
+
+	// Завершённый отменённый/удалённый заказ откатывает выручку
+	err = consumer.processMessage(context.Background(), redis.XMessage{
+		ID: "1-2",
+		Values: map[string]interface{}{
+			"type":          constants.EventOrderCancelled,
+			"order_id":      "20",
+			"was_completed": "true",
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []int64{20}, svc.reversedOrderIDs)
 }
 
 func TestProcessMessageSellerRenamed(t *testing.T) {

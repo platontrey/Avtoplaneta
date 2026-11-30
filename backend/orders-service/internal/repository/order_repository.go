@@ -24,12 +24,14 @@ type OrderRepository interface {
 	Create(ctx context.Context, order *domain.Order) error
 	CreateItem(ctx context.Context, item *domain.OrderItem) error
 	FindByID(ctx context.Context, id int64) (*domain.Order, error)
+	FindByIDForUpdate(ctx context.Context, id int64) (*domain.Order, error)
 	FindWithItemsByID(ctx context.Context, id int64) (*domain.Order, error)
 	FindAll(ctx context.Context) ([]domain.Order, error)
 	FindActive(ctx context.Context) ([]domain.Order, error)
 	FindCompleted(ctx context.Context) ([]domain.Order, error)
 	FindWithItems(ctx context.Context) ([]domain.Order, error)
 	FindOrderItem(ctx context.Context, orderID, partID int64) (*domain.OrderItem, error)
+	FindItemByIDForUpdate(ctx context.Context, orderID, itemID int64) (*domain.OrderItem, error)
 	Update(ctx context.Context, id int64, updates map[string]interface{}) error
 	UpdateStatus(ctx context.Context, id int64, status string) error
 	CompleteRecord(ctx context.Context, id int64) error
@@ -160,30 +162,30 @@ func sqlcOrderToDomain(o sqlc.Order) domain.Order {
 	completedAt := toTimePtr(o.CompletedAt)
 
 	return domain.Order{
-		ID:                   o.ID,
-		CustomerID:           o.CustomerID,
-		OrderNumber:          o.OrderNumber,
-		Source:               o.Source,
-		SellerID:             o.SellerID,
-		Seller:               o.Seller,
-		Part:                 o.Part,
-		PartID:               o.PartID,
-		Location:             o.Location,
-		BuyerNumber:          o.BuyerNumber,
-		Status:               o.Status,
-		StatusText:           o.StatusText,
-		PaymentStatus:        o.PaymentStatus,
-		WarehouseStatus:      o.WarehouseStatus,
-		DeliveryMethod:       o.DeliveryMethod,
-		TransportCompany:     o.TransportCompany,
-		TrackingNumber:       o.TrackingNumber,
-		Notes:                o.Notes,
-		Discount:             o.Discount,
-		AutoDeleted:          o.AutoDeleted,
-		CreatedAt:            toTime(o.CreatedAt),
-		CompletedAt:          completedAt,
-		UpdatedAt:            toTime(o.UpdatedAt),
-		Items:                []domain.OrderItem{},
+		ID:               o.ID,
+		CustomerID:       o.CustomerID,
+		OrderNumber:      o.OrderNumber,
+		Source:           o.Source,
+		SellerID:         o.SellerID,
+		Seller:           o.Seller,
+		Part:             o.Part,
+		PartID:           o.PartID,
+		Location:         o.Location,
+		BuyerNumber:      o.BuyerNumber,
+		Status:           o.Status,
+		StatusText:       o.StatusText,
+		PaymentStatus:    o.PaymentStatus,
+		WarehouseStatus:  o.WarehouseStatus,
+		DeliveryMethod:   o.DeliveryMethod,
+		TransportCompany: o.TransportCompany,
+		TrackingNumber:   o.TrackingNumber,
+		Notes:            o.Notes,
+		Discount:         o.Discount,
+		AutoDeleted:      o.AutoDeleted,
+		CreatedAt:        toTime(o.CreatedAt),
+		CompletedAt:      completedAt,
+		UpdatedAt:        toTime(o.UpdatedAt),
+		Items:            []domain.OrderItem{},
 	}
 }
 
@@ -286,7 +288,7 @@ func (r *orderRepository) Create(ctx context.Context, order *domain.Order) error
 	order.ID = o.ID
 	if order.OrderNumber == "" {
 		order.OrderNumber = strconv.FormatInt(o.ID, 10)
-		if _, err := r.getExec(ctx).Exec(ctx, "UPDATE orders SET order_number = $1 WHERE id = $2", order.OrderNumber, o.ID); err != nil {
+		if err := r.Update(ctx, o.ID, map[string]interface{}{"order_number": order.OrderNumber}); err != nil {
 			return fmt.Errorf("failed to set default order_number: %w", err)
 		}
 	}
@@ -300,6 +302,18 @@ func (r *orderRepository) FindByID(ctx context.Context, id int64) (*domain.Order
 			return nil, fmt.Errorf("failed to find order with ID %d: %w", id, pgx.ErrNoRows)
 		}
 		return nil, fmt.Errorf("failed to find order with ID %d: %w", id, err)
+	}
+	d := sqlcOrderToDomain(o)
+	return &d, nil
+}
+
+func (r *orderRepository) FindByIDForUpdate(ctx context.Context, id int64) (*domain.Order, error) {
+	o, err := r.getQueries(ctx).GetOrderByIDForUpdate(ctx, id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("failed to lock order with ID %d: %w", id, pgx.ErrNoRows)
+		}
+		return nil, fmt.Errorf("failed to lock order with ID %d: %w", id, err)
 	}
 	d := sqlcOrderToDomain(o)
 	return &d, nil
@@ -419,24 +433,41 @@ func (r *orderRepository) Update(ctx context.Context, id int64, updates map[stri
 		return fmt.Errorf("failed to build update query: %w", err)
 	}
 
-	_, err = r.getExec(ctx).Exec(ctx, query, args...)
+	tag, err := r.getExec(ctx).Exec(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("failed to update order %d: %w", id, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.NotFoundError{Resource: "order", ID: id}
 	}
 	return nil
 }
 
 func (r *orderRepository) CompleteRecord(ctx context.Context, id int64) error {
-	if err := r.getQueries(ctx).CompleteOrderRecord(ctx, id); err != nil {
+	rows, err := r.getQueries(ctx).CompleteOrderRecord(ctx, id)
+	if err != nil {
 		return fmt.Errorf("failed to complete order record %d: %w", id, err)
+	}
+	if rows == 0 {
+		existing, findErr := r.FindByID(ctx, id)
+		if findErr != nil {
+			return domain.NotFoundError{Resource: "order", ID: id}
+		}
+		if existing.IsCancelled() {
+			return domain.ErrOrderCancelled
+		}
+		return domain.ErrOrderAlreadyCompleted
 	}
 	return nil
 }
 
 func (r *orderRepository) Delete(ctx context.Context, id int64) error {
-	err := r.getQueries(ctx).DeleteOrder(ctx, id)
+	rows, err := r.getQueries(ctx).DeleteOrder(ctx, id)
 	if err != nil {
 		return fmt.Errorf("failed to delete order %d: %w", id, err)
+	}
+	if rows == 0 {
+		return domain.NotFoundError{Resource: "order", ID: id}
 	}
 	return nil
 }
@@ -487,14 +518,33 @@ func (r *orderRepository) FindOrderItem(ctx context.Context, orderID, partID int
 	return &d, nil
 }
 
+func (r *orderRepository) FindItemByIDForUpdate(ctx context.Context, orderID, itemID int64) (*domain.OrderItem, error) {
+	oi, err := r.getQueries(ctx).GetOrderItemByIDForUpdate(ctx, sqlc.GetOrderItemByIDForUpdateParams{
+		ID:      itemID,
+		OrderID: orderID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("failed to lock order item %d for order %d: %w", itemID, orderID, pgx.ErrNoRows)
+		}
+		return nil, fmt.Errorf("failed to lock order item: %w", err)
+	}
+	d := sqlcOrderItemToDomain(oi)
+	return &d, nil
+}
+
 func (r *orderRepository) UpdateStatus(ctx context.Context, id int64, status string) error {
 	params := sqlc.UpdateOrderStatusParams{
-		ID:     id,
-		Status: status,
+		ID:         id,
+		Status:     status,
+		StatusText: status,
 	}
-	err := r.getQueries(ctx).UpdateOrderStatus(ctx, params)
+	rows, err := r.getQueries(ctx).UpdateOrderStatus(ctx, params)
 	if err != nil {
 		return fmt.Errorf("failed to update status for order %d: %w", id, err)
+	}
+	if rows == 0 {
+		return domain.NotFoundError{Resource: "order", ID: id}
 	}
 	return nil
 }
@@ -505,20 +555,26 @@ func (r *orderRepository) UpdateItem(ctx context.Context, item *domain.OrderItem
 		Quantity: int32(item.Quantity),
 		Price:    item.Price,
 	}
-	err := r.getQueries(ctx).UpdateOrderItem(ctx, params)
+	rows, err := r.getQueries(ctx).UpdateOrderItem(ctx, params)
 	if err != nil {
 		return fmt.Errorf("failed to update order item: %w", err)
+	}
+	if rows == 0 {
+		return domain.NotFoundError{Resource: "order_item", ID: item.ID}
 	}
 	return nil
 }
 
 func (r *orderRepository) DeleteItem(ctx context.Context, orderID, itemID int64) error {
-	err := r.getQueries(ctx).DeleteOrderItem(ctx, sqlc.DeleteOrderItemParams{
+	rows, err := r.getQueries(ctx).DeleteOrderItem(ctx, sqlc.DeleteOrderItemParams{
 		ID:      itemID,
 		OrderID: orderID,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to delete order item %d: %w", itemID, err)
+	}
+	if rows == 0 {
+		return domain.NotFoundError{Resource: "order_item", ID: itemID}
 	}
 	return nil
 }
@@ -598,7 +654,7 @@ func (r *orderRepository) CreateCustomer(ctx context.Context, customer *domain.C
 func (r *orderRepository) GetCustomerByID(ctx context.Context, id int64) (*domain.Customer, error) {
 	c, err := r.getQueries(ctx).GetCustomerByID(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to get customer %d: %w", id, err)
 	}
 	d := sqlcCustomerToDomain(c)
 	return &d, nil
@@ -607,7 +663,7 @@ func (r *orderRepository) GetCustomerByID(ctx context.Context, id int64) (*domai
 func (r *orderRepository) GetCustomerByPhone(ctx context.Context, phone string) (*domain.Customer, error) {
 	c, err := r.getQueries(ctx).GetCustomerByPhone(ctx, phone)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to get customer by phone: %w", err)
 	}
 	d := sqlcCustomerToDomain(c)
 	return &d, nil
@@ -663,16 +719,11 @@ func (r *orderRepository) DeleteCustomer(ctx context.Context, id int64) error {
 }
 
 func (r *orderRepository) GetOrdersByCustomerID(ctx context.Context, customerID int64) ([]domain.Order, error) {
-	orders, err := r.getQueries(ctx).GetOrdersByCustomerID(ctx, customerID)
+	rows, err := r.getQueries(ctx).GetOrdersByCustomerID(ctx, customerID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to get orders for customer %d: %w", customerID, err)
 	}
-
-	domainOrders := make([]domain.Order, len(orders))
-	for i, o := range orders {
-		domainOrders[i] = sqlcOrderToDomain(o)
-	}
-	return domainOrders, nil
+	return r.attachItems(ctx, rows)
 }
 
 func (r *orderRepository) GetPool() *pgxpool.Pool {

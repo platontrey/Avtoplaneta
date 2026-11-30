@@ -27,12 +27,15 @@ func (r *partRepository) UpdatePartPhotos(ctx context.Context, id int64, photos 
 	if err != nil {
 		return fmt.Errorf("failed to marshal part photos: %w", err)
 	}
-	err = qtx.UpdatePartPhotos(ctx, sqlc.UpdatePartPhotosParams{
+	affected, err := qtx.UpdatePartPhotos(ctx, sqlc.UpdatePartPhotosParams{
 		ID:     id,
 		Photos: photosJSON,
 	})
 	if err != nil {
 		return err
+	}
+	if affected == 0 {
+		return fmt.Errorf("part %d not found for update photos: %w", id, pgx.ErrNoRows)
 	}
 
 	payload, err := json.Marshal(map[string]interface{}{"id": id, "photos": photos})

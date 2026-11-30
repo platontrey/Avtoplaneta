@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 
 	"avtoplaneta/pkg/logger"
 	"parts-service/internal/domain"
@@ -24,6 +26,14 @@ func (h *Handler) UploadPartPhotoHandler(c *gin.Context) {
 	ctx := c.Request.Context()
 	photoPath, err := h.inventoryService.UploadPartPhoto(ctx, partID, c)
 	if err != nil {
+		if errors.Is(err, domain.ErrPartNotFound) || errors.Is(err, pgx.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Запчасть не найдена"})
+			return
+		}
+		if errors.Is(err, domain.ErrValidation) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		slog.WarnContext(ctx, "UploadPartPhotoHandler: upload failed", logger.Err(err), slog.Int64("part_id", partID))
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Не удалось загрузить фото"})
 		return
@@ -77,6 +87,14 @@ func (h *Handler) DeletePartPhotoHandler(c *gin.Context) {
 
 	ctx := c.Request.Context()
 	if err := h.inventoryService.DeletePartPhoto(ctx, partID, photoPath); err != nil {
+		if errors.Is(err, domain.ErrPartNotFound) || errors.Is(err, pgx.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Запчасть не найдена"})
+			return
+		}
+		if errors.Is(err, domain.ErrValidation) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		slog.ErrorContext(ctx, "DeletePartPhotoHandler: error deleting photo", logger.Err(err), slog.Int64("part_id", partID), slog.String("photo_path", photoPath))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось удалить фото"})
 		return

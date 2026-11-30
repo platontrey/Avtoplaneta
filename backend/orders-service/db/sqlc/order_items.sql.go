@@ -43,7 +43,7 @@ func (q *Queries) CreateOrderItem(ctx context.Context, arg CreateOrderItemParams
 	return i, err
 }
 
-const DeleteOrderItem = `-- name: DeleteOrderItem :exec
+const DeleteOrderItem = `-- name: DeleteOrderItem :execrows
 DELETE FROM order_items
 WHERE id = $1 AND order_id = $2
 `
@@ -53,9 +53,12 @@ type DeleteOrderItemParams struct {
 	OrderID int64 `json:"order_id"`
 }
 
-func (q *Queries) DeleteOrderItem(ctx context.Context, arg DeleteOrderItemParams) error {
-	_, err := q.db.Exec(ctx, DeleteOrderItem, arg.ID, arg.OrderID)
-	return err
+func (q *Queries) DeleteOrderItem(ctx context.Context, arg DeleteOrderItemParams) (int64, error) {
+	result, err := q.db.Exec(ctx, DeleteOrderItem, arg.ID, arg.OrderID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const DeleteOrderItemsByOrderID = `-- name: DeleteOrderItemsByOrderID :exec
@@ -80,6 +83,31 @@ type FindOrderItemParams struct {
 
 func (q *Queries) FindOrderItem(ctx context.Context, arg FindOrderItemParams) (OrderItem, error) {
 	row := q.db.QueryRow(ctx, FindOrderItem, arg.OrderID, arg.PartID)
+	var i OrderItem
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.PartID,
+		&i.Price,
+		&i.Quantity,
+		&i.PartNameSnapshot,
+	)
+	return i, err
+}
+
+const GetOrderItemByIDForUpdate = `-- name: GetOrderItemByIDForUpdate :one
+SELECT id, order_id, part_id, price, quantity, part_name_snapshot FROM order_items
+WHERE id = $1 AND order_id = $2
+FOR UPDATE
+`
+
+type GetOrderItemByIDForUpdateParams struct {
+	ID      int64 `json:"id"`
+	OrderID int64 `json:"order_id"`
+}
+
+func (q *Queries) GetOrderItemByIDForUpdate(ctx context.Context, arg GetOrderItemByIDForUpdateParams) (OrderItem, error) {
+	row := q.db.QueryRow(ctx, GetOrderItemByIDForUpdate, arg.ID, arg.OrderID)
 	var i OrderItem
 	err := row.Scan(
 		&i.ID,
@@ -131,8 +159,8 @@ WHERE order_id = ANY($1::bigint[])
 ORDER BY id ASC
 `
 
-func (q *Queries) GetOrderItemsByOrderIDs(ctx context.Context, dollar_1 []int64) ([]OrderItem, error) {
-	rows, err := q.db.Query(ctx, GetOrderItemsByOrderIDs, dollar_1)
+func (q *Queries) GetOrderItemsByOrderIDs(ctx context.Context, orderIds []int64) ([]OrderItem, error) {
+	rows, err := q.db.Query(ctx, GetOrderItemsByOrderIDs, orderIds)
 	if err != nil {
 		return nil, err
 	}
@@ -158,20 +186,23 @@ func (q *Queries) GetOrderItemsByOrderIDs(ctx context.Context, dollar_1 []int64)
 	return items, nil
 }
 
-const UpdateOrderItem = `-- name: UpdateOrderItem :exec
+const UpdateOrderItem = `-- name: UpdateOrderItem :execrows
 UPDATE order_items
-SET quantity = $2,
-    price = $3
-WHERE id = $1
+SET quantity = $1,
+    price = $2
+WHERE id = $3
 `
 
 type UpdateOrderItemParams struct {
-	ID       int64   `json:"id"`
 	Quantity int32   `json:"quantity"`
 	Price    float64 `json:"price"`
+	ID       int64   `json:"id"`
 }
 
-func (q *Queries) UpdateOrderItem(ctx context.Context, arg UpdateOrderItemParams) error {
-	_, err := q.db.Exec(ctx, UpdateOrderItem, arg.ID, arg.Quantity, arg.Price)
-	return err
+func (q *Queries) UpdateOrderItem(ctx context.Context, arg UpdateOrderItemParams) (int64, error) {
+	result, err := q.db.Exec(ctx, UpdateOrderItem, arg.Quantity, arg.Price, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

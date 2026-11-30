@@ -7,10 +7,15 @@ package sqlc
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const CreateEarnings = `-- name: CreateEarnings :one
-INSERT INTO earnings (total_amount, updated_at) VALUES ($1, NOW()) RETURNING id, total_amount, updated_at
+INSERT INTO earnings (id, total_amount, updated_at)
+VALUES (1, $1, NOW())
+ON CONFLICT (id) DO UPDATE SET updated_at = earnings.updated_at
+RETURNING id, total_amount, updated_at
 `
 
 func (q *Queries) CreateEarnings(ctx context.Context, totalAmount float64) (Earning, error) {
@@ -21,7 +26,7 @@ func (q *Queries) CreateEarnings(ctx context.Context, totalAmount float64) (Earn
 }
 
 const GetEarnings = `-- name: GetEarnings :one
-SELECT id, total_amount, updated_at FROM earnings ORDER BY id LIMIT 1
+SELECT id, total_amount, updated_at FROM earnings WHERE id = 1
 `
 
 func (q *Queries) GetEarnings(ctx context.Context) (Earning, error) {
@@ -31,16 +36,24 @@ func (q *Queries) GetEarnings(ctx context.Context) (Earning, error) {
 	return i, err
 }
 
+const GetEarningsVersion = `-- name: GetEarningsVersion :one
+SELECT updated_at FROM earnings WHERE id = 1
+`
+
+func (q *Queries) GetEarningsVersion(ctx context.Context) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, GetEarningsVersion)
+	var updated_at pgtype.Timestamptz
+	err := row.Scan(&updated_at)
+	return updated_at, err
+}
+
 const IncrementEarnings = `-- name: IncrementEarnings :one
-WITH target AS (
-    SELECT id FROM earnings ORDER BY id LIMIT 1
-)
-UPDATE earnings
-SET total_amount = earnings.total_amount + $1,
+INSERT INTO earnings (id, total_amount, updated_at)
+VALUES (1, GREATEST(0, $1::double precision), NOW())
+ON CONFLICT (id) DO UPDATE
+SET total_amount = GREATEST(0, earnings.total_amount + $1::double precision),
     updated_at = NOW()
-FROM target
-WHERE earnings.id = target.id
-RETURNING earnings.total_amount
+RETURNING total_amount
 `
 
 func (q *Queries) IncrementEarnings(ctx context.Context, delta float64) (float64, error) {
@@ -50,23 +63,56 @@ func (q *Queries) IncrementEarnings(ctx context.Context, delta float64) (float64
 	return total_amount, err
 }
 
-const UpdateEarnings = `-- name: UpdateEarnings :exec
-UPDATE earnings SET total_amount = $1, updated_at = NOW() WHERE id = $2
+const RecordOrderEarnings = `-- name: RecordOrderEarnings :execrows
+INSERT INTO processed_order_earnings (order_id, amount, processed_at, reversed_at)
+VALUES ($1, $2, NOW(), NULL)
+ON CONFLICT (order_id) DO NOTHING
 `
 
-type UpdateEarningsParams struct {
-	TotalAmount float64 `json:"total_amount"`
-	ID          int64   `json:"id"`
+type RecordOrderEarningsParams struct {
+	OrderID int64   `json:"order_id"`
+	Amount  float64 `json:"amount"`
 }
 
-func (q *Queries) UpdateEarnings(ctx context.Context, arg UpdateEarningsParams) error {
-	_, err := q.db.Exec(ctx, UpdateEarnings, arg.TotalAmount, arg.ID)
+func (q *Queries) RecordOrderEarnings(ctx context.Context, arg RecordOrderEarningsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, RecordOrderEarnings, arg.OrderID, arg.Amount)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const ReverseOrderEarnings = `-- name: ReverseOrderEarnings :one
+UPDATE processed_order_earnings
+SET reversed_at = NOW()
+WHERE order_id = $1
+  AND reversed_at IS NULL
+RETURNING amount
+`
+
+func (q *Queries) ReverseOrderEarnings(ctx context.Context, orderID int64) (float64, error) {
+	row := q.db.QueryRow(ctx, ReverseOrderEarnings, orderID)
+	var amount float64
+	err := row.Scan(&amount)
+	return amount, err
+}
+
+const UpdateEarnings = `-- name: UpdateEarnings :exec
+INSERT INTO earnings (id, total_amount, updated_at)
+VALUES (1, $1, NOW())
+ON CONFLICT (id) DO UPDATE
+SET total_amount = EXCLUDED.total_amount,
+    updated_at = NOW()
+`
+
+func (q *Queries) UpdateEarnings(ctx context.Context, totalAmount float64) error {
+	_, err := q.db.Exec(ctx, UpdateEarnings, totalAmount)
 	return err
 }
 
 const UpsertEarnings = `-- name: UpsertEarnings :one
-INSERT INTO earnings (total_amount, updated_at)
-VALUES ($1, NOW())
+INSERT INTO earnings (id, total_amount, updated_at)
+VALUES (1, $1, NOW())
 ON CONFLICT (id) DO UPDATE SET total_amount = EXCLUDED.total_amount, updated_at = NOW()
 RETURNING id, total_amount, updated_at
 `
