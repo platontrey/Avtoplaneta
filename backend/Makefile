@@ -3,7 +3,8 @@ export PATH := $(PATH):$(HOME)/go/bin:$(shell go env GOPATH 2>/dev/null)/bin
 .DEFAULT_GOAL := help
 .PHONY: help proto proto-lint proto-format proto-breaking proto-clean proto-deps proto-rebuild \
         build-all build-services build-binaries deps start-dev test test-integration \
-        lint vet check-migrations check vehicle-catalog setup-hooks new-service swagger-ui godoc
+        lint vet check-migrations check vehicle-catalog setup-hooks new-service swagger-ui godoc \
+        reconcile-dry-run reconcile-apply
 
 GO_MODULES := pkg auth-service orders-service parts-service messaging-service export-service template-service
 
@@ -19,6 +20,8 @@ help: ## Показать интерактивную справку по все�
 	@echo "  make check                  - Полная проверка: lint + build-services + test"
 	@echo "  make test                   - Запустить юнит-тесты всех микросервисов (-race)"
 	@echo "  make build-services         - Проверить компиляцию всех микросервисов"
+	@echo "  make reconcile-dry-run      - Проверить расхождения заказов, остатков, выручки и outbox (без записи)"
+	@echo "  make reconcile-apply        - Применить идемпотентную сверку БД (orders/parts/auth)"
 	@echo "  make new-service NAME=...   - Создать новый микросервис из шаблона"
 
 # Генерация Go-кода из proto-файлов и синхронизация OpenAPI спецификации
@@ -41,6 +44,13 @@ vehicle-catalog: ## Синхронизировать справочник мар
 	cd tools/vehicle-catalog-sync && go mod tidy && go run . -out ../../parts-service/vehicles/vehicles.json
 	cd parts-service && go test -run Vehicle ./...
 	@echo "Готово. Проверьте дифф parts-service/vehicles/vehicles.json перед коммитом."
+
+# Идемпотентная сверка БД (orders-db, parts-db, auth-db)
+reconcile-dry-run: ## Проверить расхождения завершённых заказов, остатков, выручки и outbox (dry-run)
+	cd tools/reconcile && go run . -dry-run=true
+
+reconcile-apply: ## Применить идемпотентную сверку завершённых заказов, остатков и outbox
+	cd tools/reconcile && go run . -dry-run=false
 
 # Линтинг proto-файлов
 proto-lint: ## Запустить строгий линтинг Protobuf (Buf CLI, категория STANDARD)
@@ -70,7 +80,7 @@ proto-deps: ## Установить генераторы Protobuf, gRPC-Gateway,
 proto-rebuild: proto-clean proto ## Полная перегенерация Protobuf с предварительной очисткой
 
 # Проверка синхронности db/migrations и internal/repository/migrations (Go embed rule)
-check-migrations: ## Проверить синхронизацию db/migrations и internal/repository/migrations
+check-migrations: ## Проверить синхронзацию db/migrations и internal/repository/migrations
 	@for mod in $(GO_MODULES); do \
 		if [ -d "$$mod/db/migrations" ] && [ -d "$$mod/internal/repository/migrations" ]; then \
 			echo ">>> check-migrations: $$mod"; \
@@ -88,6 +98,7 @@ vet: check-migrations ## Прогнать стандартный go vet и ар�
 		echo ">>> go vet + avtolint: $$mod"; \
 		(cd $$mod && go vet -tags="sonic avx" ./... && go vet -vettool=../bin/avtolint -tags="sonic avx" ./...) || exit 1; \
 	done
+	cd tools/reconcile && go vet ./...
 	@echo "All modules passed go vet and avtolint!"
 
 lint: vet ## Запустить avtolint, go vet и golangci-lint (если установлен) по всем модулям
@@ -112,6 +123,7 @@ build-services: ## Проверить компиляцию всех микрос
 	cd messaging-service && go build -tags="sonic avx" -o /dev/null ./...
 	cd export-service && go build -tags="sonic avx" -o /dev/null ./...
 	cd template-service && go build -tags="sonic avx" -o /dev/null ./...
+	cd tools/reconcile && go build -o /dev/null ./...
 	cd pkg && go test -run=^$$ ./...
 	@echo "All services build OK"
 
@@ -140,6 +152,7 @@ deps: ## Загрузить все Go-зависимости (go mod download в
 	cd export-service && go mod download
 	cd template-service && go mod download
 	cd tools/avtolint && go mod download
+	cd tools/reconcile && go mod download
 	cd gen && go mod download
 	cd pkg && go mod download
 	@echo "All dependencies downloaded"
@@ -163,6 +176,7 @@ test: ## Запустить юнит-тесты всех микросервис�
 	cd export-service && go test -race -tags="sonic avx" ./...
 	cd template-service && go test -race -tags="sonic avx" ./...
 	cd tools/avtolint && go test -race ./...
+	cd tools/reconcile && go test -race ./...
 	cd pkg && go test -race -tags="sonic avx" ./...
 	@echo "All unit tests passed!"
 
