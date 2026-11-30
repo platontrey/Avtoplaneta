@@ -32,23 +32,17 @@ func (h *Handler) getMessages(c *gin.Context) {
 		return
 	}
 
-	if _, err = h.svc.GetConversation(ctx, conversationIDInt, userIDInt); err != nil {
+	messages, err := h.svc.GetMessages(ctx, conversationIDInt, userIDInt)
+	if err != nil {
 		switch {
 		case errors.Is(err, domain.ErrNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "Conversation not found"})
 		case errors.Is(err, domain.ErrAccessDenied):
 			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
 		default:
-			slog.ErrorContext(ctx, "Failed to verify conversation access", logger.Err(err), slog.Int64("conversation_id", conversationIDInt))
+			slog.ErrorContext(ctx, "Failed to fetch messages", logger.Err(err), slog.Int64("conversation_id", conversationIDInt))
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch messages"})
 		}
-		return
-	}
-
-	messages, err := h.svc.GetMessages(ctx, conversationIDInt)
-	if err != nil {
-		slog.ErrorContext(ctx, "Failed to fetch messages", logger.Err(err), slog.Int64("conversation_id", conversationIDInt))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch messages"})
 		return
 	}
 
@@ -131,7 +125,8 @@ func (h *Handler) sendVoiceMessage(c *gin.Context) {
 		return
 	}
 
-	if _, err = h.svc.GetConversation(ctx, conversationIDInt, userIDInt); err != nil {
+	conv, err := h.svc.GetConversation(ctx, conversationIDInt, userIDInt)
+	if err != nil {
 		switch {
 		case errors.Is(err, domain.ErrNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "Conversation not found"})
@@ -161,7 +156,7 @@ func (h *Handler) sendVoiceMessage(c *gin.Context) {
 	default:
 		ext = ".wav"
 	}
-	filename := fmt.Sprintf("voice_%d_%d%s", conversationIDInt, time.Now().Unix(), ext)
+	filename := fmt.Sprintf("voice_%d_%d%s", conversationIDInt, time.Now().UnixNano(), ext)
 	filePath := filepath.Join("./uploads", filename)
 
 	if err := c.SaveUploadedFile(file, filePath); err != nil {
@@ -169,14 +164,15 @@ func (h *Handler) sendVoiceMessage(c *gin.Context) {
 		return
 	}
 
-	baseURL := ""
-	if h.cfg != nil {
-		baseURL = strings.TrimRight(h.cfg.MessagingServiceURL, "/")
+	baseURL := "/api/v1/messaging"
+	if h.cfg != nil && strings.TrimSpace(h.cfg.MessagingServiceURL) != "" {
+		baseURL = strings.TrimRight(strings.TrimSpace(h.cfg.MessagingServiceURL), "/")
 	}
 	voiceURL := fmt.Sprintf("%s/uploads/%s", baseURL, filename)
 
 	msg, err := h.svc.SendVoiceMessage(ctx, conversationIDInt, userIDInt, voiceURL)
 	if err != nil {
+		_ = os.Remove(filePath)
 		switch {
 		case errors.Is(err, domain.ErrNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "Conversation not found"})
@@ -188,6 +184,18 @@ func (h *Handler) sendVoiceMessage(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to send voice message"})
 		}
 		return
+	}
+
+	if h.hub != nil && conv != nil {
+		if !h.hub.Broadcast(BroadcastMessage{
+			Participants: conv.Participants,
+			Payload: map[string]interface{}{
+				"event": "new_message",
+				"data":  msg,
+			},
+		}) {
+			slog.WarnContext(ctx, "WebSocket broadcast channel full, dropping real-time notification", slog.Int64("conversation_id", conversationIDInt))
+		}
 	}
 
 	RecordBusinessOperation("send_voice_message", "messaging-service", "success")
@@ -239,12 +247,15 @@ func (h *Handler) markMessageRead(c *gin.Context) {
 	}
 
 	if err := h.svc.MarkMessageRead(ctx, messageIDInt, userIDInt); err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
+		switch {
+		case errors.Is(err, domain.ErrNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "Message not found"})
-			return
+		case errors.Is(err, domain.ErrAccessDenied):
+			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		default:
+			slog.ErrorContext(ctx, "Failed to mark message read", logger.Err(err), slog.Int64("message_id", messageIDInt))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to mark message as read"})
 		}
-		slog.ErrorContext(ctx, "Failed to mark message read", logger.Err(err), slog.Int64("message_id", messageIDInt))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to mark message as read"})
 		return
 	}
 
@@ -274,15 +285,24 @@ func (h *Handler) addReaction(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request"})
 		return
 	}
+	if strings.TrimSpace(req.Emoji) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Emoji is required"})
+		return
+	}
 
 	reaction, err := h.svc.AddReaction(ctx, messageIDInt, userIDInt, req.Emoji)
 	if err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
+		switch {
+		case errors.Is(err, domain.ErrNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "Message not found"})
-			return
+		case errors.Is(err, domain.ErrAccessDenied):
+			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		case errors.Is(err, domain.ErrInvalidInput):
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid reaction"})
+		default:
+			slog.ErrorContext(ctx, "Failed to add reaction", logger.Err(err), slog.Int64("message_id", messageIDInt))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to add reaction"})
 		}
-		slog.ErrorContext(ctx, "Failed to add reaction", logger.Err(err), slog.Int64("message_id", messageIDInt))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to add reaction"})
 		return
 	}
 

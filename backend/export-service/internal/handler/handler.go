@@ -120,6 +120,12 @@ func (h *Handler) HealthCheck(c *gin.Context) {
 
 // ServePriceList отдает с диска готовый файл прайс-листа
 func (h *Handler) ServePriceList(c *gin.Context) {
+	if h.svc != nil {
+		if err := h.svc.FlushIfDirty(); err != nil {
+			slog.WarnContext(c.Request.Context(), "Не удалось сбросить отложенный XML перед отдачей", logger.Err(err))
+		}
+	}
+
 	path := h.svc.Path()
 
 	fi, err := os.Stat(path)

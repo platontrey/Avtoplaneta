@@ -23,6 +23,19 @@ func (q *Queries) CountAllUsers(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const CountUsersByRole = `-- name: CountUsersByRole :one
+SELECT COUNT(*)::BIGINT AS count FROM users
+WHERE role = $1::text
+`
+
+// Возвращает количество пользователей с указанной ролью (используется для защиты последнего администратора).
+func (q *Queries) CountUsersByRole(ctx context.Context, role string) (int64, error) {
+	row := q.db.QueryRow(ctx, CountUsersByRole, role)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const CreateUser = `-- name: CreateUser :one
 
 INSERT INTO users (username, email, name, initials, inn, provider, role, password, avatar_url)
@@ -37,7 +50,7 @@ VALUES (
     $8::text,
     COALESCE($9::text, '')
 )
-RETURNING id, username, email, name, initials, inn, provider, role, password, avatar_url
+RETURNING id, token_version, username, email, name, initials, inn, provider, role, password, avatar_url
 `
 
 type CreateUserParams struct {
@@ -53,23 +66,24 @@ type CreateUserParams struct {
 }
 
 type CreateUserRow struct {
-	ID        int64       `json:"id"`
-	Username  string      `json:"username"`
-	Email     pgtype.Text `json:"email"`
-	Name      string      `json:"name"`
-	Initials  string      `json:"initials"`
-	Inn       string      `json:"inn"`
-	Provider  string      `json:"provider"`
-	Role      string      `json:"role"`
-	Password  string      `json:"password"`
-	AvatarUrl string      `json:"avatar_url"`
+	ID           int64       `json:"id"`
+	TokenVersion int64       `json:"token_version"`
+	Username     string      `json:"username"`
+	Email        pgtype.Text `json:"email"`
+	Name         string      `json:"name"`
+	Initials     string      `json:"initials"`
+	Inn          string      `json:"inn"`
+	Provider     string      `json:"provider"`
+	Role         string      `json:"role"`
+	Password     string      `json:"password"`
+	AvatarUrl    string      `json:"avatar_url"`
 }
 
 // ============================================================================
 // Domain: Auth Service / Users
 // Назначение: CRUD операции учетных записей сотрудников, поиск по логину/email,
 //
-//	проверка дубликатов и обновление профиля/паролей/аватаров.
+//	проверка дубликатов, отзыв токенов и обновление профиля/паролей/аватаров.
 //
 // Генерация Go-кода: cd backend/auth-service && sqlc generate
 // ============================================================================
@@ -89,6 +103,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateU
 	var i CreateUserRow
 	err := row.Scan(
 		&i.ID,
+		&i.TokenVersion,
 		&i.Username,
 		&i.Email,
 		&i.Name,
@@ -102,18 +117,21 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateU
 	return i, err
 }
 
-const DeleteUser = `-- name: DeleteUser :exec
+const DeleteUser = `-- name: DeleteUser :execrows
 DELETE FROM users WHERE id = $1::bigint
 `
 
 // Физически удаляет пользователя по ID (для мягкого удаления см. deleted_at).
-func (q *Queries) DeleteUser(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, DeleteUser, id)
-	return err
+func (q *Queries) DeleteUser(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, DeleteUser, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const ExistsByEmail = `-- name: ExistsByEmail :one
-SELECT COUNT(*) > 0 AS exists FROM users 
+SELECT COUNT(*) > 0 AS exists FROM users
 WHERE email != '' AND LOWER(TRIM(email)) = LOWER(TRIM($1::text))
 `
 
@@ -126,7 +144,7 @@ func (q *Queries) ExistsByEmail(ctx context.Context, email string) (bool, error)
 }
 
 const ExistsByName = `-- name: ExistsByName :one
-SELECT COUNT(*) > 0 AS exists FROM users 
+SELECT COUNT(*) > 0 AS exists FROM users
 WHERE LOWER(TRIM(name)) = LOWER(TRIM($1::text))
 `
 
@@ -139,7 +157,7 @@ func (q *Queries) ExistsByName(ctx context.Context, name string) (bool, error) {
 }
 
 const ExistsByUsername = `-- name: ExistsByUsername :one
-SELECT COUNT(*) > 0 AS exists FROM users 
+SELECT COUNT(*) > 0 AS exists FROM users
 WHERE username != '' AND LOWER(TRIM(username)) = LOWER(TRIM($1::text))
 `
 
@@ -152,22 +170,23 @@ func (q *Queries) ExistsByUsername(ctx context.Context, username string) (bool, 
 }
 
 const FindAllUsers = `-- name: FindAllUsers :many
-SELECT id, username, email, name, initials, inn, provider, role, password, avatar_url
+SELECT id, token_version, username, email, name, initials, inn, provider, role, password, avatar_url
 FROM users
 ORDER BY id
 `
 
 type FindAllUsersRow struct {
-	ID        int64       `json:"id"`
-	Username  string      `json:"username"`
-	Email     pgtype.Text `json:"email"`
-	Name      string      `json:"name"`
-	Initials  string      `json:"initials"`
-	Inn       string      `json:"inn"`
-	Provider  string      `json:"provider"`
-	Role      string      `json:"role"`
-	Password  string      `json:"password"`
-	AvatarUrl string      `json:"avatar_url"`
+	ID           int64       `json:"id"`
+	TokenVersion int64       `json:"token_version"`
+	Username     string      `json:"username"`
+	Email        pgtype.Text `json:"email"`
+	Name         string      `json:"name"`
+	Initials     string      `json:"initials"`
+	Inn          string      `json:"inn"`
+	Provider     string      `json:"provider"`
+	Role         string      `json:"role"`
+	Password     string      `json:"password"`
+	AvatarUrl    string      `json:"avatar_url"`
 }
 
 // Возвращает список всех пользователей системы, отсортированный по ID.
@@ -182,6 +201,7 @@ func (q *Queries) FindAllUsers(ctx context.Context) ([]FindAllUsersRow, error) {
 		var i FindAllUsersRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.TokenVersion,
 			&i.Username,
 			&i.Email,
 			&i.Name,
@@ -202,8 +222,49 @@ func (q *Queries) FindAllUsers(ctx context.Context) ([]FindAllUsersRow, error) {
 	return items, nil
 }
 
+const GetUserByEmail = `-- name: GetUserByEmail :one
+SELECT id, token_version, username, email, name, initials, inn, provider, role, password, avatar_url
+FROM users
+WHERE email != '' AND LOWER(TRIM(email)) = LOWER(TRIM($1::text))
+LIMIT 1
+`
+
+type GetUserByEmailRow struct {
+	ID           int64       `json:"id"`
+	TokenVersion int64       `json:"token_version"`
+	Username     string      `json:"username"`
+	Email        pgtype.Text `json:"email"`
+	Name         string      `json:"name"`
+	Initials     string      `json:"initials"`
+	Inn          string      `json:"inn"`
+	Provider     string      `json:"provider"`
+	Role         string      `json:"role"`
+	Password     string      `json:"password"`
+	AvatarUrl    string      `json:"avatar_url"`
+}
+
+// Точный поиск пользователя исключительно по нормализованному email (используется для OAuth).
+func (q *Queries) GetUserByEmail(ctx context.Context, email string) (GetUserByEmailRow, error) {
+	row := q.db.QueryRow(ctx, GetUserByEmail, email)
+	var i GetUserByEmailRow
+	err := row.Scan(
+		&i.ID,
+		&i.TokenVersion,
+		&i.Username,
+		&i.Email,
+		&i.Name,
+		&i.Initials,
+		&i.Inn,
+		&i.Provider,
+		&i.Role,
+		&i.Password,
+		&i.AvatarUrl,
+	)
+	return i, err
+}
+
 const GetUserByEmailOrName = `-- name: GetUserByEmailOrName :one
-SELECT id, username, email, name, initials, inn, provider, role, password, avatar_url
+SELECT id, token_version, username, email, name, initials, inn, provider, role, password, avatar_url
 FROM users
 WHERE (username != '' AND LOWER(TRIM(username)) = LOWER(TRIM($1::text)))
    OR (email != '' AND LOWER(TRIM(email)) = LOWER(TRIM($1::text)))
@@ -218,16 +279,17 @@ type GetUserByEmailOrNameParams struct {
 }
 
 type GetUserByEmailOrNameRow struct {
-	ID        int64       `json:"id"`
-	Username  string      `json:"username"`
-	Email     pgtype.Text `json:"email"`
-	Name      string      `json:"name"`
-	Initials  string      `json:"initials"`
-	Inn       string      `json:"inn"`
-	Provider  string      `json:"provider"`
-	Role      string      `json:"role"`
-	Password  string      `json:"password"`
-	AvatarUrl string      `json:"avatar_url"`
+	ID           int64       `json:"id"`
+	TokenVersion int64       `json:"token_version"`
+	Username     string      `json:"username"`
+	Email        pgtype.Text `json:"email"`
+	Name         string      `json:"name"`
+	Initials     string      `json:"initials"`
+	Inn          string      `json:"inn"`
+	Provider     string      `json:"provider"`
+	Role         string      `json:"role"`
+	Password     string      `json:"password"`
+	AvatarUrl    string      `json:"avatar_url"`
 }
 
 // Ищет пользователя по совпадению email, username или имени.
@@ -236,6 +298,7 @@ func (q *Queries) GetUserByEmailOrName(ctx context.Context, arg GetUserByEmailOr
 	var i GetUserByEmailOrNameRow
 	err := row.Scan(
 		&i.ID,
+		&i.TokenVersion,
 		&i.Username,
 		&i.Email,
 		&i.Name,
@@ -250,22 +313,23 @@ func (q *Queries) GetUserByEmailOrName(ctx context.Context, arg GetUserByEmailOr
 }
 
 const GetUserByID = `-- name: GetUserByID :one
-SELECT id, username, email, name, initials, inn, provider, role, password, avatar_url
+SELECT id, token_version, username, email, name, initials, inn, provider, role, password, avatar_url
 FROM users
 WHERE id = $1::bigint
 `
 
 type GetUserByIDRow struct {
-	ID        int64       `json:"id"`
-	Username  string      `json:"username"`
-	Email     pgtype.Text `json:"email"`
-	Name      string      `json:"name"`
-	Initials  string      `json:"initials"`
-	Inn       string      `json:"inn"`
-	Provider  string      `json:"provider"`
-	Role      string      `json:"role"`
-	Password  string      `json:"password"`
-	AvatarUrl string      `json:"avatar_url"`
+	ID           int64       `json:"id"`
+	TokenVersion int64       `json:"token_version"`
+	Username     string      `json:"username"`
+	Email        pgtype.Text `json:"email"`
+	Name         string      `json:"name"`
+	Initials     string      `json:"initials"`
+	Inn          string      `json:"inn"`
+	Provider     string      `json:"provider"`
+	Role         string      `json:"role"`
+	Password     string      `json:"password"`
+	AvatarUrl    string      `json:"avatar_url"`
 }
 
 // Возвращает пользователя по его первичному 64-битному идентификатору.
@@ -274,6 +338,7 @@ func (q *Queries) GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, er
 	var i GetUserByIDRow
 	err := row.Scan(
 		&i.ID,
+		&i.TokenVersion,
 		&i.Username,
 		&i.Email,
 		&i.Name,
@@ -288,7 +353,7 @@ func (q *Queries) GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, er
 }
 
 const GetUserByLoginOrEmail = `-- name: GetUserByLoginOrEmail :one
-SELECT id, username, email, name, initials, inn, provider, role, password, avatar_url
+SELECT id, token_version, username, email, name, initials, inn, provider, role, password, avatar_url
 FROM users
 WHERE (username != '' AND LOWER(TRIM(username)) = LOWER(TRIM($1::text)))
    OR (email != '' AND LOWER(TRIM(email)) = LOWER(TRIM($1::text)))
@@ -298,16 +363,17 @@ LIMIT 1
 `
 
 type GetUserByLoginOrEmailRow struct {
-	ID        int64       `json:"id"`
-	Username  string      `json:"username"`
-	Email     pgtype.Text `json:"email"`
-	Name      string      `json:"name"`
-	Initials  string      `json:"initials"`
-	Inn       string      `json:"inn"`
-	Provider  string      `json:"provider"`
-	Role      string      `json:"role"`
-	Password  string      `json:"password"`
-	AvatarUrl string      `json:"avatar_url"`
+	ID           int64       `json:"id"`
+	TokenVersion int64       `json:"token_version"`
+	Username     string      `json:"username"`
+	Email        pgtype.Text `json:"email"`
+	Name         string      `json:"name"`
+	Initials     string      `json:"initials"`
+	Inn          string      `json:"inn"`
+	Provider     string      `json:"provider"`
+	Role         string      `json:"role"`
+	Password     string      `json:"password"`
+	AvatarUrl    string      `json:"avatar_url"`
 }
 
 // Выполняет поиск пользователя для формы входа по логину, email, ФИО или инициалам
@@ -317,6 +383,7 @@ func (q *Queries) GetUserByLoginOrEmail(ctx context.Context, login string) (GetU
 	var i GetUserByLoginOrEmailRow
 	err := row.Scan(
 		&i.ID,
+		&i.TokenVersion,
 		&i.Username,
 		&i.Email,
 		&i.Name,
@@ -330,7 +397,22 @@ func (q *Queries) GetUserByLoginOrEmail(ctx context.Context, login string) (GetU
 	return i, err
 }
 
-const UpdateUser = `-- name: UpdateUser :exec
+const IncrementUserTokenVersion = `-- name: IncrementUserTokenVersion :execrows
+UPDATE users
+SET token_version = token_version + 1
+WHERE id = $1::bigint
+`
+
+// Инкрементирует token_version для отзыва всех выпущенных JWT и сессий пользователя.
+func (q *Queries) IncrementUserTokenVersion(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, IncrementUserTokenVersion, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const UpdateUser = `-- name: UpdateUser :execrows
 UPDATE users
 SET
     username = COALESCE(NULLIF($1::text, ''), username),
@@ -339,7 +421,11 @@ SET
     initials = COALESCE(NULLIF($4::text, ''), initials),
     inn = COALESCE(NULLIF($5::text, ''), inn),
     role = COALESCE(NULLIF($6::text, ''), role),
-    avatar_url = COALESCE($7::text, avatar_url)
+    avatar_url = COALESCE($7::text, avatar_url),
+    token_version = CASE
+        WHEN NULLIF($6::text, '') IS NOT NULL AND NULLIF($6::text, '') <> role THEN token_version + 1
+        ELSE token_version
+    END
 WHERE id = $8
 `
 
@@ -355,9 +441,9 @@ type UpdateUserParams struct {
 }
 
 // Административное обновление всех основных полей пользователя.
-// Пустые строки (”) игнорируются, сохраняя предыдущее значение.
-func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) error {
-	_, err := q.db.Exec(ctx, UpdateUser,
+// При смене роли атомарно инкрементируется token_version для отзыва старых токенов.
+func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (int64, error) {
+	result, err := q.db.Exec(ctx, UpdateUser,
 		arg.Username,
 		arg.Name,
 		arg.Email,
@@ -367,10 +453,13 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) error {
 		arg.AvatarUrl,
 		arg.ID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const UpdateUserAvatar = `-- name: UpdateUserAvatar :exec
+const UpdateUserAvatar = `-- name: UpdateUserAvatar :execrows
 UPDATE users
 SET avatar_url = $1::text
 WHERE id = $2
@@ -382,14 +471,18 @@ type UpdateUserAvatarParams struct {
 }
 
 // Обновляет URL аватара пользователя.
-func (q *Queries) UpdateUserAvatar(ctx context.Context, arg UpdateUserAvatarParams) error {
-	_, err := q.db.Exec(ctx, UpdateUserAvatar, arg.AvatarUrl, arg.ID)
-	return err
+func (q *Queries) UpdateUserAvatar(ctx context.Context, arg UpdateUserAvatarParams) (int64, error) {
+	result, err := q.db.Exec(ctx, UpdateUserAvatar, arg.AvatarUrl, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const UpdateUserPassword = `-- name: UpdateUserPassword :exec
+const UpdateUserPassword = `-- name: UpdateUserPassword :execrows
 UPDATE users
-SET password = $1::text
+SET password = $1::text,
+    token_version = token_version + 1
 WHERE id = $2
 `
 
@@ -398,13 +491,16 @@ type UpdateUserPasswordParams struct {
 	ID       int64  `json:"id"`
 }
 
-// Обновляет захэшированный пароль пользователя по его ID.
-func (q *Queries) UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error {
-	_, err := q.db.Exec(ctx, UpdateUserPassword, arg.Password, arg.ID)
-	return err
+// Обновляет захэшированный пароль пользователя по его ID и отзывает активные токены.
+func (q *Queries) UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) (int64, error) {
+	result, err := q.db.Exec(ctx, UpdateUserPassword, arg.Password, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const UpdateUserProfile = `-- name: UpdateUserProfile :exec
+const UpdateUserProfile = `-- name: UpdateUserProfile :execrows
 UPDATE users
 SET
     name = COALESCE(NULLIF($1::text, ''), name),
@@ -421,12 +517,15 @@ type UpdateUserProfileParams struct {
 }
 
 // Пользовательское обновление личного профиля (ФИО, username, ИНН).
-func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) error {
-	_, err := q.db.Exec(ctx, UpdateUserProfile,
+func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (int64, error) {
+	result, err := q.db.Exec(ctx, UpdateUserProfile,
 		arg.Name,
 		arg.Username,
 		arg.Inn,
 		arg.ID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

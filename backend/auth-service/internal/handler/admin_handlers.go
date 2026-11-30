@@ -104,7 +104,14 @@ func (h *Handler) DeleteUserHandler(c *gin.Context) {
 		return
 	}
 
-	if err := h.authService.DeleteUser(c.Request.Context(), userID); err != nil {
+	ctx := c.Request.Context()
+	if actorVal, exists := c.Get("user"); exists {
+		if actor, ok := actorVal.(domain.User); ok && actor.ID > 0 {
+			ctx = domain.WithActorUserID(ctx, actor.ID)
+		}
+	}
+
+	if err := h.authService.DeleteUser(ctx, userID); err != nil {
 		slog.WarnContext(c.Request.Context(), "Failed to delete user", logger.Err(err), slog.Int64("user_id", userID))
 		respondDomainError(c, err, "Не удалось удалить пользователя")
 		return

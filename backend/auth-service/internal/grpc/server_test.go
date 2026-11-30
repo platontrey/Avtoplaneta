@@ -56,6 +56,29 @@ func (s *GRPCServerTestSuite) TestValidateSession_ValidJWT() {
 	s.Equal("admin@example.com", resp.GetUser().GetEmail())
 }
 
+func (s *GRPCServerTestSuite) TestValidateSession_RevokedTokenVersion() {
+	oldUser := &domain.User{
+		ID:           10,
+		TokenVersion: 1,
+		Email:        "admin@example.com",
+		Name:         "Admin",
+		Role:         "admin",
+	}
+	token, _, err := security.GenerateJWTTokens(oldUser, s.config.JWTSecret)
+	s.NoError(err)
+
+	currentUser := &domain.User{ID: 10, TokenVersion: 2, Email: "admin@example.com", Role: "admin"}
+	s.mockAuthService.On("GetCurrentUser", mock.Anything, int64(10)).Return(currentUser, nil)
+
+	resp, err := s.grpcServer.ValidateSession(context.Background(), &authv1.ValidateSessionRequest{
+		Authorization: "Bearer " + token,
+	})
+
+	s.NoError(err)
+	s.False(resp.GetValid())
+	s.Nil(resp.GetUser())
+}
+
 func (s *GRPCServerTestSuite) TestValidateSession_InvalidJWT() {
 	resp, err := s.grpcServer.ValidateSession(context.Background(), &authv1.ValidateSessionRequest{
 		Authorization: "Bearer invalid.jwt.token",

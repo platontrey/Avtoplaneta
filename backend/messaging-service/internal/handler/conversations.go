@@ -12,6 +12,27 @@ import (
 	"messaging-service/internal/domain"
 )
 
+func deduplicateParticipantIDs(ids []int64, ensureID int64) []int64 {
+	seen := make(map[int64]struct{}, len(ids)+1)
+	res := make([]int64, 0, len(ids)+1)
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		res = append(res, id)
+	}
+	if ensureID > 0 {
+		if _, ok := seen[ensureID]; !ok {
+			res = append(res, ensureID)
+		}
+	}
+	return res
+}
+
 // Conversations
 func (h *Handler) getConversations(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -53,18 +74,9 @@ func (h *Handler) createConversation(c *gin.Context) {
 		return
 	}
 
-	creatorInParticipants := false
-	for _, p := range req.Participants {
-		if p == userIDInt {
-			creatorInParticipants = true
-			break
-		}
-	}
-	if !creatorInParticipants {
-		req.Participants = append(req.Participants, userIDInt)
-	}
+	participants := deduplicateParticipantIDs(req.Participants, userIDInt)
 
-	conv, err := h.svc.CreateConversation(ctx, req.Title, req.Participants)
+	conv, err := h.svc.CreateConversation(ctx, req.Title, participants)
 	if err != nil {
 		RecordDBError("create_conversation", "messaging-service")
 		slog.ErrorContext(ctx, "Failed to create conversation", logger.Err(err), slog.Int64("user_id", userIDInt))
@@ -147,6 +159,12 @@ func (h *Handler) updateConversation(c *gin.Context) {
 
 	if req.Participants == nil {
 		req.Participants = conv.Participants
+	} else {
+		req.Participants = deduplicateParticipantIDs(req.Participants, 0)
+		if len(req.Participants) == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "At least one participant required"})
+			return
+		}
 	}
 
 	updated, err := h.svc.UpdateConversation(ctx, conversationIDInt, req.Title, req.Participants)
@@ -260,6 +278,35 @@ func (h *Handler) removeParticipant(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Participant removed"})
+}
+
+func (h *Handler) markConversationRead(c *gin.Context) {
+	ctx := c.Request.Context()
+	userIDInt, ok := parseUserID(c)
+	if !ok {
+		return
+	}
+
+	conversationIDInt, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || conversationIDInt <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid conversation ID"})
+		return
+	}
+
+	if err := h.svc.MarkConversationRead(ctx, conversationIDInt, userIDInt); err != nil {
+		switch {
+		case errors.Is(err, domain.ErrNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "Conversation not found"})
+		case errors.Is(err, domain.ErrAccessDenied):
+			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		default:
+			slog.ErrorContext(ctx, "Failed to mark conversation read", logger.Err(err), slog.Int64("conversation_id", conversationIDInt))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to mark conversation as read"})
+		}
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Conversation marked as read"})
 }
 
 // Notifications

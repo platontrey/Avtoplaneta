@@ -1,21 +1,49 @@
 package domain
 
 import (
+	"context"
 	"time"
 )
 
+type contextKey string
+
+const actorUserIDContextKey contextKey = "actor_user_id"
+
+// WithActorUserID сохраняет ID пользователя-инициатора (например, администратора) в контексте.
+func WithActorUserID(ctx context.Context, userID int64) context.Context {
+	return context.WithValue(ctx, actorUserIDContextKey, userID)
+}
+
+// ActorUserIDFromContext извлекает ID пользователя-инициатора из контекста.
+func ActorUserIDFromContext(ctx context.Context) (int64, bool) {
+	if ctx == nil {
+		return 0, false
+	}
+	id, ok := ctx.Value(actorUserIDContextKey).(int64)
+	return id, ok && id > 0
+}
+
 // User модель учетной записи пользователя
 type User struct {
-	ID        int64  `json:"id"`
-	Username  string `json:"username"`
-	Email     string `json:"email"`
-	Name      string `json:"name"`
-	Initials  string `json:"initials,omitempty"`
-	INN       string `json:"inn,omitempty"`
-	Provider  string `json:"provider"`
-	Role      string `json:"role"`
-	Password  string `json:"-"`
-	AvatarURL string `json:"avatar_url,omitempty"`
+	ID           int64  `json:"id"`
+	TokenVersion int64  `json:"-"`
+	Username     string `json:"username"`
+	Email        string `json:"email"`
+	Name         string `json:"name"`
+	Initials     string `json:"initials,omitempty"`
+	INN          string `json:"inn,omitempty"`
+	Provider     string `json:"provider"`
+	Role         string `json:"role"`
+	Password     string `json:"-"`
+	AvatarURL    string `json:"avatar_url,omitempty"`
+}
+
+// EffectiveTokenVersion возвращает нормализованную версию токенов (минимум 1).
+func (u *User) EffectiveTokenVersion() int64 {
+	if u == nil || u.TokenVersion <= 0 {
+		return 1
+	}
+	return u.TokenVersion
 }
 
 // UpdateProfileInput параметры домена для редактирования собственного профиля

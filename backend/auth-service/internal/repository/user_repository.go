@@ -24,9 +24,11 @@ type UserRepository interface {
 	ExistsByEmailOrName(ctx context.Context, email, name string) (bool, error)
 	ExistsByUsername(ctx context.Context, username string) (bool, error)
 	CountAll(ctx context.Context) (int, error)
+	CountByRole(ctx context.Context, role string) (int, error)
 	FindByEmail(ctx context.Context, email string) (*domain.User, error)
 	UpdateProfile(ctx context.Context, id int64, name, username, inn string) (*domain.User, error)
 	UpdatePassword(ctx context.Context, id int64, passwordHash string) error
+	IncrementTokenVersion(ctx context.Context, id int64) error
 	UpdateAvatar(ctx context.Context, id int64, avatarURL string) (*domain.User, error)
 
 	// Outbox
@@ -66,6 +68,7 @@ func (r *userRepository) Create(ctx context.Context, user *domain.User) (*domain
 		return nil, err
 	}
 	user.ID = result.ID
+	user.TokenVersion = result.TokenVersion
 	user.Username = result.Username
 	user.AvatarURL = result.AvatarUrl
 	return user, nil
@@ -81,16 +84,17 @@ func (r *userRepository) FindByID(ctx context.Context, id int64) (*domain.User, 
 		emailStr = result.Email.String
 	}
 	return &domain.User{
-		ID:        result.ID,
-		Username:  result.Username,
-		Email:     emailStr,
-		Name:      result.Name,
-		Initials:  result.Initials,
-		INN:       result.Inn,
-		Provider:  result.Provider,
-		Role:      result.Role,
-		Password:  result.Password,
-		AvatarURL: result.AvatarUrl,
+		ID:           result.ID,
+		TokenVersion: result.TokenVersion,
+		Username:     result.Username,
+		Email:        emailStr,
+		Name:         result.Name,
+		Initials:     result.Initials,
+		INN:          result.Inn,
+		Provider:     result.Provider,
+		Role:         result.Role,
+		Password:     result.Password,
+		AvatarURL:    result.AvatarUrl,
 	}, nil
 }
 
@@ -105,22 +109,26 @@ func (r *userRepository) FindByEmailOrName(ctx context.Context, identifier strin
 		emailStr = result.Email.String
 	}
 	return &domain.User{
-		ID:        result.ID,
-		Username:  result.Username,
-		Email:     emailStr,
-		Name:      result.Name,
-		Initials:  result.Initials,
-		INN:       result.Inn,
-		Provider:  result.Provider,
-		Role:      result.Role,
-		Password:  result.Password,
-		AvatarURL: result.AvatarUrl,
+		ID:           result.ID,
+		TokenVersion: result.TokenVersion,
+		Username:     result.Username,
+		Email:        emailStr,
+		Name:         result.Name,
+		Initials:     result.Initials,
+		INN:          result.Inn,
+		Provider:     result.Provider,
+		Role:         result.Role,
+		Password:     result.Password,
+		AvatarURL:    result.AvatarUrl,
 	}, nil
 }
 
 func (r *userRepository) FindByEmail(ctx context.Context, email string) (*domain.User, error) {
 	trimmed := strings.TrimSpace(email)
-	result, err := r.queries.GetUserByLoginOrEmail(ctx, trimmed)
+	if trimmed == "" {
+		return nil, pgx.ErrNoRows
+	}
+	result, err := r.queries.GetUserByEmail(ctx, trimmed)
 	if err != nil {
 		return nil, err
 	}
@@ -132,16 +140,17 @@ func (r *userRepository) FindByEmail(ctx context.Context, email string) (*domain
 		return nil, pgx.ErrNoRows
 	}
 	return &domain.User{
-		ID:        result.ID,
-		Username:  result.Username,
-		Email:     emailStr,
-		Name:      result.Name,
-		Initials:  result.Initials,
-		INN:       result.Inn,
-		Provider:  result.Provider,
-		Role:      result.Role,
-		Password:  result.Password,
-		AvatarURL: result.AvatarUrl,
+		ID:           result.ID,
+		TokenVersion: result.TokenVersion,
+		Username:     result.Username,
+		Email:        emailStr,
+		Name:         result.Name,
+		Initials:     result.Initials,
+		INN:          result.Inn,
+		Provider:     result.Provider,
+		Role:         result.Role,
+		Password:     result.Password,
+		AvatarURL:    result.AvatarUrl,
 	}, nil
 }
 
@@ -158,7 +167,7 @@ func (r *userRepository) Update(ctx context.Context, id int64, params domain.Upd
 	}
 
 	qtx := r.queries.WithTx(tx)
-	err = qtx.UpdateUser(ctx, sqlc.UpdateUserParams{
+	rows, err := qtx.UpdateUser(ctx, sqlc.UpdateUserParams{
 		ID:        id,
 		Username:  params.Username,
 		Name:      params.Name,
@@ -170,6 +179,9 @@ func (r *userRepository) Update(ctx context.Context, id int64, params domain.Upd
 	})
 	if err != nil {
 		return nil, err
+	}
+	if rows == 0 {
+		return nil, pgx.ErrNoRows
 	}
 
 	if strings.TrimSpace(params.Name) != "" {
@@ -206,7 +218,7 @@ func (r *userRepository) UpdateProfile(ctx context.Context, id int64, name, user
 	defer tx.Rollback(ctx)
 
 	qtx := r.queries.WithTx(tx)
-	err = qtx.UpdateUserProfile(ctx, sqlc.UpdateUserProfileParams{
+	rows, err := qtx.UpdateUserProfile(ctx, sqlc.UpdateUserProfileParams{
 		ID:       id,
 		Name:     strings.TrimSpace(name),
 		Username: strings.TrimSpace(username),
@@ -214,6 +226,9 @@ func (r *userRepository) UpdateProfile(ctx context.Context, id int64, name, user
 	})
 	if err != nil {
 		return nil, err
+	}
+	if rows == 0 {
+		return nil, pgx.ErrNoRows
 	}
 
 	if strings.TrimSpace(name) != "" {
@@ -243,25 +258,53 @@ func (r *userRepository) UpdateProfile(ctx context.Context, id int64, name, user
 }
 
 func (r *userRepository) UpdatePassword(ctx context.Context, id int64, passwordHash string) error {
-	return r.queries.UpdateUserPassword(ctx, sqlc.UpdateUserPasswordParams{
+	rows, err := r.queries.UpdateUserPassword(ctx, sqlc.UpdateUserPasswordParams{
 		ID:       id,
 		Password: passwordHash,
 	})
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+func (r *userRepository) IncrementTokenVersion(ctx context.Context, id int64) error {
+	rows, err := r.queries.IncrementUserTokenVersion(ctx, id)
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
 }
 
 func (r *userRepository) UpdateAvatar(ctx context.Context, id int64, avatarURL string) (*domain.User, error) {
-	err := r.queries.UpdateUserAvatar(ctx, sqlc.UpdateUserAvatarParams{
+	rows, err := r.queries.UpdateUserAvatar(ctx, sqlc.UpdateUserAvatarParams{
 		ID:        id,
 		AvatarUrl: avatarURL,
 	})
 	if err != nil {
 		return nil, err
 	}
+	if rows == 0 {
+		return nil, pgx.ErrNoRows
+	}
 	return r.FindByID(ctx, id)
 }
 
 func (r *userRepository) Delete(ctx context.Context, id int64) error {
-	return r.queries.DeleteUser(ctx, id)
+	rows, err := r.queries.DeleteUser(ctx, id)
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
 }
 
 func (r *userRepository) FindAll(ctx context.Context) ([]domain.User, error) {
@@ -276,16 +319,17 @@ func (r *userRepository) FindAll(ctx context.Context) ([]domain.User, error) {
 			emailStr = u.Email.String
 		}
 		users[i] = domain.User{
-			ID:        u.ID,
-			Username:  u.Username,
-			Email:     emailStr,
-			Name:      u.Name,
-			Initials:  u.Initials,
-			INN:       u.Inn,
-			Provider:  u.Provider,
-			Role:      u.Role,
-			Password:  u.Password,
-			AvatarURL: u.AvatarUrl,
+			ID:           u.ID,
+			TokenVersion: u.TokenVersion,
+			Username:     u.Username,
+			Email:        emailStr,
+			Name:         u.Name,
+			Initials:     u.Initials,
+			INN:          u.Inn,
+			Provider:     u.Provider,
+			Role:         u.Role,
+			Password:     u.Password,
+			AvatarURL:    u.AvatarUrl,
 		}
 	}
 	return users, nil
@@ -322,22 +366,12 @@ func (r *userRepository) CountAll(ctx context.Context) (int, error) {
 	return int(count), nil
 }
 
-func sqlcUserToDomain(u sqlc.User) *domain.User {
-	var emailStr string
-	if u.Email.Valid {
-		emailStr = u.Email.String
+func (r *userRepository) CountByRole(ctx context.Context, role string) (int, error) {
+	count, err := r.queries.CountUsersByRole(ctx, role)
+	if err != nil {
+		return 0, err
 	}
-	return &domain.User{
-		ID:       u.ID,
-		Username: u.Username,
-		Email:    emailStr,
-		Name:     u.Name,
-		Initials: u.Initials,
-		INN:      u.Inn,
-		Provider: u.Provider,
-		Role:     u.Role,
-		Password: u.Password,
-	}
+	return int(count), nil
 }
 
 func (r *userRepository) CreateOutboxEvent(ctx context.Context, aggregateType string, aggregateID int64, eventType string, payload []byte) error {

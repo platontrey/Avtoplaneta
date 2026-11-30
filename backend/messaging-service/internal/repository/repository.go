@@ -17,10 +17,12 @@ import (
 
 // MessagingRepository определяет контракт доступа к хранилищу messaging-service
 type MessagingRepository interface {
+	RunInTx(ctx context.Context, fn func(context.Context) error) error
+
 	GetConversations(ctx context.Context, userID int64) ([]domain.Conversation, error)
 	GetConversation(ctx context.Context, id int64) (*domain.Conversation, error)
 	CreateConversation(ctx context.Context, conv *domain.Conversation) error
-	UpdateConversation(ctx context.Context, id int64, title string, lastMessageAt time.Time, lastMessage string, participants []int64) (*domain.Conversation, error)
+	UpdateConversation(ctx context.Context, id int64, title string, participants []int64) (*domain.Conversation, error)
 	UpdateConversationLastMessage(ctx context.Context, id int64, lastMessageAt time.Time, lastMessage string) error
 	DeleteConversation(ctx context.Context, id int64) error
 
@@ -30,6 +32,7 @@ type MessagingRepository interface {
 	DeleteMessage(ctx context.Context, id int64) error
 	DeleteMessagesByConversationID(ctx context.Context, conversationID int64) error
 	AddUserToReadBy(ctx context.Context, messageID int64, userID int64) error
+	MarkConversationRead(ctx context.Context, conversationID int64, userID int64) error
 
 	GetReactionByID(ctx context.Context, id int64) (*domain.Reaction, error)
 	CreateReaction(ctx context.Context, reaction *domain.Reaction) error
@@ -64,6 +67,17 @@ func NewMessagingRepository(pool *pgxpool.Pool) MessagingRepository {
 	}
 }
 
+func (r *messagingRepository) q(ctx context.Context) *sqlc.Queries {
+	if tx, ok := postgres.TxFromContext(ctx); ok {
+		return r.queries.WithTx(tx)
+	}
+	return r.queries
+}
+
+func (r *messagingRepository) RunInTx(ctx context.Context, fn func(context.Context) error) error {
+	return postgres.RunInTransaction(ctx, r.pool, fn)
+}
+
 func toTime(t pgtype.Timestamptz) time.Time {
 	if !t.Valid {
 		return time.Time{}
@@ -87,7 +101,7 @@ func sqlcConversationToDomain(c sqlc.Conversation) domain.Conversation {
 }
 
 func (r *messagingRepository) GetConversations(ctx context.Context, userID int64) ([]domain.Conversation, error) {
-	rows, err := r.queries.GetConversations(ctx, userID)
+	rows, err := r.q(ctx).GetConversations(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +122,7 @@ func (r *messagingRepository) GetConversations(ctx context.Context, userID int64
 }
 
 func (r *messagingRepository) GetConversation(ctx context.Context, id int64) (*domain.Conversation, error) {
-	c, err := r.queries.GetConversation(ctx, id)
+	c, err := r.q(ctx).GetConversation(ctx, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("%w: %w", domain.ErrNotFound, err)
@@ -128,7 +142,7 @@ func (r *messagingRepository) CreateConversation(ctx context.Context, conv *doma
 		LastMessage:   conv.LastMessage,
 	}
 
-	c, err := r.queries.CreateConversation(ctx, params)
+	c, err := r.q(ctx).CreateConversation(ctx, params)
 	if err != nil {
 		return err
 	}
@@ -136,16 +150,14 @@ func (r *messagingRepository) CreateConversation(ctx context.Context, conv *doma
 	return nil
 }
 
-func (r *messagingRepository) UpdateConversation(ctx context.Context, id int64, title string, lastMessageAt time.Time, lastMessage string, participants []int64) (*domain.Conversation, error) {
+func (r *messagingRepository) UpdateConversation(ctx context.Context, id int64, title string, participants []int64) (*domain.Conversation, error) {
 	params := sqlc.UpdateConversationParams{
-		ID:            id,
-		Title:         title,
-		LastMessageAt: toTimestamptz(lastMessageAt),
-		LastMessage:   lastMessage,
-		Participants:  participants,
+		ID:           id,
+		Title:        title,
+		Participants: participants,
 	}
 
-	c, err := r.queries.UpdateConversation(ctx, params)
+	c, err := r.q(ctx).UpdateConversation(ctx, params)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("%w: %w", domain.ErrNotFound, err)
@@ -157,7 +169,7 @@ func (r *messagingRepository) UpdateConversation(ctx context.Context, id int64, 
 }
 
 func (r *messagingRepository) UpdateConversationLastMessage(ctx context.Context, id int64, lastMessageAt time.Time, lastMessage string) error {
-	return r.queries.UpdateConversationLastMessage(ctx, sqlc.UpdateConversationLastMessageParams{
+	return r.q(ctx).UpdateConversationLastMessage(ctx, sqlc.UpdateConversationLastMessageParams{
 		ID:            id,
 		LastMessageAt: toTimestamptz(lastMessageAt),
 		LastMessage:   lastMessage,
@@ -166,10 +178,7 @@ func (r *messagingRepository) UpdateConversationLastMessage(ctx context.Context,
 
 func (r *messagingRepository) DeleteConversation(ctx context.Context, id int64) error {
 	return postgres.RunInTransaction(ctx, r.pool, func(txCtx context.Context) error {
-		qtx := r.queries
-		if tx, ok := postgres.TxFromContext(txCtx); ok {
-			qtx = r.queries.WithTx(tx)
-		}
+		qtx := r.q(txCtx)
 		if err := qtx.DeleteMessagesByConversationID(txCtx, id); err != nil {
 			return err
 		}
@@ -201,12 +210,13 @@ func (r *messagingRepository) populateMessagesRelations(ctx context.Context, dbM
 		msgIDs[i] = m.ID
 	}
 
-	reactions, err := r.queries.GetReactionsByMessageIDs(ctx, msgIDs)
+	q := r.q(ctx)
+	reactions, err := q.GetReactionsByMessageIDs(ctx, msgIDs)
 	if err != nil {
 		return nil, err
 	}
 
-	mentions, err := r.queries.GetMentionsByMessageIDs(ctx, msgIDs)
+	mentions, err := q.GetMentionsByMessageIDs(ctx, msgIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +260,7 @@ func (r *messagingRepository) populateMessagesRelations(ctx context.Context, dbM
 }
 
 func (r *messagingRepository) GetMessages(ctx context.Context, conversationID int64) ([]domain.Message, error) {
-	rows, err := r.queries.GetMessagesByConversationID(ctx, conversationID)
+	rows, err := r.q(ctx).GetMessagesByConversationID(ctx, conversationID)
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +283,7 @@ func (r *messagingRepository) GetMessages(ctx context.Context, conversationID in
 }
 
 func (r *messagingRepository) GetMessageByID(ctx context.Context, id int64) (*domain.Message, error) {
-	row, err := r.queries.GetMessageByID(ctx, id)
+	row, err := r.q(ctx).GetMessageByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("%w: %w", domain.ErrNotFound, err)
@@ -302,7 +312,7 @@ func (r *messagingRepository) CreateMessage(ctx context.Context, msg *domain.Mes
 		Attachments:    msg.Attachments,
 	}
 
-	m, err := r.queries.CreateMessage(ctx, params)
+	m, err := r.q(ctx).CreateMessage(ctx, params)
 	if err != nil {
 		return err
 	}
@@ -311,22 +321,29 @@ func (r *messagingRepository) CreateMessage(ctx context.Context, msg *domain.Mes
 }
 
 func (r *messagingRepository) DeleteMessage(ctx context.Context, id int64) error {
-	return r.queries.DeleteMessage(ctx, id)
+	return r.q(ctx).DeleteMessage(ctx, id)
 }
 
 func (r *messagingRepository) DeleteMessagesByConversationID(ctx context.Context, conversationID int64) error {
-	return r.queries.DeleteMessagesByConversationID(ctx, conversationID)
+	return r.q(ctx).DeleteMessagesByConversationID(ctx, conversationID)
 }
 
 func (r *messagingRepository) AddUserToReadBy(ctx context.Context, messageID int64, userID int64) error {
-	return r.queries.AddUserToReadBy(ctx, sqlc.AddUserToReadByParams{
+	return r.q(ctx).AddUserToReadBy(ctx, sqlc.AddUserToReadByParams{
 		MessageID: messageID,
 		UserID:    userID,
 	})
 }
 
+func (r *messagingRepository) MarkConversationRead(ctx context.Context, conversationID int64, userID int64) error {
+	return r.q(ctx).MarkConversationRead(ctx, sqlc.MarkConversationReadParams{
+		ConversationID: conversationID,
+		UserID:         userID,
+	})
+}
+
 func (r *messagingRepository) GetReactionByID(ctx context.Context, id int64) (*domain.Reaction, error) {
-	re, err := r.queries.GetReactionByID(ctx, id)
+	re, err := r.q(ctx).GetReactionByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("%w: %w", domain.ErrNotFound, err)
@@ -342,7 +359,7 @@ func (r *messagingRepository) GetReactionByID(ctx context.Context, id int64) (*d
 }
 
 func (r *messagingRepository) CreateReaction(ctx context.Context, reaction *domain.Reaction) error {
-	re, err := r.queries.CreateReaction(ctx, sqlc.CreateReactionParams{
+	re, err := r.q(ctx).CreateReaction(ctx, sqlc.CreateReactionParams{
 		MessageID: reaction.MessageID,
 		UserID:    reaction.UserID,
 		Emoji:     reaction.Emoji,
@@ -355,11 +372,11 @@ func (r *messagingRepository) CreateReaction(ctx context.Context, reaction *doma
 }
 
 func (r *messagingRepository) DeleteReaction(ctx context.Context, id int64) error {
-	return r.queries.DeleteReaction(ctx, id)
+	return r.q(ctx).DeleteReaction(ctx, id)
 }
 
 func (r *messagingRepository) DeleteReactionByFields(ctx context.Context, messageID int64, userID int64, emoji string) error {
-	return r.queries.DeleteReactionByFields(ctx, sqlc.DeleteReactionByFieldsParams{
+	return r.q(ctx).DeleteReactionByFields(ctx, sqlc.DeleteReactionByFieldsParams{
 		MessageID: messageID,
 		UserID:    userID,
 		Emoji:     emoji,
@@ -367,7 +384,7 @@ func (r *messagingRepository) DeleteReactionByFields(ctx context.Context, messag
 }
 
 func (r *messagingRepository) CreateMention(ctx context.Context, mention *domain.Mention) error {
-	m, err := r.queries.CreateMention(ctx, sqlc.CreateMentionParams{
+	m, err := r.q(ctx).CreateMention(ctx, sqlc.CreateMentionParams{
 		MessageID:  mention.MessageID,
 		Type:       mention.Type,
 		ResourceID: mention.ResourceID,
@@ -393,7 +410,7 @@ func sqlcNotificationToDomain(n sqlc.Notification) domain.Notification {
 }
 
 func (r *messagingRepository) GetNotifications(ctx context.Context, userID int64) ([]domain.Notification, error) {
-	rows, err := r.queries.GetNotificationsByUserID(ctx, userID)
+	rows, err := r.q(ctx).GetNotificationsByUserID(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +423,7 @@ func (r *messagingRepository) GetNotifications(ctx context.Context, userID int64
 }
 
 func (r *messagingRepository) CreateNotification(ctx context.Context, notification *domain.Notification) error {
-	n, err := r.queries.CreateNotification(ctx, sqlc.CreateNotificationParams{
+	n, err := r.q(ctx).CreateNotification(ctx, sqlc.CreateNotificationParams{
 		UserID:    notification.UserID,
 		Type:      notification.Type,
 		Message:   notification.Message,
@@ -422,7 +439,7 @@ func (r *messagingRepository) CreateNotification(ctx context.Context, notificati
 }
 
 func (r *messagingRepository) MarkNotificationRead(ctx context.Context, id int64, userID int64) error {
-	affected, err := r.queries.MarkNotificationRead(ctx, sqlc.MarkNotificationReadParams{
+	affected, err := r.q(ctx).MarkNotificationRead(ctx, sqlc.MarkNotificationReadParams{
 		ID:     id,
 		UserID: userID,
 	})
@@ -436,7 +453,7 @@ func (r *messagingRepository) MarkNotificationRead(ctx context.Context, id int64
 }
 
 func (r *messagingRepository) MarkNotificationReadByID(ctx context.Context, id int64) error {
-	affected, err := r.queries.MarkNotificationReadByID(ctx, id)
+	affected, err := r.q(ctx).MarkNotificationReadByID(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -447,7 +464,7 @@ func (r *messagingRepository) MarkNotificationReadByID(ctx context.Context, id i
 }
 
 func (r *messagingRepository) MarkAllNotificationsRead(ctx context.Context, userID int64) error {
-	return r.queries.MarkAllNotificationsRead(ctx, userID)
+	return r.q(ctx).MarkAllNotificationsRead(ctx, userID)
 }
 
 func sqlcUserStatusToDomain(us sqlc.UserStatus) domain.UserStatus {
@@ -462,10 +479,11 @@ func sqlcUserStatusToDomain(us sqlc.UserStatus) domain.UserStatus {
 func (r *messagingRepository) GetUserStatuses(ctx context.Context, userIDs []int64) ([]domain.UserStatus, error) {
 	var rows []sqlc.UserStatus
 	var err error
+	q := r.q(ctx)
 	if len(userIDs) > 0 {
-		rows, err = r.queries.GetUserStatusesByUserIDs(ctx, userIDs)
+		rows, err = q.GetUserStatusesByUserIDs(ctx, userIDs)
 	} else {
-		rows, err = r.queries.GetUserStatuses(ctx)
+		rows, err = q.GetUserStatuses(ctx)
 	}
 	if err != nil {
 		return nil, err
@@ -479,7 +497,7 @@ func (r *messagingRepository) GetUserStatuses(ctx context.Context, userIDs []int
 }
 
 func (r *messagingRepository) GetUserStatusByUserID(ctx context.Context, userID int64) (*domain.UserStatus, error) {
-	us, err := r.queries.GetUserStatusByUserID(ctx, userID)
+	us, err := r.q(ctx).GetUserStatusByUserID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
@@ -491,7 +509,7 @@ func (r *messagingRepository) GetUserStatusByUserID(ctx context.Context, userID 
 }
 
 func (r *messagingRepository) UpsertUserStatus(ctx context.Context, status *domain.UserStatus) error {
-	us, err := r.queries.UpsertUserStatus(ctx, sqlc.UpsertUserStatusParams{
+	us, err := r.q(ctx).UpsertUserStatus(ctx, sqlc.UpsertUserStatusParams{
 		UserID:   status.UserID,
 		IsOnline: status.IsOnline,
 		LastSeen: toTimestamptz(status.LastSeen),
@@ -504,6 +522,9 @@ func (r *messagingRepository) UpsertUserStatus(ctx context.Context, status *doma
 }
 
 func (r *messagingRepository) SearchMessages(ctx context.Context, userID int64, query string, limit, offset int) ([]domain.Message, error) {
+	if userID <= 0 {
+		return nil, domain.ErrAccessDenied
+	}
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -511,22 +532,12 @@ func (r *messagingRepository) SearchMessages(ctx context.Context, userID int64, 
 		offset = 0
 	}
 
-	var rows []sqlc.Message
-	var err error
-	if userID > 0 {
-		rows, err = r.queries.SearchMessagesWithUser(ctx, sqlc.SearchMessagesWithUserParams{
-			UserID:    userID,
-			Query:     query,
-			LimitVal:  int32(limit),
-			OffsetVal: int32(offset),
-		})
-	} else {
-		rows, err = r.queries.SearchMessagesAll(ctx, sqlc.SearchMessagesAllParams{
-			Query:     query,
-			LimitVal:  int32(limit),
-			OffsetVal: int32(offset),
-		})
-	}
+	rows, err := r.q(ctx).SearchMessagesWithUser(ctx, sqlc.SearchMessagesWithUserParams{
+		UserID:    userID,
+		Query:     query,
+		LimitVal:  int32(limit),
+		OffsetVal: int32(offset),
+	})
 	if err != nil {
 		return nil, err
 	}

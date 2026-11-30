@@ -38,8 +38,12 @@ func (m *mockMessagingService) UpdateConversation(ctx context.Context, id int64,
 	return nil, nil
 }
 func (m *mockMessagingService) DeleteConversation(ctx context.Context, id int64) error { return nil }
-func (m *mockMessagingService) GetMessages(ctx context.Context, conversationID int64) ([]domain.Message, error) {
-	return nil, nil
+func (m *mockMessagingService) GetMessages(ctx context.Context, conversationID int64, userID int64) ([]domain.Message, error) {
+	args := m.Called(ctx, conversationID, userID)
+	if v := args.Get(0); v != nil {
+		return v.([]domain.Message), args.Error(1)
+	}
+	return nil, args.Error(1)
 }
 func (m *mockMessagingService) SendMessage(ctx context.Context, conversationID int64, senderID int64, content string, attachments []string) (*domain.Message, error) {
 	args := m.Called(ctx, conversationID, senderID, content, attachments)
@@ -59,10 +63,19 @@ func (m *mockMessagingService) DeleteMessageInternal(ctx context.Context, id int
 	return nil
 }
 func (m *mockMessagingService) MarkMessageRead(ctx context.Context, messageID int64, userID int64) error {
-	return nil
+	args := m.Called(ctx, messageID, userID)
+	return args.Error(0)
+}
+func (m *mockMessagingService) MarkConversationRead(ctx context.Context, conversationID int64, userID int64) error {
+	args := m.Called(ctx, conversationID, userID)
+	return args.Error(0)
 }
 func (m *mockMessagingService) AddReaction(ctx context.Context, messageID int64, userID int64, emoji string) (*domain.Reaction, error) {
-	return nil, nil
+	args := m.Called(ctx, messageID, userID, emoji)
+	if v := args.Get(0); v != nil {
+		return v.(*domain.Reaction), args.Error(1)
+	}
+	return nil, args.Error(1)
 }
 func (m *mockMessagingService) RemoveReaction(ctx context.Context, reactionID int64, userID int64) error {
 	return nil
@@ -157,6 +170,19 @@ func TestMarkNotificationRead_EnforcesOwnership(t *testing.T) {
 	mockSvc.AssertExpectations(t)
 }
 
+func TestDromDialogs_RequiresManagerOrAdminRole(t *testing.T) {
+	mockSvc := new(mockMessagingService)
+	r := setupMessagingTestRouter(mockSvc)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/messaging/drom/dialogs", nil)
+	req.Header.Set("X-User-ID", "7")
+	req.Header.Set("X-User-Role", "operator")
+	r.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusForbidden, w.Code)
+}
+
 func TestDromDialogs_DoesNotLeakInternalError(t *testing.T) {
 	mockSvc := new(mockMessagingService)
 	mockSvc.On("GetDromBriefs", mock.Anything).Return([]domain.DromDialog(nil), errors.New("secret cookie ring=abc123"))
@@ -166,6 +192,7 @@ func TestDromDialogs_DoesNotLeakInternalError(t *testing.T) {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/messaging/drom/dialogs", nil)
 	req.Header.Set("X-User-ID", "7")
+	req.Header.Set("X-User-Role", "manager")
 	r.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusInternalServerError, w.Code)
@@ -188,6 +215,36 @@ func TestSendMessage_MapsErrorsSafely(t *testing.T) {
 
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 	require.NotContains(t, w.Body.String(), "pq:")
+	mockSvc.AssertExpectations(t)
+}
+
+func TestMarkMessageRead_And_AddReaction_MapAccessDenied(t *testing.T) {
+	mockSvc := new(mockMessagingService)
+	mockSvc.On("MarkMessageRead", mock.Anything, int64(12), int64(7)).Return(domain.ErrAccessDenied)
+	mockSvc.On("AddReaction", mock.Anything, int64(12), int64(7), "👍").Return(nil, domain.ErrAccessDenied)
+	mockSvc.On("MarkConversationRead", mock.Anything, int64(3), int64(7)).Return(nil)
+
+	r := setupMessagingTestRouter(mockSvc)
+
+	w1 := httptest.NewRecorder()
+	req1 := httptest.NewRequest(http.MethodPut, "/api/v1/messaging/messages/12/read", nil)
+	req1.Header.Set("X-User-ID", "7")
+	r.ServeHTTP(w1, req1)
+	require.Equal(t, http.StatusForbidden, w1.Code)
+
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/messaging/messages/12/reactions", strings.NewReader(`{"emoji":"👍"}`))
+	req2.Header.Set("Content-Type", "application/json")
+	req2.Header.Set("X-User-ID", "7")
+	r.ServeHTTP(w2, req2)
+	require.Equal(t, http.StatusForbidden, w2.Code)
+
+	w3 := httptest.NewRecorder()
+	req3 := httptest.NewRequest(http.MethodPut, "/api/v1/messaging/conversations/3/read", nil)
+	req3.Header.Set("X-User-ID", "7")
+	r.ServeHTTP(w3, req3)
+	require.Equal(t, http.StatusOK, w3.Code)
+
 	mockSvc.AssertExpectations(t)
 }
 

@@ -2,17 +2,24 @@ package service
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"auth-service/internal/domain"
 	"auth-service/internal/repository"
 	"auth-service/internal/security"
+	"avtoplaneta/pkg/constants"
 	"avtoplaneta/pkg/cursor"
 	"avtoplaneta/pkg/logger"
 )
+
+const minPasswordLength = 8
 
 // AuthService определяет интерфейс бизнес-логики аутентификации и пользователей
 type AuthService interface {
@@ -113,29 +120,42 @@ func (s *authService) AuthenticateUser(ctx context.Context, email, password stri
 }
 
 func (s *authService) CreateUserFromGoogle(ctx context.Context, email, name string) (*domain.User, error) {
-	existing, err := s.userRepo.FindByEmailOrName(ctx, email)
-	if err == nil {
-		slog.InfoContext(ctx, "Existing Google user found", slog.String("email", email))
-		return existing, nil
+	cleanEmail := strings.ToLower(strings.TrimSpace(email))
+	if cleanEmail == "" || !strings.Contains(cleanEmail, "@") {
+		return nil, domain.NewDomainError(domain.ErrValidation, "некорректный email Google аккаунта")
 	}
 
-	cleanEmail := strings.ToLower(strings.TrimSpace(email))
-	username := strings.Split(cleanEmail, "@")[0]
+	existing, err := s.userRepo.FindByEmail(ctx, cleanEmail)
+	if err == nil && existing != nil {
+		slog.InfoContext(ctx, "Existing Google user found", slog.String("email", cleanEmail))
+		return existing, nil
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("ошибка поиска пользователя по email %q: %w", cleanEmail, err)
+	}
+
+	baseUsername := strings.Split(cleanEmail, "@")[0]
+	username := baseUsername
+	if username != "" {
+		if exists, err := s.userRepo.ExistsByUsername(ctx, username); err == nil && exists {
+			username = fmt.Sprintf("%s_%d", baseUsername, time.Now().Unix()%100000)
+		}
+	}
 
 	user := &domain.User{
 		Username: username,
 		Email:    cleanEmail,
-		Name:     name,
+		Name:     strings.TrimSpace(name),
 		Provider: "google",
-		Role:     "operator",
+		Role:     constants.RoleOperator,
 	}
 
 	if _, err := s.userRepo.Create(ctx, user); err != nil {
-		slog.ErrorContext(ctx, "Failed to create Google user", logger.Err(err), slog.String("email", email))
+		slog.ErrorContext(ctx, "Failed to create Google user", logger.Err(err), slog.String("email", cleanEmail))
 		return nil, err
 	}
 
-	slog.InfoContext(ctx, "New Google user created", slog.String("email", email))
+	slog.InfoContext(ctx, "New Google user created", slog.String("email", cleanEmail))
 	return user, nil
 }
 
@@ -151,6 +171,12 @@ func (s *authService) GetCurrentUser(ctx context.Context, userID int64) (*domain
 }
 
 func (s *authService) Logout(ctx context.Context, userID int64) error {
+	if userID > 0 {
+		if err := s.userRepo.IncrementTokenVersion(ctx, userID); err != nil && !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("не удалось отозвать токены пользователя %d: %w", userID, err)
+		}
+	}
+
 	if s.csrfManager != nil {
 		s.csrfManager.Invalidate(userID)
 	}
@@ -162,6 +188,7 @@ func (s *authService) Logout(ctx context.Context, userID int64) error {
 func (s *authService) CreateUser(ctx context.Context, req domain.CreateUserInput) (*domain.User, error) {
 	req.Username = strings.ToLower(strings.TrimSpace(req.Username))
 	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+	req.Role = strings.ToLower(strings.TrimSpace(req.Role))
 
 	// Если username не передан, но передан email, генерируем username из email
 	if req.Username == "" && req.Email != "" {
@@ -170,6 +197,14 @@ func (s *authService) CreateUser(ctx context.Context, req domain.CreateUserInput
 
 	if req.Username == "" && req.Email == "" {
 		return nil, domain.NewDomainError(domain.ErrValidation, "необходимо указать логин или email")
+	}
+
+	if !constants.IsValidRole(req.Role) {
+		return nil, domain.NewDomainError(domain.ErrValidation, "недопустимая роль пользователя (допустимы: admin, manager, operator)")
+	}
+
+	if len(strings.TrimSpace(req.Password)) < minPasswordLength {
+		return nil, domain.NewDomainError(domain.ErrValidation, "пароль должен содержать минимум 8 символов")
 	}
 
 	if req.Username != "" {
@@ -248,6 +283,21 @@ func (s *authService) UpdateUser(ctx context.Context, userID int64, req domain.U
 
 	req.Username = strings.ToLower(strings.TrimSpace(req.Username))
 	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+	req.Role = strings.ToLower(strings.TrimSpace(req.Role))
+
+	if req.Role != "" && !constants.IsValidRole(req.Role) {
+		return nil, domain.NewDomainError(domain.ErrValidation, "недопустимая роль пользователя (допустимы: admin, manager, operator)")
+	}
+
+	if user.Role == constants.RoleAdmin && req.Role != "" && req.Role != constants.RoleAdmin {
+		adminCount, err := s.userRepo.CountByRole(ctx, constants.RoleAdmin)
+		if err != nil {
+			return nil, fmt.Errorf("ошибка проверки количества администраторов: %w", err)
+		}
+		if adminCount <= 1 {
+			return nil, domain.NewDomainError(domain.ErrValidation, "нельзя понизить роль последнего администратора")
+		}
+	}
 
 	if req.Username != "" && req.Username != user.Username {
 		exists, err := s.userRepo.ExistsByUsername(ctx, req.Username)
@@ -296,6 +346,10 @@ func (s *authService) UpdateUser(ctx context.Context, userID int64, req domain.U
 		return nil, err
 	}
 
+	if req.Role != "" && req.Role != user.Role && s.csrfManager != nil {
+		s.csrfManager.Invalidate(userID)
+	}
+
 	updatedUser.Password = ""
 
 	slog.InfoContext(ctx, "User updated successfully", slog.Int64("user_id", userID))
@@ -303,14 +357,32 @@ func (s *authService) UpdateUser(ctx context.Context, userID int64, req domain.U
 }
 
 func (s *authService) DeleteUser(ctx context.Context, userID int64) error {
-	_, err := s.userRepo.FindByID(ctx, userID)
+	if actorID, ok := domain.ActorUserIDFromContext(ctx); ok && actorID == userID {
+		return domain.NewDomainError(domain.ErrValidation, "нельзя удалить собственную учетную запись")
+	}
+
+	user, err := s.userRepo.FindByID(ctx, userID)
 	if err != nil {
 		return domain.NewDomainError(domain.ErrNotFound, "пользователь не найден")
+	}
+
+	if user.Role == constants.RoleAdmin {
+		adminCount, err := s.userRepo.CountByRole(ctx, constants.RoleAdmin)
+		if err != nil {
+			return fmt.Errorf("ошибка проверки количества администраторов: %w", err)
+		}
+		if adminCount <= 1 {
+			return domain.NewDomainError(domain.ErrValidation, "нельзя удалить последнего администратора")
+		}
 	}
 
 	if err := s.userRepo.Delete(ctx, userID); err != nil {
 		slog.ErrorContext(ctx, "Failed to delete user", logger.Err(err), slog.Int64("user_id", userID))
 		return err
+	}
+
+	if s.csrfManager != nil {
+		s.csrfManager.Invalidate(userID)
 	}
 
 	slog.InfoContext(ctx, "User deleted successfully", slog.Int64("user_id", userID))
@@ -454,7 +526,7 @@ func (s *authService) ChangePassword(ctx context.Context, userID int64, oldPassw
 	}
 
 	newPassword = strings.TrimSpace(newPassword)
-	if len(newPassword) < 8 {
+	if len(newPassword) < minPasswordLength {
 		return domain.NewDomainError(domain.ErrValidation, "новый пароль должен содержать минимум 8 символов")
 	}
 
@@ -465,6 +537,10 @@ func (s *authService) ChangePassword(ctx context.Context, userID int64, oldPassw
 
 	if err := s.userRepo.UpdatePassword(ctx, userID, hashed); err != nil {
 		return fmt.Errorf("ошибка сохранения пароля: %w", err)
+	}
+
+	if s.csrfManager != nil {
+		s.csrfManager.Invalidate(userID)
 	}
 
 	_ = s.LogUserActivity(ctx, user, "change_password", "user", &userID, "Пользователь успешно сменил пароль", "", "")

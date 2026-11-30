@@ -60,7 +60,7 @@ func TestAuthMiddleware_JWTBearer(t *testing.T) {
 
 	mockRepo.On("FindByID", mock.Anything, int64(1)).Return(adminUser, nil)
 
-	accessToken, _, err := security.GenerateJWTTokens(adminUser, cfg.JWTSecret)
+	accessToken, refreshToken, err := security.GenerateJWTTokens(adminUser, cfg.JWTSecret)
 	assert.NoError(t, err)
 
 	router := setupTestMiddlewareRouter(mockRepo, cfg)
@@ -73,6 +73,13 @@ func TestAuthMiddleware_JWTBearer(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "admin@avtoplaneta.ru")
+
+	// 1.1 Refresh токен НЕ должен приниматься как Bearer access token
+	refReq, _ := http.NewRequest(http.MethodGet, "/admin/users", nil)
+	refReq.Header.Set("Authorization", "Bearer "+refreshToken)
+	wRef := httptest.NewRecorder()
+	router.ServeHTTP(wRef, refReq)
+	assert.Equal(t, http.StatusUnauthorized, wRef.Code)
 
 	// 2. Успешный POST /admin/users с Bearer токеном (проверка, что CSRF не блокирует Bearer)
 	postReq, _ := http.NewRequest(http.MethodPost, "/admin/users", nil)
@@ -105,6 +112,27 @@ func TestAuthMiddleware_JWTBearer(t *testing.T) {
 	router.ServeHTTP(wNoAuth, noAuthReq)
 
 	assert.Equal(t, http.StatusUnauthorized, wNoAuth.Code)
+}
+
+func TestAuthMiddleware_RevokedTokenVersion(t *testing.T) {
+	cfg := &config.Config{JWTSecret: "test-jwt-secret-key-32byteslong!"}
+	mockRepo := new(repository.MockUserRepository)
+
+	oldUser := &domain.User{ID: 10, TokenVersion: 1, Email: "a@example.com", Role: "admin"}
+	accessToken, _, err := security.GenerateJWTTokens(oldUser, cfg.JWTSecret)
+	assert.NoError(t, err)
+
+	revokedUser := &domain.User{ID: 10, TokenVersion: 2, Email: "a@example.com", Role: "admin"}
+	mockRepo.On("FindByID", mock.Anything, int64(10)).Return(revokedUser, nil)
+
+	router := setupTestMiddlewareRouter(mockRepo, cfg)
+	req, _ := http.NewRequest(http.MethodGet, "/admin/users", nil)
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.Contains(t, w.Body.String(), "Токен отозван")
 }
 
 func TestAuthMiddleware_RoleHierarchy(t *testing.T) {

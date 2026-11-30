@@ -32,8 +32,6 @@ RETURNING id, created_at, last_message_at, title, last_message, participants;
 -- name: UpdateConversation :one
 UPDATE conversations
 SET title = sqlc.arg(title),
-    last_message_at = sqlc.arg(last_message_at),
-    last_message = sqlc.arg(last_message),
     participants = sqlc.arg(participants)
 WHERE id = sqlc.arg(id)
 RETURNING id, created_at, last_message_at, title, last_message, participants;

@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"export-service/internal/config"
@@ -15,9 +17,11 @@ import (
 
 // fakeSource считает обращения к зависимости InventorySource
 type fakeSource struct {
+	mu          sync.Mutex
 	version     string
 	versionErr  error
 	parts       []domain.Part
+	partsErr    error
 	inns        map[int64]string
 	innsErr     error
 	versionHits int
@@ -25,25 +29,39 @@ type fakeSource struct {
 }
 
 func (s *fakeSource) InventoryVersion(context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.versionHits++
 	return s.version, s.versionErr
 }
 
 func (s *fakeSource) PartsForExport(context.Context) ([]domain.Part, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.partsHits++
-	return s.parts, nil
+	if s.partsErr != nil {
+		return nil, s.partsErr
+	}
+	out := make([]domain.Part, len(s.parts))
+	copy(out, s.parts)
+	return out, nil
 }
 
 func (s *fakeSource) GetPart(_ context.Context, partID int64) (*domain.Part, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, p := range s.parts {
 		if p.ID == partID {
-			return &p, nil
+			copyPart := p
+			return &copyPart, nil
 		}
 	}
 	return nil, errors.New("деталь не найдена")
 }
 
 func (s *fakeSource) SellerINNs(context.Context) (map[int64]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.inns, s.innsErr
 }
 
@@ -147,5 +165,94 @@ func TestBuildSurvivesMissingSellerDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(svc.Path()); err != nil {
 		t.Fatalf("файл прайс-листа не создан: %v", err)
+	}
+}
+
+// Ошибка загрузки из parts-service не затирает существующий pricelist.xml
+func TestBuildDoesNotOverwriteXMLWhenPartsFetchFails(t *testing.T) {
+	source := &fakeSource{
+		version: "v1",
+		parts:   []domain.Part{{ID: 1, Name: "Бампер", Status: true, Quantity: 1, Photos: []string{"/a.jpg"}}},
+	}
+	svc := newTestPriceListService(t, source)
+
+	if _, _, err := svc.Build(context.Background()); err != nil {
+		t.Fatalf("первая сборка: %v", err)
+	}
+	origBytes, err := os.ReadFile(svc.Path())
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+
+	source.mu.Lock()
+	source.version = "v2"
+	source.partsErr = errors.New("grpc timeout")
+	source.mu.Unlock()
+
+	if _, _, err := svc.Build(context.Background()); err == nil {
+		t.Fatal("ожидалась ошибка при недоступности PartsForExport")
+	}
+
+	afterBytes, err := os.ReadFile(svc.Path())
+	if err != nil {
+		t.Fatalf("ReadFile after failed build: %v", err)
+	}
+	if string(afterBytes) != string(origBytes) {
+		t.Fatal("pricelist.xml был поврежден или перезаписан при ошибке PartsForExport")
+	}
+}
+
+// Дельта-обновление и удаление синхронизируются с Build и отражаются при FlushIfDirty
+func TestDeltaUpdateAndConcurrentBuild(t *testing.T) {
+	source := &fakeSource{
+		version: "v1",
+		parts: []domain.Part{
+			{ID: 1, Name: "Фара", Status: true, Quantity: 2, Price: 1000, Photos: []string{"/1.jpg"}},
+			{ID: 2, Name: "Капот", Status: true, Quantity: 1, Price: 5000, Photos: []string{"/2.jpg"}},
+		},
+	}
+	svc := newTestPriceListService(t, source)
+
+	if _, _, err := svc.Build(context.Background()); err != nil {
+		t.Fatalf("initial build: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		source.mu.Lock()
+		source.parts[0].Price = 2500
+		source.mu.Unlock()
+		_ = svc.UpdatePartInSnapshot(context.Background(), 1)
+		_ = svc.DeletePartFromSnapshot(context.Background(), 2)
+	}()
+	go func() {
+		defer wg.Done()
+		_, _, _ = svc.Build(context.Background())
+	}()
+	wg.Wait()
+
+	// Применяем финальные дельты последовательно и сбрасываем XML
+	if err := svc.UpdatePartInSnapshot(context.Background(), 1); err != nil {
+		t.Fatalf("UpdatePartInSnapshot: %v", err)
+	}
+	if err := svc.DeletePartFromSnapshot(context.Background(), 2); err != nil {
+		t.Fatalf("DeletePartFromSnapshot: %v", err)
+	}
+	if err := svc.FlushIfDirty(); err != nil {
+		t.Fatalf("FlushIfDirty: %v", err)
+	}
+
+	xmlBytes, err := os.ReadFile(svc.Path())
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	var parsed domain.YMLCatalog
+	if err := xml.Unmarshal(xmlBytes, &parsed); err != nil {
+		t.Fatalf("xml.Unmarshal: %v", err)
+	}
+	if len(parsed.Shop.Offers) != 1 || parsed.Shop.Offers[0].Price != 2500 {
+		t.Fatalf("неожиданные офферы после дельта-сброса: %+v", parsed.Shop.Offers)
 	}
 }

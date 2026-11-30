@@ -115,6 +115,9 @@ func main() {
 		return nil
 	})
 	g.Go(func() error {
+		return priceListSvc.StartXMLFlusher(gCtx)
+	})
+	g.Go(func() error {
 		return service.StartPriceListScheduler(gCtx, priceListSvc, readyChan)
 	})
 	g.Go(func() error {

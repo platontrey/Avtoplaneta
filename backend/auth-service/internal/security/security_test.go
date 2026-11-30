@@ -24,10 +24,11 @@ func TestPasswordHashingAndVerification(t *testing.T) {
 func TestJWTTokensLifecycle(t *testing.T) {
 	secret := "test-jwt-secret-very-long-and-secure"
 	user := &domain.User{
-		ID:    42,
-		Email: "user@example.com",
-		Role:  "admin",
-		Name:  "Test Admin",
+		ID:           42,
+		TokenVersion: 3,
+		Email:        "user@example.com",
+		Role:         "admin",
+		Name:         "Test Admin",
 	}
 
 	access, refresh, err := GenerateJWTTokens(user, secret)
@@ -38,20 +39,32 @@ func TestJWTTokensLifecycle(t *testing.T) {
 	claims, err := ValidateJWTToken(access, secret)
 	require.NoError(t, err)
 	require.Equal(t, int64(42), claims.UserID)
+	require.Equal(t, int64(3), claims.TokenVersion)
+	require.Equal(t, TokenTypeAccess, claims.TokenType)
 	require.Equal(t, "user@example.com", claims.Email)
 	require.Equal(t, "admin", claims.Role)
 	require.Equal(t, "Test Admin", claims.Name)
 
-	userID, err := ValidateRefreshToken(refresh, secret)
+	// Refresh token cannot be used as access token
+	_, err = ValidateJWTToken(refresh, secret)
+	require.Error(t, err)
+
+	refreshClaims, err := ValidateRefreshToken(refresh, secret)
 	require.NoError(t, err)
-	require.Equal(t, int64(42), userID)
+	require.Equal(t, int64(42), refreshClaims.UserID)
+	require.Equal(t, int64(3), refreshClaims.TokenVersion)
+	require.Equal(t, TokenTypeRefresh, refreshClaims.TokenType)
+
+	// Access token cannot be used as refresh token
+	_, err = ValidateRefreshToken(access, secret)
+	require.Error(t, err)
 
 	_, err = ValidateJWTToken(access, "wrong-secret")
 	require.Error(t, err)
 }
 
 func TestCSRFManager(t *testing.T) {
-	mgr := NewCSRFManager()
+	mgr := NewCSRFManager().(*memoryCSRFManager)
 	var userID int64 = 100
 
 	tok, err := mgr.GenerateToken(&userID)
@@ -59,7 +72,13 @@ func TestCSRFManager(t *testing.T) {
 	require.NotEmpty(t, tok)
 
 	require.True(t, mgr.ValidateToken(&userID, "", tok))
-	require.False(t, mgr.ValidateToken(&userID, "", "invalid-token"))
+	require.False(t, mgr.ValidateToken(&userID, tok, "invalid-token"))
+
+	// Expired token must be rejected even if sessionToken matches
+	mgr.mu.Lock()
+	mgr.tokens["100"] = csrfToken{token: tok, expiresAt: time.Now().Add(-time.Minute)}
+	mgr.mu.Unlock()
+	require.False(t, mgr.ValidateToken(&userID, tok, tok))
 
 	mgr.Invalidate(userID)
 	require.False(t, mgr.ValidateToken(&userID, "", tok))
@@ -91,6 +110,7 @@ func TestSessionCookieValidation(t *testing.T) {
 	require.NoError(t, err)
 
 	session.Values["user_id"] = int64(77)
+	session.Values["token_version"] = int64(2)
 	session.Values["login_time"] = time.Now().Unix()
 	require.NoError(t, store.Save(r, w, session))
 
@@ -101,4 +121,10 @@ func TestSessionCookieValidation(t *testing.T) {
 	userID, err := ValidateSessionCookie(store, cookieHeader)
 	require.NoError(t, err)
 	require.Equal(t, int64(77), userID)
+
+	uid, ver, hasVer, err := ValidateSessionCookieWithVersion(store, cookieHeader)
+	require.NoError(t, err)
+	require.Equal(t, int64(77), uid)
+	require.True(t, hasVer)
+	require.Equal(t, int64(2), ver)
 }

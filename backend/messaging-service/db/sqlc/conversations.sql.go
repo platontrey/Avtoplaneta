@@ -138,29 +138,19 @@ func (q *Queries) GetConversations(ctx context.Context, userID int64) ([]GetConv
 const UpdateConversation = `-- name: UpdateConversation :one
 UPDATE conversations
 SET title = $1,
-    last_message_at = $2,
-    last_message = $3,
-    participants = $4
-WHERE id = $5
+    participants = $2
+WHERE id = $3
 RETURNING id, created_at, last_message_at, title, last_message, participants
 `
 
 type UpdateConversationParams struct {
-	Title         string             `json:"title"`
-	LastMessageAt pgtype.Timestamptz `json:"last_message_at"`
-	LastMessage   string             `json:"last_message"`
-	Participants  []int64            `json:"participants"`
-	ID            int64              `json:"id"`
+	Title        string  `json:"title"`
+	Participants []int64 `json:"participants"`
+	ID           int64   `json:"id"`
 }
 
 func (q *Queries) UpdateConversation(ctx context.Context, arg UpdateConversationParams) (Conversation, error) {
-	row := q.db.QueryRow(ctx, UpdateConversation,
-		arg.Title,
-		arg.LastMessageAt,
-		arg.LastMessage,
-		arg.Participants,
-		arg.ID,
-	)
+	row := q.db.QueryRow(ctx, UpdateConversation, arg.Title, arg.Participants, arg.ID)
 	var i Conversation
 	err := row.Scan(
 		&i.ID,

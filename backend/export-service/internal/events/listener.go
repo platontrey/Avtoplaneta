@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 
@@ -21,7 +22,7 @@ const (
 )
 
 // StartCatalogEventListener подписывается на поток изменений склада из parts-service
-// через надежный инфраструктурный воркер pkg/redisstream с поддержкой ReadyChan.
+// через надежный инфраструктурный воркер pkg/redisstream с поддержкой ReadyChan и DLQ.
 func StartCatalogEventListener(ctx context.Context, client *redis.Client, svc *service.PriceListService, readyChan <-chan struct{}) error {
 	if client == nil {
 		slog.InfoContext(ctx, "Redis не подключен: инкрементальный слушатель событий каталога отключен")
@@ -42,7 +43,7 @@ func StartCatalogEventListener(ctx context.Context, client *redis.Client, svc *s
 		}
 
 		switch eventType {
-		case "part_index_requested":
+		case constants.EventPartIndexRequested:
 			if updateErr := svc.UpdatePartInSnapshot(ctx, partID); updateErr != nil {
 				slog.WarnContext(ctx, "Ошибка инкрементального обновления детали в слепке",
 					logger.Err(updateErr),
@@ -50,8 +51,8 @@ func StartCatalogEventListener(ctx context.Context, client *redis.Client, svc *s
 				)
 				return updateErr
 			}
-			slog.InfoContext(ctx, "Деталь точечно обновлена в слепке и XML", slog.Int64("part_id", partID))
-		case "part_delete_requested":
+			slog.InfoContext(ctx, "Деталь точечно обновлена в слепке", slog.Int64("part_id", partID))
+		case constants.EventPartDeleteRequested:
 			if delErr := svc.DeletePartFromSnapshot(ctx, partID); delErr != nil {
 				slog.WarnContext(ctx, "Ошибка удаления детали из слепка",
 					logger.Err(delErr),
@@ -59,16 +60,19 @@ func StartCatalogEventListener(ctx context.Context, client *redis.Client, svc *s
 				)
 				return delErr
 			}
-			slog.InfoContext(ctx, "Деталь точечно удалена из слепка и XML", slog.Int64("part_id", partID))
+			slog.InfoContext(ctx, "Деталь точечно удалена из слепка", slog.Int64("part_id", partID))
 		}
 
 		return nil
 	}
 
 	worker := redisstream.NewConsumerGroupWorker(client, handler, redisstream.ConsumerConfig{
-		Stream:    partsEventsStream,
-		Group:     exportEventsGroup,
-		ReadyChan: readyChan,
+		Stream:              partsEventsStream,
+		Group:               exportEventsGroup,
+		RecoveryPeriod:      30 * time.Second,
+		MaxDeliveryAttempts: 5,
+		EnableDLQ:           true,
+		ReadyChan:           readyChan,
 	})
 
 	if err := worker.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {

@@ -181,49 +181,22 @@ func (q *Queries) GetMessagesByConversationID(ctx context.Context, conversationI
 	return items, nil
 }
 
-const SearchMessagesAll = `-- name: SearchMessagesAll :many
-SELECT m.id, m.conversation_id, m.sender_id, m.created_at, m.message_type, m.voice_url, m.content, m.read_by, m.attachments, m.search_vector
-FROM messages m
-WHERE (m.search_vector @@ plainto_tsquery('russian', $1::text) OR m.content ILIKE '%' || $1::text || '%')
-ORDER BY m.created_at DESC
-LIMIT $3::integer OFFSET $2::integer
+const MarkConversationRead = `-- name: MarkConversationRead :exec
+UPDATE messages
+SET read_by = array_append(read_by, $1::bigint)
+WHERE conversation_id = $2
+  AND sender_id != $1::bigint
+  AND NOT (read_by @> ARRAY[$1::bigint])
 `
 
-type SearchMessagesAllParams struct {
-	Query     string `json:"query"`
-	OffsetVal int32  `json:"offset_val"`
-	LimitVal  int32  `json:"limit_val"`
+type MarkConversationReadParams struct {
+	UserID         int64 `json:"user_id"`
+	ConversationID int64 `json:"conversation_id"`
 }
 
-func (q *Queries) SearchMessagesAll(ctx context.Context, arg SearchMessagesAllParams) ([]Message, error) {
-	rows, err := q.db.Query(ctx, SearchMessagesAll, arg.Query, arg.OffsetVal, arg.LimitVal)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Message{}
-	for rows.Next() {
-		var i Message
-		if err := rows.Scan(
-			&i.ID,
-			&i.ConversationID,
-			&i.SenderID,
-			&i.CreatedAt,
-			&i.MessageType,
-			&i.VoiceUrl,
-			&i.Content,
-			&i.ReadBy,
-			&i.Attachments,
-			&i.SearchVector,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+func (q *Queries) MarkConversationRead(ctx context.Context, arg MarkConversationReadParams) error {
+	_, err := q.db.Exec(ctx, MarkConversationRead, arg.UserID, arg.ConversationID)
+	return err
 }
 
 const SearchMessagesWithUser = `-- name: SearchMessagesWithUser :many

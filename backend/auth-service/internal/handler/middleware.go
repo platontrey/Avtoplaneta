@@ -75,7 +75,7 @@ func (h *Handler) AuthMiddleware(c *gin.Context) {
 	// 1. Проверяем заголовок Authorization (JWT Bearer токен от мобильного приложения / API-клиентов)
 	authHeader := c.GetHeader("Authorization")
 	if strings.HasPrefix(authHeader, "Bearer ") {
-		tokenString := strings.TrimPrefix(authHeader, "Bearer ")
+		tokenString := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
 		var secret string
 		if h.config != nil && h.config.JWTSecret != "" {
 			secret = h.config.JWTSecret
@@ -97,6 +97,12 @@ func (h *Handler) AuthMiddleware(c *gin.Context) {
 		user, err := h.userRepo.FindByID(c.Request.Context(), claims.UserID)
 		if err != nil || user == nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Пользователь не найден"})
+			c.Abort()
+			return
+		}
+
+		if claims.TokenVersion != user.EffectiveTokenVersion() {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Токен отозван"})
 			c.Abort()
 			return
 		}
@@ -156,6 +162,12 @@ func (h *Handler) AuthMiddleware(c *gin.Context) {
 		return
 	}
 
+	if sessionVer, hasVer := security.GetUserIDFromSessionValue(session.Values["token_version"]); hasVer && sessionVer != user.EffectiveTokenVersion() {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Сессия отозвана"})
+		c.Abort()
+		return
+	}
+
 	c.Set("user", *user)
 	c.Set("user_email", user.Email)
 	c.Next()
@@ -177,7 +189,7 @@ func (h *Handler) InternalOnlyMiddleware() gin.HandlerFunc {
 
 // CSRFMiddleware проверяет токен CSRF для модифицирующих HTTP методов
 func (h *Handler) CSRFMiddleware(c *gin.Context) {
-	if c.Request.Method == "GET" || c.Request.Method == "OPTIONS" {
+	if c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead || c.Request.Method == http.MethodOptions {
 		c.Next()
 		return
 	}
@@ -188,8 +200,9 @@ func (h *Handler) CSRFMiddleware(c *gin.Context) {
 		return
 	}
 
-	// Пропуск CSRF для запросов с Bearer токеном
-	if strings.HasPrefix(c.GetHeader("Authorization"), "Bearer ") {
+	// Пропуск CSRF только при непустом Bearer токене (AuthMiddleware отвергнет сессию при наличии заголовка Authorization: Bearer)
+	if authHeader := c.GetHeader("Authorization"); strings.HasPrefix(authHeader, "Bearer ") &&
+		strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer ")) != "" {
 		c.Next()
 		return
 	}

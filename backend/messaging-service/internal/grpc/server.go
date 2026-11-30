@@ -102,10 +102,13 @@ func (s *MessagingGRPCServer) DeleteConversation(ctx context.Context, req *msgv1
 }
 
 func (s *MessagingGRPCServer) RemoveParticipant(ctx context.Context, req *msgv1.RemoveParticipantRequest) (*msgv1.RemoveParticipantResponse, error) {
-	conv, err := s.svc.GetConversation(ctx, req.GetConversationId(), 0)
+	conv, err := s.svc.GetConversation(ctx, req.GetConversationId(), req.GetRequesterId())
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return nil, status.Error(codes.NotFound, "диалог не найден")
+		}
+		if errors.Is(err, domain.ErrAccessDenied) {
+			return nil, status.Error(codes.PermissionDenied, "нет доступа к диалогу")
 		}
 		return nil, status.Errorf(codes.Internal, "не удалось получить диалог: %v", err)
 	}
@@ -127,7 +130,7 @@ func (s *MessagingGRPCServer) RemoveParticipant(ctx context.Context, req *msgv1.
 // ─── Messages ───────────────────────────────────────────────────────────────
 
 func (s *MessagingGRPCServer) GetMessages(ctx context.Context, req *msgv1.GetMessagesRequest) (*msgv1.GetMessagesResponse, error) {
-	messages, err := s.svc.GetMessages(ctx, req.GetConversationId())
+	messages, err := s.svc.GetMessages(ctx, req.GetConversationId(), 0)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "не удалось получить сообщения: %v", err)
 	}
@@ -180,16 +183,17 @@ func (s *MessagingGRPCServer) SendVoiceMessage(stream msgv1.MessagingService_Sen
 	if err := os.MkdirAll("./uploads/voice", 0755); err != nil {
 		return status.Errorf(codes.Internal, "не удалось создать директорию для голосовых: %v", err)
 	}
-	filename := fmt.Sprintf("voice_%d_%d.ogg", conversationID, time.Now().Unix())
+	filename := fmt.Sprintf("voice_%d_%d.ogg", conversationID, time.Now().UnixNano())
 	filePath := filepath.Join("./uploads/voice", filename)
 	if err := os.WriteFile(filePath, fileData, 0644); err != nil {
 		return status.Errorf(codes.Internal, "не удалось сохранить голосовое сообщение: %v", err)
 	}
 
-	voiceURL := "/uploads/voice/" + filename
+	voiceURL := "/api/v1/messaging/uploads/voice/" + filename
 
 	msg, err := s.svc.SendVoiceMessage(stream.Context(), conversationID, senderID, voiceURL)
 	if err != nil {
+		_ = os.Remove(filePath)
 		if errors.Is(err, domain.ErrAccessDenied) {
 			return status.Error(codes.PermissionDenied, "нет доступа к диалогу")
 		}
@@ -217,6 +221,9 @@ func (s *MessagingGRPCServer) MarkMessageRead(ctx context.Context, req *msgv1.Ma
 		if errors.Is(err, domain.ErrNotFound) {
 			return nil, status.Error(codes.NotFound, "сообщение не найдено")
 		}
+		if errors.Is(err, domain.ErrAccessDenied) {
+			return nil, status.Error(codes.PermissionDenied, "нет доступа к диалогу")
+		}
 		return nil, status.Errorf(codes.Internal, "не удалось отметить сообщение прочитанным: %v", err)
 	}
 	return &msgv1.MarkMessageReadResponse{}, nil
@@ -229,6 +236,12 @@ func (s *MessagingGRPCServer) AddReaction(ctx context.Context, req *msgv1.AddRea
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return nil, status.Error(codes.NotFound, "сообщение не найдено")
+		}
+		if errors.Is(err, domain.ErrAccessDenied) {
+			return nil, status.Error(codes.PermissionDenied, "нет доступа к диалогу")
+		}
+		if errors.Is(err, domain.ErrInvalidInput) {
+			return nil, status.Error(codes.InvalidArgument, "некорректная реакция")
 		}
 		return nil, status.Errorf(codes.Internal, "не удалось добавить реакцию: %v", err)
 	}
@@ -311,6 +324,10 @@ func (s *MessagingGRPCServer) UpdateUserStatus(ctx context.Context, req *msgv1.U
 // ─── Search ─────────────────────────────────────────────────────────────────
 
 func (s *MessagingGRPCServer) SearchMessages(ctx context.Context, req *msgv1.SearchMessagesRequest) (*msgv1.SearchMessagesResponse, error) {
+	if req.GetUserId() <= 0 {
+		return nil, status.Error(codes.InvalidArgument, "user_id обязателен для поиска")
+	}
+
 	limit := int(req.GetLimit())
 	if limit == 0 {
 		limit = 50
@@ -318,6 +335,9 @@ func (s *MessagingGRPCServer) SearchMessages(ctx context.Context, req *msgv1.Sea
 
 	messages, err := s.svc.SearchMessages(ctx, req.GetUserId(), req.GetQuery(), limit, int(req.GetOffset()))
 	if err != nil {
+		if errors.Is(err, domain.ErrAccessDenied) {
+			return nil, status.Error(codes.PermissionDenied, "нет доступа")
+		}
 		return nil, status.Errorf(codes.Internal, "не удалось выполнить поиск: %v", err)
 	}
 

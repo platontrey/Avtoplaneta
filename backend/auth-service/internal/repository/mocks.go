@@ -67,6 +67,11 @@ func (m *MockUserRepository) UpdatePassword(ctx context.Context, id int64, passw
 	return args.Error(0)
 }
 
+func (m *MockUserRepository) IncrementTokenVersion(ctx context.Context, id int64) error {
+	args := m.Called(ctx, id)
+	return args.Error(0)
+}
+
 func (m *MockUserRepository) UpdateAvatar(ctx context.Context, id int64, avatarURL string) (*domain.User, error) {
 	args := m.Called(ctx, id, avatarURL)
 	if args.Get(0) == nil {
@@ -97,6 +102,11 @@ func (m *MockUserRepository) ExistsByUsername(ctx context.Context, username stri
 
 func (m *MockUserRepository) CountAll(ctx context.Context) (int, error) {
 	args := m.Called(ctx)
+	return args.Int(0), args.Error(1)
+}
+
+func (m *MockUserRepository) CountByRole(ctx context.Context, role string) (int, error) {
+	args := m.Called(ctx, role)
 	return args.Int(0), args.Error(1)
 }
 

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -23,12 +25,13 @@ type MessagingService interface {
 	UpdateConversation(ctx context.Context, id int64, title string, participants []int64) (*domain.Conversation, error)
 	DeleteConversation(ctx context.Context, id int64) error
 
-	GetMessages(ctx context.Context, conversationID int64) ([]domain.Message, error)
+	GetMessages(ctx context.Context, conversationID int64, userID int64) ([]domain.Message, error)
 	SendMessage(ctx context.Context, conversationID int64, senderID int64, content string, attachments []string) (*domain.Message, error)
 	SendVoiceMessage(ctx context.Context, conversationID int64, senderID int64, voiceURL string) (*domain.Message, error)
 	DeleteMessage(ctx context.Context, id int64, userID int64) error
 	DeleteMessageInternal(ctx context.Context, id int64) error
 	MarkMessageRead(ctx context.Context, messageID int64, userID int64) error
+	MarkConversationRead(ctx context.Context, conversationID int64, userID int64) error
 
 	AddReaction(ctx context.Context, messageID int64, userID int64, emoji string) (*domain.Reaction, error)
 	RemoveReaction(ctx context.Context, reactionID int64, userID int64) error
@@ -57,6 +60,7 @@ type messagingService struct {
 	repo        repository.MessagingRepository
 	redis       *redis.Client
 	sessionFile string
+	dromMu      sync.RWMutex
 }
 
 // NewMessagingService создает экземпляр MessagingService с явными зависимостями
@@ -142,7 +146,7 @@ func (s *messagingService) CreateConversation(ctx context.Context, title string,
 }
 
 func (s *messagingService) UpdateConversation(ctx context.Context, id int64, title string, participants []int64) (*domain.Conversation, error) {
-	return s.repo.UpdateConversation(ctx, id, title, time.Now(), "", participants)
+	return s.repo.UpdateConversation(ctx, id, title, participants)
 }
 
 func (s *messagingService) DeleteConversation(ctx context.Context, id int64) error {
@@ -150,7 +154,17 @@ func (s *messagingService) DeleteConversation(ctx context.Context, id int64) err
 	return s.repo.DeleteConversation(ctx, id)
 }
 
-func (s *messagingService) GetMessages(ctx context.Context, conversationID int64) ([]domain.Message, error) {
+func (s *messagingService) GetMessages(ctx context.Context, conversationID int64, userID int64) ([]domain.Message, error) {
+	if userID > 0 {
+		conv, err := s.repo.GetConversation(ctx, conversationID)
+		if err != nil {
+			return nil, err
+		}
+		if !conv.HasParticipant(userID) {
+			return nil, domain.ErrAccessDenied
+		}
+	}
+
 	cached, err := s.getMessagesFromCache(ctx, conversationID)
 	if err == nil && len(cached) > 0 {
 		return cached, nil
@@ -166,12 +180,7 @@ func (s *messagingService) GetMessages(ctx context.Context, conversationID int64
 }
 
 func (s *messagingService) SendMessage(ctx context.Context, conversationID int64, senderID int64, content string, attachments []string) (*domain.Message, error) {
-	conv, err := s.repo.GetConversation(ctx, conversationID)
-	if err != nil {
-		return nil, err
-	}
-
-	if !conv.HasParticipant(senderID) {
+	if senderID <= 0 {
 		return nil, domain.ErrAccessDenied
 	}
 
@@ -185,12 +194,20 @@ func (s *messagingService) SendMessage(ctx context.Context, conversationID int64
 		Attachments:    attachments,
 	}
 
-	if err := s.repo.CreateMessage(ctx, &msg); err != nil {
+	if err := s.repo.RunInTx(ctx, func(txCtx context.Context) error {
+		conv, err := s.repo.GetConversation(txCtx, conversationID)
+		if err != nil {
+			return err
+		}
+		if !conv.HasParticipant(senderID) {
+			return domain.ErrAccessDenied
+		}
+		if err := s.repo.CreateMessage(txCtx, &msg); err != nil {
+			return err
+		}
+		return s.repo.UpdateConversationLastMessage(txCtx, conversationID, msg.CreatedAt, msg.Content)
+	}); err != nil {
 		return nil, err
-	}
-
-	if err := s.repo.UpdateConversationLastMessage(ctx, conversationID, msg.CreatedAt, msg.Content); err != nil {
-		slog.WarnContext(ctx, "Failed to update conversation last message", logger.Err(err), slog.Int64("conversation_id", conversationID))
 	}
 
 	s.invalidateMessagesCache(ctx, conversationID)
@@ -198,12 +215,7 @@ func (s *messagingService) SendMessage(ctx context.Context, conversationID int64
 }
 
 func (s *messagingService) SendVoiceMessage(ctx context.Context, conversationID int64, senderID int64, voiceURL string) (*domain.Message, error) {
-	conv, err := s.repo.GetConversation(ctx, conversationID)
-	if err != nil {
-		return nil, err
-	}
-
-	if !conv.HasParticipant(senderID) {
+	if senderID <= 0 {
 		return nil, domain.ErrAccessDenied
 	}
 
@@ -218,12 +230,20 @@ func (s *messagingService) SendVoiceMessage(ctx context.Context, conversationID 
 		Attachments:    []string{},
 	}
 
-	if err := s.repo.CreateMessage(ctx, &msg); err != nil {
+	if err := s.repo.RunInTx(ctx, func(txCtx context.Context) error {
+		conv, err := s.repo.GetConversation(txCtx, conversationID)
+		if err != nil {
+			return err
+		}
+		if !conv.HasParticipant(senderID) {
+			return domain.ErrAccessDenied
+		}
+		if err := s.repo.CreateMessage(txCtx, &msg); err != nil {
+			return err
+		}
+		return s.repo.UpdateConversationLastMessage(txCtx, conversationID, msg.CreatedAt, msg.Content)
+	}); err != nil {
 		return nil, err
-	}
-
-	if err := s.repo.UpdateConversationLastMessage(ctx, conversationID, msg.CreatedAt, msg.Content); err != nil {
-		slog.WarnContext(ctx, "Failed to update conversation last message", logger.Err(err), slog.Int64("conversation_id", conversationID))
 	}
 
 	s.invalidateMessagesCache(ctx, conversationID)
@@ -269,12 +289,23 @@ func (s *messagingService) DeleteMessageInternal(ctx context.Context, id int64) 
 }
 
 func (s *messagingService) MarkMessageRead(ctx context.Context, messageID int64, userID int64) error {
+	if userID <= 0 {
+		return domain.ErrAccessDenied
+	}
 	msg, err := s.repo.GetMessageByID(ctx, messageID)
 	if err != nil {
 		return err
 	}
 	if msg == nil {
 		return domain.ErrNotFound
+	}
+
+	conv, err := s.repo.GetConversation(ctx, msg.ConversationID)
+	if err != nil {
+		return err
+	}
+	if !conv.HasParticipant(userID) {
+		return domain.ErrAccessDenied
 	}
 
 	if err := s.repo.AddUserToReadBy(ctx, messageID, userID); err != nil {
@@ -285,7 +316,35 @@ func (s *messagingService) MarkMessageRead(ctx context.Context, messageID int64,
 	return nil
 }
 
+func (s *messagingService) MarkConversationRead(ctx context.Context, conversationID int64, userID int64) error {
+	if userID <= 0 {
+		return domain.ErrAccessDenied
+	}
+	conv, err := s.repo.GetConversation(ctx, conversationID)
+	if err != nil {
+		return err
+	}
+	if !conv.HasParticipant(userID) {
+		return domain.ErrAccessDenied
+	}
+
+	if err := s.repo.MarkConversationRead(ctx, conversationID, userID); err != nil {
+		return err
+	}
+
+	s.invalidateMessagesCache(ctx, conversationID)
+	return nil
+}
+
 func (s *messagingService) AddReaction(ctx context.Context, messageID int64, userID int64, emoji string) (*domain.Reaction, error) {
+	if userID <= 0 {
+		return nil, domain.ErrAccessDenied
+	}
+	cleanEmoji := strings.TrimSpace(emoji)
+	if cleanEmoji == "" {
+		return nil, domain.ErrInvalidInput
+	}
+
 	msg, err := s.repo.GetMessageByID(ctx, messageID)
 	if err != nil {
 		return nil, err
@@ -294,10 +353,18 @@ func (s *messagingService) AddReaction(ctx context.Context, messageID int64, use
 		return nil, domain.ErrNotFound
 	}
 
+	conv, err := s.repo.GetConversation(ctx, msg.ConversationID)
+	if err != nil {
+		return nil, err
+	}
+	if !conv.HasParticipant(userID) {
+		return nil, domain.ErrAccessDenied
+	}
+
 	reaction := domain.Reaction{
 		MessageID: messageID,
 		UserID:    userID,
-		Emoji:     emoji,
+		Emoji:     cleanEmoji,
 	}
 
 	if err := s.repo.CreateReaction(ctx, &reaction); err != nil {
@@ -395,5 +462,8 @@ func (s *messagingService) GetUserStatus(ctx context.Context, userID int64) (*do
 }
 
 func (s *messagingService) SearchMessages(ctx context.Context, userID int64, query string, limit, offset int) ([]domain.Message, error) {
+	if userID <= 0 {
+		return nil, domain.ErrAccessDenied
+	}
 	return s.repo.SearchMessages(ctx, userID, query, limit, offset)
 }

@@ -3,6 +3,7 @@ package handler
 import (
 	"github.com/gin-gonic/gin"
 
+	"avtoplaneta/pkg/constants"
 	"avtoplaneta/pkg/ginmw"
 	"avtoplaneta/pkg/metrics"
 )
@@ -38,6 +39,7 @@ func RegisterMessagingEndpoints(api *gin.RouterGroup, h *Handler) {
 	api.PUT("/conversations/:id", h.updateConversation)
 	api.DELETE("/conversations/:id", h.deleteConversation)
 	api.DELETE("/conversations/:id/participants/:userId", h.removeParticipant)
+	api.PUT("/conversations/:id/read", h.markConversationRead)
 
 	// Messages
 	api.GET("/conversations/:id/messages", h.getMessages)
@@ -65,11 +67,13 @@ func RegisterMessagingEndpoints(api *gin.RouterGroup, h *Handler) {
 	// Search
 	api.GET("/search", h.searchMessages)
 
-	// Drom
-	api.GET("/drom/dialogs", h.getDromDialogs)
-	api.GET("/drom/messages", h.getDromMessages)
-	api.POST("/drom/messages", h.sendDromMessage)
-	api.GET("/drom/auth/status", h.getDromAuthStatus)
-	api.POST("/drom/auth/login", h.loginDrom)
-	api.POST("/drom/auth/session", h.saveDromSession)
+	// Drom (только для администраторов и менеджеров)
+	dromGroup := api.Group("/drom")
+	dromGroup.Use(ginmw.RequireRole(constants.RoleAdmin, constants.RoleManager))
+	dromGroup.GET("/dialogs", h.getDromDialogs)
+	dromGroup.GET("/messages", h.getDromMessages)
+	dromGroup.POST("/messages", h.sendDromMessage)
+	dromGroup.GET("/auth/status", h.getDromAuthStatus)
+	dromGroup.POST("/auth/login", h.loginDrom)
+	dromGroup.POST("/auth/session", h.saveDromSession)
 }

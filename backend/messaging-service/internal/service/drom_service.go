@@ -12,6 +12,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -28,8 +29,10 @@ var (
 	bulletinJSONRegex = regexp.MustCompile(`["']bullId["']\s*:\s*(\d+)`)
 )
 
-func (s *messagingService) makeDromRequest(ctx context.Context, reqURL string) ([]byte, error) {
+func (s *messagingService) readSessionFile() (*SessionData, error) {
+	s.dromMu.RLock()
 	data, err := os.ReadFile(s.sessionFile)
+	s.dromMu.RUnlock()
 	if err != nil {
 		return nil, fmt.Errorf("failed to read drom session: %w", err)
 	}
@@ -37,6 +40,81 @@ func (s *messagingService) makeDromRequest(ctx context.Context, reqURL string) (
 	var session SessionData
 	if err := json.Unmarshal(data, &session); err != nil {
 		return nil, fmt.Errorf("failed to parse drom session: %w", err)
+	}
+	return &session, nil
+}
+
+func (s *messagingService) writeSessionAtomic(data []byte) error {
+	s.dromMu.Lock()
+	defer s.dromMu.Unlock()
+
+	dir := filepath.Dir(s.sessionFile)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0750); err != nil {
+			return fmt.Errorf("create session dir: %w", err)
+		}
+	}
+
+	tmp, err := os.CreateTemp(dir, ".drom_session.*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp session file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := tmp.Chmod(0600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod temp session file: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temp session file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync temp session file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp session file: %w", err)
+	}
+	if err := os.Rename(tmpPath, s.sessionFile); err != nil {
+		return fmt.Errorf("rename temp session file: %w", err)
+	}
+	cleanup = false
+	return nil
+}
+
+func validateDromHTTPResponse(resp *http.Response, body []byte) error {
+	if resp != nil && resp.Request != nil && resp.Request.URL != nil {
+		finalPath := strings.ToLower(resp.Request.URL.Path)
+		if strings.Contains(finalPath, "/sign") || strings.Contains(finalPath, "/verify") {
+			return errors.New("drom session expired or verification required (redirected to login/captcha)")
+		}
+	}
+
+	lower := strings.ToLower(string(bytes.TrimSpace(body)))
+	if strings.HasPrefix(lower, "<!doctype") || strings.HasPrefix(lower, "<html") {
+		return errors.New("drom returned full HTML page instead of API data (session expired)")
+	}
+	if strings.Contains(lower, `action="/sign"`) ||
+		strings.Contains(lower, "login_by_password") ||
+		strings.Contains(lower, `name="csrftoken"`) ||
+		strings.Contains(lower, `name='csrftoken'`) ||
+		strings.Contains(lower, "g-recaptcha-response") {
+		return errors.New("drom returned login/captcha page (session expired)")
+	}
+	return nil
+}
+
+func (s *messagingService) makeDromRequest(ctx context.Context, reqURL string) ([]byte, error) {
+	session, err := s.readSessionFile()
+	if err != nil {
+		return nil, err
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
@@ -59,11 +137,20 @@ func (s *messagingService) makeDromRequest(ctx context.Context, reqURL string) (
 	}
 	defer resp.Body.Close()
 
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 5<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read drom response: %w", err)
+	}
+
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("drom API returned status: %d", resp.StatusCode)
 	}
 
-	return io.ReadAll(resp.Body)
+	if err := validateDromHTTPResponse(resp, body); err != nil {
+		return nil, err
+	}
+
+	return body, nil
 }
 
 func (s *messagingService) GetDromBriefs(ctx context.Context) ([]domain.DromDialog, error) {
@@ -109,7 +196,11 @@ func (s *messagingService) GetDromMessages(ctx context.Context, dialogID string)
 
 	var apiResp DromApiResponse
 	if err := json.Unmarshal(body, &apiResp); err != nil {
-		apiResp.DialogHTML = string(body)
+		bodyStr := string(body)
+		if !strings.Contains(bodyStr, "bzr-dialog") && !strings.Contains(bodyStr, "message-item") {
+			return nil, nil, fmt.Errorf("unexpected non-JSON response from drom: %w", err)
+		}
+		apiResp.DialogHTML = bodyStr
 	}
 
 	dialogIDInt, _ := strconv.ParseInt(dialogID, 10, 64)
@@ -150,22 +241,28 @@ func (s *messagingService) SendDromMessage(ctx context.Context, dialogID string,
 		messageIDStr = strconv.FormatInt(msgID, 10)
 	}
 
+	now := time.Now()
 	message := domain.DromMessage{
-		ID:        time.Now().Unix(),
+		ID:        now.UnixNano(),
 		DialogID:  dialogID,
 		MessageID: messageIDStr,
 		Author:    "Я",
 		Direction: "outgoing",
-		Time:      time.Now().Format("15:04"),
+		Time:      now.Format("15:04"),
 		Text:      content,
 		IsRead:    true,
-		CreatedAt: time.Now().Format("2006-01-02T15:04:05Z"),
+		CreatedAt: now.Format("2006-01-02T15:04:05Z"),
 	}
 
 	return &message, nil
 }
 
 func (s *messagingService) sendDromMessageToAPI(ctx context.Context, dialogID, text string) (int64, error) {
+	session, err := s.readSessionFile()
+	if err != nil {
+		return 0, err
+	}
+
 	postURL := fmt.Sprintf("https://my.drom.ru/personal/messaging/view?dialogId=%s&ajax=1", url.QueryEscape(dialogID))
 
 	formData := url.Values{}
@@ -173,16 +270,6 @@ func (s *messagingService) sendDromMessageToAPI(ctx context.Context, dialogID, t
 	formData.Set("message", text)
 	formData.Set("post", "Отправить")
 	formData.Set("ajax", "1")
-
-	data, err := os.ReadFile(s.sessionFile)
-	if err != nil {
-		return 0, fmt.Errorf("failed to read drom session: %w", err)
-	}
-
-	var session SessionData
-	if err := json.Unmarshal(data, &session); err != nil {
-		return 0, fmt.Errorf("failed to parse drom session: %w", err)
-	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, postURL, strings.NewReader(formData.Encode()))
 	if err != nil {
@@ -209,10 +296,17 @@ func (s *messagingService) sendDromMessageToAPI(ctx context.Context, dialogID, t
 	}
 	defer resp.Body.Close()
 
-	bodyBytes, _ := io.ReadAll(resp.Body)
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return 0, fmt.Errorf("read drom response: %w", err)
+	}
 
 	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("drom post message returned status %d: %s", resp.StatusCode, string(bodyBytes))
+		return 0, fmt.Errorf("drom post message returned status %d", resp.StatusCode)
+	}
+
+	if err := validateDromHTTPResponse(resp, bodyBytes); err != nil {
+		return 0, err
 	}
 
 	var result struct {
@@ -222,31 +316,36 @@ func (s *messagingService) sendDromMessageToAPI(ctx context.Context, dialogID, t
 		Error           string `json:"error"`
 	}
 
-	if err := json.Unmarshal(bodyBytes, &result); err == nil {
-		if result.StatusCode != 0 && result.StatusCode != 200 {
-			errMsg := result.Error
-			if errMsg == "" {
-				errMsg = fmt.Sprintf("status %d", result.StatusCode)
-			}
-			return 0, fmt.Errorf("drom rejected message: %s", errMsg)
-		}
-		return result.LatestMessageId, nil
+	if err := json.Unmarshal(bodyBytes, &result); err != nil {
+		return 0, fmt.Errorf("drom returned non-JSON response: %w", err)
 	}
 
-	return 0, nil
+	if result.StatusCode != 0 && result.StatusCode != 200 {
+		errMsg := result.Error
+		if errMsg == "" {
+			errMsg = fmt.Sprintf("status %d", result.StatusCode)
+		}
+		return 0, fmt.Errorf("drom rejected message: %s", errMsg)
+	}
+	return result.LatestMessageId, nil
 }
 
 func (s *messagingService) GetDromAuthStatus(ctx context.Context) (map[string]interface{}, error) {
-	data, err := os.ReadFile(s.sessionFile)
+	session, err := s.readSessionFile()
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return map[string]interface{}{
+				"authenticated": false,
+				"error":         "Файл сессии drom_session.json не найден",
+			}, nil
+		}
 		return map[string]interface{}{
 			"authenticated": false,
-			"error":         "Файл сессии drom_session.json не найден",
+			"error":         "Некорректный формат сессии",
 		}, nil
 	}
 
-	var session SessionData
-	if err := json.Unmarshal(data, &session); err != nil || len(session.Cookies) == 0 {
+	if len(session.Cookies) == 0 {
 		return map[string]interface{}{
 			"authenticated": false,
 			"error":         "Некорректный формат сессии",
@@ -288,7 +387,7 @@ func (s *messagingService) SaveDromSession(ctx context.Context, rawSession []byt
 		return err
 	}
 
-	if err := os.WriteFile(s.sessionFile, data, 0644); err != nil {
+	if err := s.writeSessionAtomic(data); err != nil {
 		return fmt.Errorf("ошибка записи %s: %w", s.sessionFile, err)
 	}
 
@@ -397,8 +496,12 @@ func (s *messagingService) LoginDrom(ctx context.Context, login, password, code 
 
 	if isLoggedIn {
 		sessionData := SessionData{Cookies: sessionCookies}
-		if data, err := json.MarshalIndent(sessionData, "", "  "); err == nil {
-			_ = os.WriteFile(s.sessionFile, data, 0644)
+		data, err := json.MarshalIndent(sessionData, "", "  ")
+		if err != nil {
+			return nil, fmt.Errorf("ошибка сериализации сессии Drom: %w", err)
+		}
+		if err := s.writeSessionAtomic(data); err != nil {
+			return nil, fmt.Errorf("ошибка сохранения сессии Drom: %w", err)
 		}
 
 		return map[string]interface{}{

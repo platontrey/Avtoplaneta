@@ -72,34 +72,41 @@ func GetUserIDFromSessionValue(v interface{}) (int64, bool) {
 
 // ValidateSessionCookie валидирует сырой заголовок Cookie для gRPC запросов
 func ValidateSessionCookie(store SessionStore, cookieHeader string) (int64, error) {
+	userID, _, _, err := ValidateSessionCookieWithVersion(store, cookieHeader)
+	return userID, err
+}
+
+// ValidateSessionCookieWithVersion валидирует Cookie и возвращает userID и token_version (если сохранена в сессии).
+func ValidateSessionCookieWithVersion(store SessionStore, cookieHeader string) (int64, int64, bool, error) {
 	fakeReq, err := http.NewRequest("GET", "/", nil)
 	if err != nil {
-		return 0, err
+		return 0, 0, false, err
 	}
 	fakeReq.Header.Set("Cookie", cookieHeader)
 
 	session, err := store.Get(fakeReq, "auth-session")
 	if err != nil {
-		return 0, fmt.Errorf("недействительная сессия: %w", err)
+		return 0, 0, false, fmt.Errorf("недействительная сессия: %w", err)
 	}
 
 	val, ok := session.Values["user_id"]
 	if !ok || val == nil {
-		return 0, errors.New("user_id отсутствует в сессии")
+		return 0, 0, false, errors.New("user_id отсутствует в сессии")
 	}
 
 	userID, ok := GetUserIDFromSessionValue(val)
 	if !ok {
-		return 0, errors.New("неверный тип user_id в сессии")
+		return 0, 0, false, errors.New("неверный тип user_id в сессии")
 	}
 
 	if loginTime, ok := session.Values["login_time"].(int64); ok {
 		if time.Now().Unix()-loginTime > 86400*30 {
-			return 0, errors.New("сессия истекла")
+			return 0, 0, false, errors.New("сессия истекла")
 		}
 	}
 
-	return userID, nil
+	tokenVersion, hasVersion := GetUserIDFromSessionValue(session.Values["token_version"])
+	return userID, tokenVersion, hasVersion, nil
 }
 
 // InitGoogleOAuth регистрирует провайдер Google в goth

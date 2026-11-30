@@ -22,12 +22,31 @@ import (
 
 const defaultOutboxPollInterval = 500 * time.Millisecond
 
+// StreamPublisher абстрагирует публикацию событий в Redis Streams для тестируемости и отказа при недоступности Redis.
+type StreamPublisher interface {
+	Publish(ctx context.Context, stream string, values map[string]interface{}) error
+}
+
+type redisStreamPublisher struct {
+	client *redis.Client
+}
+
+func (p *redisStreamPublisher) Publish(ctx context.Context, stream string, values map[string]interface{}) error {
+	if p == nil || p.client == nil {
+		return errors.New("auth outbox: redisClient is nil, cannot publish event")
+	}
+	return p.client.XAdd(ctx, &redis.XAddArgs{
+		Stream: stream,
+		Values: values,
+	}).Err()
+}
+
 // Dispatcher отвечает за надежную асинхронную обработку событий transactional outbox
 // в auth-service на базе универсального движка pkg/outbox.Dispatcher.
 type Dispatcher struct {
-	userRepo    repository.UserRepository
-	redisClient *redis.Client
-	inner       *outbox.Dispatcher
+	userRepo  repository.UserRepository
+	publisher StreamPublisher
+	inner     *outbox.Dispatcher
 }
 
 type outboxStorageAdapter struct {
@@ -74,9 +93,18 @@ func (a *outboxStorageAdapter) CleanupProcessedOutboxEvents(ctx context.Context)
 
 // NewDispatcher инициализирует диспетчер Outbox поверх pkg/outbox
 func NewDispatcher(pool *pgxpool.Pool, userRepo repository.UserRepository, redisClient *redis.Client) *Dispatcher {
+	var pub StreamPublisher
+	if redisClient != nil {
+		pub = &redisStreamPublisher{client: redisClient}
+	}
+	return NewDispatcherWithPublisher(pool, userRepo, pub)
+}
+
+// NewDispatcherWithPublisher инициализирует диспетчер Outbox с явным StreamPublisher (для unit-тестов).
+func NewDispatcherWithPublisher(pool *pgxpool.Pool, userRepo repository.UserRepository, publisher StreamPublisher) *Dispatcher {
 	d := &Dispatcher{
-		userRepo:    userRepo,
-		redisClient: redisClient,
+		userRepo:  userRepo,
+		publisher: publisher,
 	}
 
 	storage := &outboxStorageAdapter{store: userRepo}
@@ -138,23 +166,17 @@ func (d *Dispatcher) handleSellerRenamed(ctx context.Context, event outbox.Event
 		name = user.Name
 	}
 
-	if d.redisClient != nil {
-		err := d.redisClient.XAdd(ctx, &redis.XAddArgs{
-			Stream: constants.StreamOrdersEvents,
-			Values: map[string]interface{}{
-				"type":      constants.EventSellerRenamed,
-				"seller_id": fmt.Sprintf("%d", sellerID),
-				"name":      name,
-			},
-		}).Err()
-		if err != nil {
-			return fmt.Errorf("failed to publish seller_renamed to Redis Streams: %w", err)
-		}
-	} else {
-		slog.WarnContext(ctx, "Auth Outbox: redisClient is nil, skipping stream publish",
-			slog.Int64("seller_id", sellerID),
-			slog.String("name", name),
-		)
+	if d.publisher == nil {
+		return errors.New("auth outbox: redisClient is nil, cannot publish event")
+	}
+
+	err := d.publisher.Publish(ctx, constants.StreamOrdersEvents, map[string]interface{}{
+		"type":      constants.EventSellerRenamed,
+		"seller_id": fmt.Sprintf("%d", sellerID),
+		"name":      name,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to publish seller_renamed to Redis Streams: %w", err)
 	}
 
 	slog.InfoContext(ctx, "Auth Outbox: successfully published seller_renamed to Redis Streams",

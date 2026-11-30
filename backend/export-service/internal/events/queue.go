@@ -117,17 +117,19 @@ func (q *ExportQueue) Enqueue(ctx context.Context, target string, triggeredBy st
 		return domain.ExportTask{}, errors.New("экспорт уже выполняется в данный момент")
 	}
 
+	now := time.Now()
 	task := domain.ExportTask{
-		TaskID:      fmt.Sprintf("export-%d", time.Now().UnixNano()),
+		TaskID:      fmt.Sprintf("export-%d", now.UnixNano()),
 		Target:      target,
 		TriggeredBy: triggeredBy,
-		CreatedAt:   time.Now(),
+		CreatedAt:   now,
 	}
 
 	q.setStatus(ctx, domain.ExportStatus{
 		TaskID:      task.TaskID,
 		Status:      "queued",
 		TriggeredBy: task.TriggeredBy,
+		StartedAt:   &now,
 	})
 
 	if q.redisClient != nil {
@@ -153,7 +155,16 @@ func (q *ExportQueue) Enqueue(ctx context.Context, target string, triggeredBy st
 		slog.InfoContext(ctx, "Задача экспорта поставлена в локальную очередь", slog.String("task_id", task.TaskID))
 		return task, nil
 	default:
+		finishedAt := time.Now()
 		q.running.Store(false)
+		q.setStatus(ctx, domain.ExportStatus{
+			TaskID:      task.TaskID,
+			Status:      "failed",
+			TriggeredBy: task.TriggeredBy,
+			StartedAt:   &now,
+			FinishedAt:  &finishedAt,
+			Error:       "очередь задач переполнена",
+		})
 		return domain.ExportTask{}, errors.New("очередь задач переполнена")
 	}
 }
@@ -168,10 +179,13 @@ func (q *ExportQueue) StartWorker(ctx context.Context) error {
 
 	if q.redisClient != nil {
 		worker := redisstream.NewConsumerGroupWorker(q.redisClient, q.handleStreamMessage, redisstream.ConsumerConfig{
-			Stream:        exportStreamKey,
-			Group:         exportGroupKey,
-			BatchSize:     1,
-			BlockDuration: 5 * time.Second,
+			Stream:              exportStreamKey,
+			Group:               exportGroupKey,
+			BatchSize:           1,
+			BlockDuration:       5 * time.Second,
+			RecoveryPeriod:      30 * time.Second,
+			MaxDeliveryAttempts: 5,
+			EnableDLQ:           true,
 		})
 		g.Go(func() error {
 			if err := worker.Start(gCtx); err != nil && !errors.Is(err, context.Canceled) {
@@ -191,7 +205,7 @@ func (q *ExportQueue) localWorker(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case task := <-q.localQueue:
-			q.executeTask(ctx, task)
+			_ = q.executeTask(ctx, task)
 		}
 	}
 }
@@ -204,14 +218,14 @@ func (q *ExportQueue) handleStreamMessage(ctx context.Context, msg redis.XMessag
 
 	var task domain.ExportTask
 	if err := json.Unmarshal([]byte(payload), &task); err != nil {
+		slog.ErrorContext(ctx, "Некорректный JSON задачи экспорта в Redis Stream", logger.Err(err), slog.String("message_id", msg.ID))
 		return nil
 	}
 
-	q.executeTask(ctx, task)
-	return nil
+	return q.executeTask(ctx, task)
 }
 
-func (q *ExportQueue) executeTask(ctx context.Context, task domain.ExportTask) {
+func (q *ExportQueue) executeTask(ctx context.Context, task domain.ExportTask) error {
 	q.running.Store(true)
 	defer q.running.Store(false)
 
@@ -241,7 +255,7 @@ func (q *ExportQueue) executeTask(ctx context.Context, task domain.ExportTask) {
 			FinishedAt:  &finishedAt,
 			Error:       errMsg,
 		})
-		return
+		return err
 	}
 
 	if err := service.SendToDromAPI(ctx, q.config, xmlData); err != nil {
@@ -260,7 +274,7 @@ func (q *ExportQueue) executeTask(ctx context.Context, task domain.ExportTask) {
 			PartsCount:  count,
 			Error:       errMsg,
 		})
-		return
+		return err
 	}
 
 	finishedAt := time.Now()
@@ -278,4 +292,5 @@ func (q *ExportQueue) executeTask(ctx context.Context, task domain.ExportTask) {
 		FinishedAt:  &finishedAt,
 		PartsCount:  count,
 	})
+	return nil
 }

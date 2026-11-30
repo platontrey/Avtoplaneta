@@ -37,6 +37,7 @@ func (suite *HandlersTestSuite) SetupTest() {
 	cfg := &config.Config{
 		JWTSecret:       "test-secret-32-chars-minimum!!",
 		PartsServiceURL: "http://localhost:8081",
+		GoogleClientID:  "test-google-client-id",
 	}
 
 	sessionStore, _ := security.NewCookieSessionStore("test-session-secret-32-bytes-long!!")
@@ -102,6 +103,20 @@ func (suite *HandlersTestSuite) TestLogoutHandler() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 }
 
+func (suite *HandlersTestSuite) TestLogoutHandler_BearerRevokesToken() {
+	user := &domain.User{ID: 15, Email: "bearer@example.com", Role: "operator", TokenVersion: 1}
+	access, _, err := security.GenerateJWTTokens(user, suite.handler.config.JWTSecret)
+	suite.Require().NoError(err)
+
+	suite.mockService.On("Logout", mock.Anything, int64(15)).Return(nil).Once()
+
+	req, _ := http.NewRequest("POST", "/auth/logout", nil)
+	req.Header.Set("Authorization", "Bearer "+access)
+	w := httptest.NewRecorder()
+	suite.router.ServeHTTP(w, req)
+	assert.Equal(suite.T(), http.StatusOK, w.Code)
+}
+
 func (suite *HandlersTestSuite) TestGetCurrentUserHandler_NoAuth() {
 	req, _ := http.NewRequest("GET", "/auth/me", nil)
 	w := httptest.NewRecorder()
@@ -129,8 +144,39 @@ func (suite *HandlersTestSuite) TestProtectedProfileRoutes_RequireAuth() {
 	}
 }
 
+func (suite *HandlersTestSuite) TestRefreshTokenHandler_SecurityChecks() {
+	user := &domain.User{ID: 21, Email: "r@example.com", Role: "operator", TokenVersion: 2}
+	access, refresh, err := security.GenerateJWTTokens(user, suite.handler.config.JWTSecret)
+	suite.Require().NoError(err)
+
+	// 1. Access token rejected at /auth/refresh
+	badBody, _ := json.Marshal(map[string]string{"refresh_token": access})
+	reqBad, _ := http.NewRequest("POST", "/auth/refresh", bytes.NewBuffer(badBody))
+	reqBad.Header.Set("Content-Type", "application/json")
+	wBad := httptest.NewRecorder()
+	suite.router.ServeHTTP(wBad, reqBad)
+	assert.Equal(suite.T(), http.StatusUnauthorized, wBad.Code)
+
+	// 2. Revoked token_version rejected
+	suite.mockService.On("GetCurrentUser", mock.Anything, int64(21)).Return(&domain.User{ID: 21, TokenVersion: 3}, nil).Once()
+	revBody, _ := json.Marshal(map[string]string{"refresh_token": refresh})
+	reqRev, _ := http.NewRequest("POST", "/auth/refresh", bytes.NewBuffer(revBody))
+	reqRev.Header.Set("Content-Type", "application/json")
+	wRev := httptest.NewRecorder()
+	suite.router.ServeHTTP(wRev, reqRev)
+	assert.Equal(suite.T(), http.StatusUnauthorized, wRev.Code)
+
+	// 3. Valid refresh token succeeds
+	suite.mockService.On("GetCurrentUser", mock.Anything, int64(21)).Return(user, nil).Once()
+	reqOk, _ := http.NewRequest("POST", "/auth/refresh", bytes.NewBuffer(revBody))
+	reqOk.Header.Set("Content-Type", "application/json")
+	wOk := httptest.NewRecorder()
+	suite.router.ServeHTTP(wOk, reqOk)
+	assert.Equal(suite.T(), http.StatusOK, wOk.Code)
+}
+
 func (suite *HandlersTestSuite) TestRefreshTokenHandler_EmptyToken() {
-	req, _ := http.NewRequest("POST", "/auth/login", bytes.NewBufferString(`{}`))
+	req, _ := http.NewRequest("POST", "/auth/refresh", bytes.NewBufferString(`{}`))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	suite.router.ServeHTTP(w, req)
@@ -181,13 +227,13 @@ func (suite *HandlersTestSuite) TestCreateUserHandler_Success() {
 	req := CreateUserRequest{
 		Email:    "new@example.com",
 		Name:     "New",
-		Password: "pass123",
+		Password: "password123",
 		Role:     "operator",
 	}
 	input := domain.CreateUserInput{
 		Email:    "new@example.com",
 		Name:     "New",
-		Password: "pass123",
+		Password: "password123",
 		Role:     "operator",
 	}
 	expected := &domain.User{ID: 2, Email: "new@example.com", Name: "New", Role: "operator"}
@@ -201,8 +247,8 @@ func (suite *HandlersTestSuite) TestCreateUserHandler_Success() {
 }
 
 func (suite *HandlersTestSuite) TestCreateUserHandler_Duplicate() {
-	req := CreateUserRequest{Email: "exists@example.com", Name: "Exists", Password: "pass", Role: "operator"}
-	input := domain.CreateUserInput{Email: "exists@example.com", Name: "Exists", Password: "pass", Role: "operator"}
+	req := CreateUserRequest{Email: "exists@example.com", Name: "Exists", Password: "password123", Role: "operator"}
+	input := domain.CreateUserInput{Email: "exists@example.com", Name: "Exists", Password: "password123", Role: "operator"}
 	suite.mockService.On("CreateUser", mock.Anything, input).Return(nil, domain.NewDomainError(domain.ErrConflict, "пользователь с таким email уже существует"))
 
 	jsonData, _ := json.Marshal(req)
@@ -213,8 +259,8 @@ func (suite *HandlersTestSuite) TestCreateUserHandler_Duplicate() {
 }
 
 func (suite *HandlersTestSuite) TestCreateUserHandler_InternalErrorNoLeak() {
-	req := CreateUserRequest{Email: "err@example.com", Name: "Err", Password: "pass", Role: "operator"}
-	input := domain.CreateUserInput{Email: "err@example.com", Name: "Err", Password: "pass", Role: "operator"}
+	req := CreateUserRequest{Email: "err@example.com", Name: "Err", Password: "password123", Role: "operator"}
+	input := domain.CreateUserInput{Email: "err@example.com", Name: "Err", Password: "password123", Role: "operator"}
 	suite.mockService.On("CreateUser", mock.Anything, input).Return(nil, errors.New("pq: secret db schema detail"))
 
 	jsonData, _ := json.Marshal(req)
@@ -391,6 +437,7 @@ func (suite *HandlersTestSuite) TestGoogleMobileAuthHandler_Success() {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{
+			"aud": "test-google-client-id",
 			"email": "test-google@example.com",
 			"email_verified": "true",
 			"name": "Google User"
@@ -419,6 +466,32 @@ func (suite *HandlersTestSuite) TestGoogleMobileAuthHandler_Success() {
 	assert.Equal(suite.T(), "test-google@example.com", resp.User.Email)
 	assert.NotEmpty(suite.T(), resp.Token)
 	assert.NotEmpty(suite.T(), resp.RefreshToken)
+}
+
+func (suite *HandlersTestSuite) TestGoogleMobileAuthHandler_InvalidAudience() {
+	mockGoogleServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{
+			"aud": "malicious-other-app-client-id",
+			"email": "attacker@example.com",
+			"email_verified": "true",
+			"name": "Attacker"
+		}`))
+	}))
+	defer mockGoogleServer.Close()
+
+	oldURL := googleTokenInfoURL
+	googleTokenInfoURL = mockGoogleServer.URL
+	defer func() { googleTokenInfoURL = oldURL }()
+
+	jsonData, _ := json.Marshal(map[string]string{"id_token": "foreign-id-token"})
+	req, _ := http.NewRequest("POST", "/auth/google/mobile", bytes.NewBuffer(jsonData))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	suite.router.ServeHTTP(w, req)
+
+	assert.Equal(suite.T(), http.StatusUnauthorized, w.Code)
 }
 
 func (suite *HandlersTestSuite) TestGoogleMobileAuthHandler_InvalidToken() {

@@ -62,7 +62,7 @@ func (s *AuthGRPCServer) ValidateSession(ctx context.Context, req *authv1.Valida
 	if req.GetAuthorization() != "" {
 		tokenString := req.GetAuthorization()
 		if strings.HasPrefix(tokenString, "Bearer ") {
-			tokenString = strings.TrimPrefix(tokenString, "Bearer ")
+			tokenString = strings.TrimSpace(strings.TrimPrefix(tokenString, "Bearer "))
 		}
 		claims, err := security.ValidateJWTToken(tokenString, s.config.JWTSecret)
 		if err != nil {
@@ -72,6 +72,9 @@ func (s *AuthGRPCServer) ValidateSession(ctx context.Context, req *authv1.Valida
 		if err != nil {
 			return &authv1.ValidateSessionResponse{Valid: false}, nil
 		}
+		if claims.TokenVersion != user.EffectiveTokenVersion() {
+			return &authv1.ValidateSessionResponse{Valid: false}, nil
+		}
 		return &authv1.ValidateSessionResponse{
 			Valid: true,
 			User:  user.ToProto(),
@@ -79,12 +82,15 @@ func (s *AuthGRPCServer) ValidateSession(ctx context.Context, req *authv1.Valida
 	}
 
 	if req.GetSessionCookie() != "" && s.sessionStore != nil {
-		userID, err := security.ValidateSessionCookie(s.sessionStore, req.GetSessionCookie())
+		userID, tokenVersion, hasVersion, err := security.ValidateSessionCookieWithVersion(s.sessionStore, req.GetSessionCookie())
 		if err != nil {
 			return &authv1.ValidateSessionResponse{Valid: false}, nil
 		}
 		user, err := s.authService.GetCurrentUser(ctx, userID)
 		if err != nil {
+			return &authv1.ValidateSessionResponse{Valid: false}, nil
+		}
+		if hasVersion && tokenVersion != user.EffectiveTokenVersion() {
 			return &authv1.ValidateSessionResponse{Valid: false}, nil
 		}
 		return &authv1.ValidateSessionResponse{

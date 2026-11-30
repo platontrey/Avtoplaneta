@@ -160,7 +160,7 @@ func (h *Handler) UploadAvatarHandler(c *gin.Context) {
 		return
 	}
 
-	filename := fmt.Sprintf("avatar_%d_%d%s", user.ID, time.Now().Unix(), ext)
+	filename := fmt.Sprintf("avatar_%d_%d%s", user.ID, time.Now().UnixNano(), ext)
 	dstPath := filepath.Join(avatarStorageDir, filename)
 
 	out, err := os.Create(dstPath)
@@ -169,28 +169,32 @@ func (h *Handler) UploadAvatarHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось сохранить файл аватара"})
 		return
 	}
-	defer out.Close()
 
-	if _, err := io.Copy(out, file); err != nil {
-		slog.ErrorContext(c.Request.Context(), "Failed to write avatar file", logger.Err(err))
+	_, copyErr := io.Copy(out, file)
+	closeErr := out.Close()
+	if copyErr != nil || closeErr != nil {
+		_ = os.Remove(dstPath)
+		slog.ErrorContext(c.Request.Context(), "Failed to write avatar file", logger.Err(copyErr))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось записать файл аватара"})
 		return
 	}
 
-	// Удаляем старый аватар, если он был сохранен локально
-	if strings.HasPrefix(user.AvatarURL, "/auth/avatars/") {
-		oldFilename := filepath.Base(user.AvatarURL)
-		if oldFilename != "." && oldFilename != "/" {
-			_ = os.Remove(filepath.Join(avatarStorageDir, oldFilename))
-		}
-	}
-
+	oldAvatarURL := user.AvatarURL
 	avatarURL := "/auth/avatars/" + filename
 	updatedUser, err := h.authService.UpdateAvatar(c.Request.Context(), user.ID, avatarURL)
 	if err != nil {
+		_ = os.Remove(dstPath)
 		slog.ErrorContext(c.Request.Context(), "Failed to save avatar URL to DB", logger.Err(err), slog.Int64("user_id", user.ID))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось обновить профиль пользователя"})
 		return
+	}
+
+	// Удаляем старый локальный файл только после успешного коммита в БД
+	if strings.HasPrefix(oldAvatarURL, "/auth/avatars/") {
+		oldFilename := filepath.Base(oldAvatarURL)
+		if oldFilename != "." && oldFilename != "/" && oldFilename != filename {
+			_ = os.Remove(filepath.Join(avatarStorageDir, oldFilename))
+		}
 	}
 
 	c.Set("user", *updatedUser)
@@ -209,18 +213,19 @@ func (h *Handler) DeleteAvatarHandler(c *gin.Context) {
 		return
 	}
 
-	if strings.HasPrefix(user.AvatarURL, "/auth/avatars/") {
-		oldFilename := filepath.Base(user.AvatarURL)
-		if oldFilename != "." && oldFilename != "/" {
-			_ = os.Remove(filepath.Join(avatarStorageDir, oldFilename))
-		}
-	}
-
+	oldAvatarURL := user.AvatarURL
 	updatedUser, err := h.authService.DeleteAvatar(c.Request.Context(), user.ID)
 	if err != nil {
 		slog.ErrorContext(c.Request.Context(), "Failed to delete avatar from DB", logger.Err(err), slog.Int64("user_id", user.ID))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось удалить аватар"})
 		return
+	}
+
+	if strings.HasPrefix(oldAvatarURL, "/auth/avatars/") {
+		oldFilename := filepath.Base(oldAvatarURL)
+		if oldFilename != "." && oldFilename != "/" {
+			_ = os.Remove(filepath.Join(avatarStorageDir, oldFilename))
+		}
 	}
 
 	c.Set("user", *updatedUser)

@@ -3,7 +3,9 @@ package security
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
+	"fmt"
 	"strconv"
 	"sync"
 	"time"
@@ -34,12 +36,17 @@ func NewCSRFManager() CSRFManager {
 	}
 }
 
+func constantTimeEqual(a, b string) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
 func (m *memoryCSRFManager) GenerateToken(userID *int64) (string, error) {
 	bytes := make([]byte, 32)
 	if _, err := rand.Read(bytes); err != nil {
-		fallback := strconv.FormatInt(time.Now().UnixNano(), 36) + strconv.FormatInt(time.Now().Unix(), 36)
-		m.saveToken(userID, fallback)
-		return fallback, nil
+		return "", fmt.Errorf("не удалось сгенерировать криптостойкий CSRF токен: %w", err)
 	}
 
 	token := hex.EncodeToString(bytes)
@@ -67,7 +74,7 @@ func (m *memoryCSRFManager) ValidateToken(userID *int64, sessionToken, incomingT
 	}
 
 	if userID == nil {
-		return sessionToken != "" && sessionToken == incomingToken
+		return constantTimeEqual(sessionToken, incomingToken)
 	}
 
 	key := strconv.FormatInt(*userID, 10)
@@ -76,21 +83,16 @@ func (m *memoryCSRFManager) ValidateToken(userID *int64, sessionToken, incomingT
 	m.mu.RUnlock()
 
 	if !exists {
-		// Fallback к проверке токена из сессии
-		return sessionToken != "" && sessionToken == incomingToken
+		// Fallback к проверке токена из подписанной cookie-сессии после рестарта сервиса
+		return constantTimeEqual(sessionToken, incomingToken)
 	}
 
 	if time.Now().After(stored.expiresAt) {
 		m.Invalidate(*userID)
-		return sessionToken != "" && sessionToken == incomingToken
+		return false
 	}
 
-	if stored.token == incomingToken {
-		return true
-	}
-
-	// Fallback к токену из сессии на случай рассинхронизации памяти инстанса
-	return sessionToken != "" && sessionToken == incomingToken
+	return constantTimeEqual(stored.token, incomingToken)
 }
 
 func (m *memoryCSRFManager) Invalidate(userID int64) {

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
@@ -106,7 +107,8 @@ func (suite *ServiceTestSuite) TestAuthenticateUser_NotFound() {
 // ─── CreateUserFromGoogle ───────────────────────────────────────────────────
 
 func (suite *ServiceTestSuite) TestCreateUserFromGoogle_NewUser() {
-	suite.mockUserRepo.On("FindByEmailOrName", mock.Anything, "new@gmail.com").Return(nil, assert.AnError)
+	suite.mockUserRepo.On("FindByEmail", mock.Anything, "new@gmail.com").Return(nil, pgx.ErrNoRows)
+	suite.mockUserRepo.On("ExistsByUsername", mock.Anything, "new").Return(false, nil)
 
 	expected := &domain.User{
 		ID:       2,
@@ -141,12 +143,21 @@ func (suite *ServiceTestSuite) TestCreateUserFromGoogle_Existing() {
 		Role:     "operator",
 	}
 
-	suite.mockUserRepo.On("FindByEmailOrName", mock.Anything, "existing@gmail.com").Return(existing, nil)
+	suite.mockUserRepo.On("FindByEmail", mock.Anything, "existing@gmail.com").Return(existing, nil)
 
 	result, err := suite.service.CreateUserFromGoogle(context.Background(), "existing@gmail.com", "Existing")
 	assert.NoError(suite.T(), err)
 	assert.NotNil(suite.T(), result)
 	assert.Equal(suite.T(), int64(1), result.ID)
+	suite.mockUserRepo.AssertNotCalled(suite.T(), "Create", mock.Anything, mock.Anything)
+}
+
+func (suite *ServiceTestSuite) TestCreateUserFromGoogle_DBErrorDoesNotCreate() {
+	suite.mockUserRepo.On("FindByEmail", mock.Anything, "user@gmail.com").Return(nil, assert.AnError)
+
+	result, err := suite.service.CreateUserFromGoogle(context.Background(), "user@gmail.com", "User")
+	assert.Error(suite.T(), err)
+	assert.Nil(suite.T(), result)
 	suite.mockUserRepo.AssertNotCalled(suite.T(), "Create", mock.Anything, mock.Anything)
 }
 
@@ -186,6 +197,22 @@ func (suite *ServiceTestSuite) TestCreateUser_Success() {
 	assert.Equal(suite.T(), int64(3), result.ID)
 	assert.Equal(suite.T(), "new", result.Username)
 	assert.Equal(suite.T(), "", result.Password)
+}
+
+func (suite *ServiceTestSuite) TestCreateUser_InvalidRoleAndShortPassword() {
+	_, err := suite.service.CreateUser(context.Background(), domain.CreateUserInput{
+		Email:    "badrole@example.com",
+		Password: "password123",
+		Role:     "superroot",
+	})
+	assert.ErrorIs(suite.T(), err, domain.ErrValidation)
+
+	_, err = suite.service.CreateUser(context.Background(), domain.CreateUserInput{
+		Email:    "shortpass@example.com",
+		Password: "123",
+		Role:     "operator",
+	})
+	assert.ErrorIs(suite.T(), err, domain.ErrValidation)
 }
 
 func (suite *ServiceTestSuite) TestCreateUser_Duplicate() {
@@ -233,6 +260,25 @@ func (suite *ServiceTestSuite) TestUpdateUser_Success() {
 	assert.NotNil(suite.T(), result)
 	assert.Equal(suite.T(), "New Name", result.Name)
 	assert.Equal(suite.T(), "", result.Password)
+}
+
+func (suite *ServiceTestSuite) TestUpdateUser_LastAdminDemotionBlocked() {
+	existing := &domain.User{ID: 1, Email: "admin@example.com", Role: "admin"}
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(1)).Return(existing, nil)
+	suite.mockUserRepo.On("CountByRole", mock.Anything, "admin").Return(1, nil)
+
+	result, err := suite.service.UpdateUser(context.Background(), 1, domain.UpdateUserInput{Role: "operator"})
+	assert.ErrorIs(suite.T(), err, domain.ErrValidation)
+	assert.Nil(suite.T(), result)
+}
+
+func (suite *ServiceTestSuite) TestUpdateUser_InvalidRole() {
+	existing := &domain.User{ID: 1, Email: "user@example.com", Role: "operator"}
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(1)).Return(existing, nil)
+
+	result, err := suite.service.UpdateUser(context.Background(), 1, domain.UpdateUserInput{Role: "hacker"})
+	assert.ErrorIs(suite.T(), err, domain.ErrValidation)
+	assert.Nil(suite.T(), result)
 }
 
 func (suite *ServiceTestSuite) TestUpdateUser_DelegatesRenamedOutboxToRepo() {
@@ -286,12 +332,24 @@ func (suite *ServiceTestSuite) TestUpdateUser_NoFields() {
 // ─── DeleteUser ─────────────────────────────────────────────────────────────
 
 func (suite *ServiceTestSuite) TestDeleteUser_Success() {
-	existing := &domain.User{ID: 1, Email: "test@example.com"}
+	existing := &domain.User{ID: 1, Email: "test@example.com", Role: "operator"}
 	suite.mockUserRepo.On("FindByID", mock.Anything, int64(1)).Return(existing, nil)
 	suite.mockUserRepo.On("Delete", mock.Anything, int64(1)).Return(nil)
 
 	err := suite.service.DeleteUser(context.Background(), 1)
 	assert.NoError(suite.T(), err)
+}
+
+func (suite *ServiceTestSuite) TestDeleteUser_SelfDeleteAndLastAdminBlocked() {
+	ctx := domain.WithActorUserID(context.Background(), 5)
+	err := suite.service.DeleteUser(ctx, 5)
+	assert.ErrorIs(suite.T(), err, domain.ErrValidation)
+
+	admin := &domain.User{ID: 2, Email: "admin@example.com", Role: "admin"}
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(2)).Return(admin, nil)
+	suite.mockUserRepo.On("CountByRole", mock.Anything, "admin").Return(1, nil)
+	err = suite.service.DeleteUser(context.Background(), 2)
+	assert.ErrorIs(suite.T(), err, domain.ErrValidation)
 }
 
 func (suite *ServiceTestSuite) TestDeleteUser_NotFound() {
@@ -459,6 +517,7 @@ func (suite *ServiceTestSuite) TestGetUserActivityLogs_CursorPaginationAndInvali
 // ─── Logout ─────────────────────────────────────────────────────────────────
 
 func (suite *ServiceTestSuite) TestLogout() {
+	suite.mockUserRepo.On("IncrementTokenVersion", mock.Anything, int64(1)).Return(nil)
 	err := suite.service.Logout(context.Background(), 1)
 	assert.NoError(suite.T(), err)
 }

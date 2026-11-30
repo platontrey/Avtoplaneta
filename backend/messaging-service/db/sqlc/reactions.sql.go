@@ -46,13 +46,25 @@ func (q *Queries) CreateMention(ctx context.Context, arg CreateMentionParams) (M
 }
 
 const CreateReaction = `-- name: CreateReaction :one
-INSERT INTO reactions (message_id, user_id, emoji)
-VALUES (
-    $1,
-    $2,
-    $3
+WITH inserted AS (
+    INSERT INTO reactions (message_id, user_id, emoji)
+    VALUES (
+        $1,
+        $2,
+        $3
+    )
+    ON CONFLICT (message_id, user_id, emoji) DO NOTHING
+    RETURNING id, message_id, user_id, emoji
 )
-RETURNING id, message_id, user_id, emoji
+SELECT id, message_id, user_id, emoji FROM inserted
+UNION ALL
+SELECT r.id, r.message_id, r.user_id, r.emoji
+FROM reactions r
+WHERE r.message_id = $1
+  AND r.user_id = $2
+  AND r.emoji = $3
+  AND NOT EXISTS (SELECT 1 FROM inserted)
+LIMIT 1
 `
 
 type CreateReactionParams struct {
@@ -61,9 +73,16 @@ type CreateReactionParams struct {
 	Emoji     string `json:"emoji"`
 }
 
-func (q *Queries) CreateReaction(ctx context.Context, arg CreateReactionParams) (Reaction, error) {
+type CreateReactionRow struct {
+	ID        int64  `json:"id"`
+	MessageID int64  `json:"message_id"`
+	UserID    int64  `json:"user_id"`
+	Emoji     string `json:"emoji"`
+}
+
+func (q *Queries) CreateReaction(ctx context.Context, arg CreateReactionParams) (CreateReactionRow, error) {
 	row := q.db.QueryRow(ctx, CreateReaction, arg.MessageID, arg.UserID, arg.Emoji)
-	var i Reaction
+	var i CreateReactionRow
 	err := row.Scan(
 		&i.ID,
 		&i.MessageID,

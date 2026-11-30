@@ -143,7 +143,10 @@ func main() {
 	// Настройка HTTP сервера
 	r := gin.Default()
 	r.Use(otelgin.Middleware("auth-service"))
-	_ = r.SetTrustedProxies([]string{"127.0.0.1"})
+	if err := r.SetTrustedProxies(cfg.TrustedProxyList()); err != nil {
+		slog.Error("Failed to configure trusted proxies", logger.Err(err))
+		os.Exit(1)
+	}
 	r.Use(h.CSRFMiddleware)
 
 	handler.SetupRoutes(r, h)

@@ -4,13 +4,25 @@ FROM reactions
 WHERE id = sqlc.arg(id);
 
 -- name: CreateReaction :one
-INSERT INTO reactions (message_id, user_id, emoji)
-VALUES (
-    sqlc.arg(message_id),
-    sqlc.arg(user_id),
-    sqlc.arg(emoji)
+WITH inserted AS (
+    INSERT INTO reactions (message_id, user_id, emoji)
+    VALUES (
+        sqlc.arg(message_id),
+        sqlc.arg(user_id),
+        sqlc.arg(emoji)
+    )
+    ON CONFLICT (message_id, user_id, emoji) DO NOTHING
+    RETURNING id, message_id, user_id, emoji
 )
-RETURNING id, message_id, user_id, emoji;
+SELECT id, message_id, user_id, emoji FROM inserted
+UNION ALL
+SELECT r.id, r.message_id, r.user_id, r.emoji
+FROM reactions r
+WHERE r.message_id = sqlc.arg(message_id)
+  AND r.user_id = sqlc.arg(user_id)
+  AND r.emoji = sqlc.arg(emoji)
+  AND NOT EXISTS (SELECT 1 FROM inserted)
+LIMIT 1;
 
 -- name: DeleteReaction :exec
 DELETE FROM reactions
