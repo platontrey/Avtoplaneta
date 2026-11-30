@@ -103,7 +103,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateU
 }
 
 const DeleteUser = `-- name: DeleteUser :exec
-DELETE FROM users WHERE id = $1
+DELETE FROM users WHERE id = $1::bigint
 `
 
 // Физически удаляет пользователя по ID (для мягкого удаления см. deleted_at).
@@ -252,7 +252,7 @@ func (q *Queries) GetUserByEmailOrName(ctx context.Context, arg GetUserByEmailOr
 const GetUserByID = `-- name: GetUserByID :one
 SELECT id, username, email, name, initials, inn, provider, role, password, avatar_url
 FROM users
-WHERE id = $1
+WHERE id = $1::bigint
 `
 
 type GetUserByIDRow struct {

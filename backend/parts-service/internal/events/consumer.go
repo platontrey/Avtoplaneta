@@ -24,6 +24,7 @@ type EventConsumer interface {
 type RedisEventConsumer struct {
 	client   *redis.Client
 	service  service.InventoryService
+	es       search.ElasticsearchClient
 	group    string
 	consumer string
 	stream   string
@@ -31,10 +32,11 @@ type RedisEventConsumer struct {
 }
 
 // NewEventConsumer создает новый consumer событий
-func NewEventConsumer(client *redis.Client, service service.InventoryService) EventConsumer {
+func NewEventConsumer(client *redis.Client, service service.InventoryService, es search.ElasticsearchClient) EventConsumer {
 	c := &RedisEventConsumer{
 		client:   client,
 		service:  service,
+		es:       es,
 		group:    "parts-service-group",
 		consumer: "worker-1",
 		stream:   constants.StreamOrdersEvents,
@@ -85,9 +87,9 @@ func (c *RedisEventConsumer) processMessage(ctx context.Context, msg redis.XMess
 		return nil
 	case "seller_renamed":
 		return c.handleSellerRenamed(ctx, msg)
-	case "part_index_requested":
+	case constants.EventPartIndexRequested:
 		return c.handlePartIndexRequested(ctx, msg)
-	case "part_delete_requested":
+	case constants.EventPartDeleteRequested:
 		return c.handlePartDeleteRequested(ctx, msg)
 	case "user_action":
 		return c.handleUserAction(ctx, msg)
@@ -107,8 +109,8 @@ func (c *RedisEventConsumer) handleOrderCompleted(ctx context.Context, msg redis
 		return nil
 	}
 
-	orderID, err := strconv.ParseUint(orderIDStr, 10, 32)
-	if err != nil {
+	orderID, err := strconv.ParseInt(orderIDStr, 10, 64)
+	if err != nil || orderID <= 0 {
 		slog.ErrorContext(ctx, "Invalid order_id format", logger.Err(err), slog.String("order_id", orderIDStr))
 		return err
 	}
@@ -127,12 +129,12 @@ func (c *RedisEventConsumer) handleOrderCompleted(ctx context.Context, msg redis
 
 	// Обновляем статистику доходов
 	if err := c.service.UpdateEarnings(ctx, amount); err != nil {
-		slog.ErrorContext(ctx, "Failed to update earnings", logger.Err(err), slog.Uint64("order_id", orderID))
+		slog.ErrorContext(ctx, "Failed to update earnings", logger.Err(err), slog.Int64("order_id", orderID))
 		return err
 	}
 
 	slog.InfoContext(ctx, "Successfully processed order completed event",
-		slog.Uint64("order_id", orderID),
+		slog.Int64("order_id", orderID),
 		slog.Float64("amount", amount))
 
 	return nil
@@ -161,6 +163,11 @@ func (c *RedisEventConsumer) handleUserAction(ctx context.Context, msg redis.XMe
 }
 
 func (c *RedisEventConsumer) handlePartIndexRequested(ctx context.Context, msg redis.XMessage) error {
+	if source, _ := msg.Values["source"].(string); source == "outbox" {
+		// Outbox-диспетчер уже синхронизировал Elasticsearch перед публикацией события для внешних сервисов.
+		return nil
+	}
+
 	partIDStr, ok := msg.Values["part_id"].(string)
 	if !ok {
 		slog.WarnContext(ctx, "Invalid part_index_requested event: missing part_id", slog.String("message_id", msg.ID))
@@ -180,7 +187,20 @@ func (c *RedisEventConsumer) handlePartIndexRequested(ctx context.Context, msg r
 		return nil
 	}
 
-	if err := search.IndexPart(part); err != nil {
+	if c.es == nil {
+		return nil
+	}
+
+	if !constants.IsVisiblePart(int32(part.Quantity)) {
+		if err := c.es.DeletePartFromIndex(ctx, part.ID); err != nil {
+			slog.ErrorContext(ctx, "Failed to delete sold part from Elasticsearch index", logger.Err(err), slog.Int64("part_id", partID))
+			return err
+		}
+		slog.InfoContext(ctx, "Removed sold part from Elasticsearch via Redis Streams", slog.Int64("part_id", partID))
+		return nil
+	}
+
+	if err := c.es.IndexPart(ctx, part); err != nil {
 		slog.ErrorContext(ctx, "Failed to index part in Elasticsearch", logger.Err(err), slog.Int64("part_id", partID))
 		return err
 	}
@@ -190,6 +210,11 @@ func (c *RedisEventConsumer) handlePartIndexRequested(ctx context.Context, msg r
 }
 
 func (c *RedisEventConsumer) handlePartDeleteRequested(ctx context.Context, msg redis.XMessage) error {
+	if source, _ := msg.Values["source"].(string); source == "outbox" {
+		// Outbox-диспетчер уже удалил деталь из Elasticsearch перед публикацией события для внешних сервисов.
+		return nil
+	}
+
 	partIDStr, ok := msg.Values["part_id"].(string)
 	if !ok {
 		slog.WarnContext(ctx, "Invalid part_delete_requested event: missing part_id", slog.String("message_id", msg.ID))
@@ -202,7 +227,11 @@ func (c *RedisEventConsumer) handlePartDeleteRequested(ctx context.Context, msg 
 		return err
 	}
 
-	if err := search.DeletePartFromIndex(partID); err != nil {
+	if c.es == nil {
+		return nil
+	}
+
+	if err := c.es.DeletePartFromIndex(ctx, partID); err != nil {
 		slog.ErrorContext(ctx, "Failed to remove part from Elasticsearch index", logger.Err(err), slog.Int64("part_id", partID))
 		return err
 	}
@@ -228,10 +257,6 @@ func (c *RedisEventConsumer) handleSellerRenamed(ctx context.Context, msg redis.
 	}
 	if len(updated) == 0 {
 		return nil
-	}
-
-	if err := search.BulkIndexParts(ctx, updated); err != nil {
-		slog.WarnContext(ctx, "Failed to reindex parts after seller rename", logger.Err(err), slog.Int64("seller_id", sellerID))
 	}
 
 	slog.InfoContext(ctx, "Имя продавца обновлено в запчастях",

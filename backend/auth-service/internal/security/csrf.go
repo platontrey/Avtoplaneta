@@ -19,7 +19,7 @@ type CSRFManager interface {
 	GenerateToken(userID *int64) (string, error)
 	ValidateToken(userID *int64, sessionToken, incomingToken string) bool
 	Invalidate(userID int64)
-	StartCleanup(ctx context.Context)
+	StartCleanup(ctx context.Context) error
 }
 
 type memoryCSRFManager struct {
@@ -99,25 +99,24 @@ func (m *memoryCSRFManager) Invalidate(userID int64) {
 	delete(m.tokens, strconv.FormatInt(userID, 10))
 }
 
-func (m *memoryCSRFManager) StartCleanup(ctx context.Context) {
-	go func() {
-		ticker := time.NewTicker(30 * time.Minute)
-		defer ticker.Stop()
+// StartCleanup периодически очищает просроченные CSRF-токены до отмены контекста.
+func (m *memoryCSRFManager) StartCleanup(ctx context.Context) error {
+	ticker := time.NewTicker(30 * time.Minute)
+	defer ticker.Stop()
 
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				now := time.Now()
-				m.mu.Lock()
-				for k, tok := range m.tokens {
-					if now.After(tok.expiresAt) {
-						delete(m.tokens, k)
-					}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			now := time.Now()
+			m.mu.Lock()
+			for k, tok := range m.tokens {
+				if now.After(tok.expiresAt) {
+					delete(m.tokens, k)
 				}
-				m.mu.Unlock()
 			}
+			m.mu.Unlock()
 		}
-	}()
+	}
 }

@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net"
 
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -24,6 +26,7 @@ type Server struct {
 // New создает настроенный gRPC-сервер по стандартам Avtoplaneta
 func New(serviceName, port string, opts ...grpc.ServerOption) *Server {
 	defaultOpts := []grpc.ServerOption{
+		grpc.StatsHandler(otelgrpc.NewServerHandler()),
 		grpc.ChainUnaryInterceptor(
 			RecoveryUnaryInterceptor(),
 			LoggingUnaryInterceptor(),
@@ -66,26 +69,27 @@ func (s *Server) Run(ctx context.Context) error {
 		return fmt.Errorf("gRPC server listen on :%s error: %w", s.port, err)
 	}
 
-	errChan := make(chan error, 1)
-	go func() {
+	g, gCtx := errgroup.WithContext(ctx)
+
+	g.Go(func() error {
 		slog.Info("gRPC-сервер запущен",
 			slog.String("port", s.port),
 			slog.String("service", s.serviceName),
 		)
 
 		if err := s.grpcServer.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-			errChan <- err
+			return fmt.Errorf("gRPC-сервер завершился с ошибкой: %w", err)
 		}
-	}()
+		return nil
+	})
 
-	select {
-	case <-ctx.Done():
-		slog.InfoContext(ctx, "Graceful остановка gRPC-сервера...", slog.String("service", s.serviceName))
+	g.Go(func() error {
+		<-gCtx.Done()
+		slog.InfoContext(gCtx, "Graceful остановка gRPC-сервера...", slog.String("service", s.serviceName))
 		s.grpcServer.GracefulStop()
 		slog.Info("gRPC-сервер успешно остановлен", slog.String("service", s.serviceName))
 		return nil
+	})
 
-	case err := <-errChan:
-		return fmt.Errorf("gRPC-сервер завершился с ошибкой: %w", err)
-	}
+	return g.Wait()
 }

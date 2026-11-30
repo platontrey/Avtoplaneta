@@ -5,8 +5,12 @@ import (
 	"log/slog"
 	"time"
 
+	"avtoplaneta/pkg/constants"
+
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sync/errgroup"
 )
 
 // Event представляет единицу события Transactional Outbox
@@ -25,6 +29,13 @@ type Storage interface {
 	MarkOutboxEventProcessed(ctx context.Context, id int64) error
 	MarkOutboxEventFailed(ctx context.Context, id int64, lastErr string) error
 	CleanupProcessedOutboxEvents(ctx context.Context) error
+}
+
+// TransactionalStorage обязательный интерфейс для выполнения короткой транзакции захвата пачки (Claim-Lease)
+// с FOR UPDATE SKIP LOCKED и отпусканием pgx.Tx до начала внешнего сетевого I/O.
+type TransactionalStorage interface {
+	Storage
+	WithTx(tx pgx.Tx) Storage
 }
 
 // Handler функция обработки отдельного outbox-события
@@ -71,32 +82,33 @@ func (m PrometheusMetrics) RecordEventFailed(eventType string, durationSec float
 
 // Options конфигурационные параметры диспетчера Outbox
 type Options struct {
-	Name                 string          // Название сервиса для логирования (например, "Parts", "Orders", "Auth")
-	Channel              string          // Канал PostgreSQL LISTEN (например, "outbox_events_channel")
-	BatchSize            int32           // Размер пачки выборки (default: 50)
-	PollInterval         time.Duration   // Интервал поллинга при отсутствии LISTEN (default: 100ms)
-	FallbackPollInterval time.Duration   // Страховочный интервал при активном LISTEN (default: 3s)
-	CleanupInterval      time.Duration   // Период запуска очистки старых событий (default: 1h)
-	Metrics              MetricsRecorder // Опциональный сборщик метрик
-	Logger               *slog.Logger    // Опциональный логгер с контекстом сервиса
+	Name                 string                  // Название сервиса для логирования (например, "Parts", "Orders", "Auth")
+	Channel              constants.OutboxChannel // Канал PostgreSQL LISTEN из pkg/constants
+	BatchSize            int32                   // Размер пачки выборки (default: 50)
+	PollInterval         time.Duration           // Интервал поллинга при отсутствии LISTEN (default: 500ms)
+	FallbackPollInterval time.Duration           // Страховочный интервал при активном LISTEN (default: 3s)
+	CleanupInterval      time.Duration           // Период запуска очистки старых событий (default: 1h)
+	Metrics              MetricsRecorder         // Опциональный сборщик метрик
+	Logger               *slog.Logger            // Опциональный логгер с контекстом сервиса
 }
 
-// Dispatcher управляет надежным циклом Transactional Outbox (LISTEN/NOTIFY, поллинг, обработка, retry, cleanup)
+// Dispatcher управляет надежным циклом Transactional Outbox (LISTEN/NOTIFY, Claim-Lease, поллинг, обработка, retry, cleanup)
 type Dispatcher struct {
 	pool    *pgxpool.Pool
-	storage Storage
+	storage TransactionalStorage
 	handler Handler
 	opts    Options
 	log     *slog.Logger
 }
 
-// NewDispatcher создает новый экземпляр диспетчера Outbox
-func NewDispatcher(pool *pgxpool.Pool, storage Storage, handler Handler, opts Options) *Dispatcher {
+// NewDispatcher создает новый экземпляр диспетчера Outbox.
+// Требует TransactionalStorage на этапе компиляции для безопасного захвата пачек Claim-Lease через FOR UPDATE SKIP LOCKED.
+func NewDispatcher(pool *pgxpool.Pool, storage TransactionalStorage, handler Handler, opts Options) *Dispatcher {
 	if opts.BatchSize <= 0 {
 		opts.BatchSize = 50
 	}
 	if opts.PollInterval <= 0 {
-		opts.PollInterval = 100 * time.Millisecond
+		opts.PollInterval = 500 * time.Millisecond
 	}
 	if opts.FallbackPollInterval <= 0 {
 		opts.FallbackPollInterval = 3 * time.Second
@@ -122,41 +134,53 @@ func NewDispatcher(pool *pgxpool.Pool, storage Storage, handler Handler, opts Op
 	}
 }
 
-// Start запускает фоновый воркер очистки, слушатель LISTEN/NOTIFY и основной цикл обработки
+// Start запускает фоновый воркер очистки, слушатель LISTEN/NOTIFY и основной цикл обработки под контролем errgroup.
 func (d *Dispatcher) Start(ctx context.Context) error {
 	d.log.InfoContext(ctx, "Starting Transactional Outbox dispatcher", slog.String("name", d.opts.Name))
 
-	go d.startCleanupLoop(ctx)
+	g, gCtx := errgroup.WithContext(ctx)
+
+	g.Go(func() error {
+		d.startCleanupLoop(gCtx)
+		return nil
+	})
 
 	notifyCh := make(chan struct{}, 1)
-	if d.pool != nil && d.opts.Channel != "" {
-		go d.startNotifyListener(ctx, notifyCh)
+	if d.pool != nil && d.opts.Channel.IsSet() {
+		g.Go(func() error {
+			d.startNotifyListener(gCtx, notifyCh)
+			return nil
+		})
 	}
 
 	interval := d.opts.PollInterval
-	if d.pool != nil && d.opts.Channel != "" {
+	if d.pool != nil && d.opts.Channel.IsSet() {
 		interval = d.opts.FallbackPollInterval
 	}
 
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	g.Go(func() error {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
 
-	// Первоначальный прогон при старте
-	d.ProcessPendingEvents(ctx)
+		// Первоначальный прогон при старте
+		d.ProcessPendingEvents(gCtx)
 
-	for {
-		select {
-		case <-ctx.Done():
-			d.log.InfoContext(ctx, "Stopping Transactional Outbox dispatcher", slog.String("name", d.opts.Name))
-			return nil
+		for {
+			select {
+			case <-gCtx.Done():
+				d.log.InfoContext(gCtx, "Stopping Transactional Outbox dispatcher", slog.String("name", d.opts.Name))
+				return nil
 
-		case <-notifyCh:
-			d.ProcessPendingEvents(ctx)
+			case <-notifyCh:
+				d.ProcessPendingEvents(gCtx)
 
-		case <-ticker.C:
-			d.ProcessPendingEvents(ctx)
+			case <-ticker.C:
+				d.ProcessPendingEvents(gCtx)
+			}
 		}
-	}
+	})
+
+	return g.Wait()
 }
 
 // startNotifyListener слушает PostgreSQL LISTEN на указанном канале с автоматическим переподключением
@@ -175,7 +199,7 @@ func (d *Dispatcher) startNotifyListener(ctx context.Context, notifyCh chan<- st
 			continue
 		}
 
-		_, err = conn.Exec(ctx, "LISTEN "+d.opts.Channel)
+		_, err = conn.Exec(ctx, "LISTEN "+d.opts.Channel.String())
 		if err != nil {
 			conn.Release()
 			d.log.WarnContext(ctx, "Failed to execute LISTEN, retrying in 2s", slog.Any("error", err))
@@ -185,17 +209,20 @@ func (d *Dispatcher) startNotifyListener(ctx context.Context, notifyCh chan<- st
 			continue
 		}
 
-		d.log.InfoContext(ctx, "Successfully subscribed via PostgreSQL LISTEN", slog.String("channel", d.opts.Channel))
+		d.log.InfoContext(ctx, "Successfully subscribed via PostgreSQL LISTEN", slog.String("channel", d.opts.Channel.String()))
 		d.listenConnection(ctx, conn, notifyCh)
 	}
 }
 
 // waitReconnect ожидает 2 секунды перед повторной попыткой подключения или завершает работу при отмене контекста
 func (d *Dispatcher) waitReconnect(ctx context.Context) bool {
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+
 	select {
 	case <-ctx.Done():
 		return true
-	case <-time.After(2 * time.Second):
+	case <-timer.C:
 		return false
 	}
 }
@@ -242,16 +269,18 @@ func (d *Dispatcher) startCleanupLoop(ctx context.Context) {
 	}
 }
 
-// ProcessPendingEvents вычитывает и обрабатывает пачки событий до опустошения очереди
+// ProcessPendingEvents вычитывает и обрабатывает пачки событий до опустошения очереди.
+// Для исключения удержания pgx.Tx / строковых блокировок поверх внешнего I/O используется
+// двухфазный Claim-Lease: короткая транзакция захвата -> обработка вне транзакции -> фиксация статуса.
 func (d *Dispatcher) ProcessPendingEvents(ctx context.Context) {
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 
-		events, err := d.storage.FetchPendingOutboxEvents(ctx, d.opts.BatchSize)
+		events, err := d.claimBatch(ctx)
 		if err != nil {
-			d.log.ErrorContext(ctx, "Failed to fetch pending events", slog.Any("error", err))
+			d.log.ErrorContext(ctx, "Failed to claim pending events", slog.Any("error", err))
 			return
 		}
 
@@ -263,7 +292,7 @@ func (d *Dispatcher) ProcessPendingEvents(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			d.processSingleEvent(ctx, event)
+			d.processSingleEvent(ctx, d.storage, event)
 		}
 
 		// Если пачка меньше лимита, значит очередь исчерпана
@@ -273,8 +302,36 @@ func (d *Dispatcher) ProcessPendingEvents(ctx context.Context) {
 	}
 }
 
-// processSingleEvent обрабатывает отдельное событие, фиксирует метрики и обновляет статус в БД
-func (d *Dispatcher) processSingleEvent(ctx context.Context, event Event) {
+func (d *Dispatcher) claimBatch(ctx context.Context) ([]Event, error) {
+	if d.pool == nil {
+		return d.storage.FetchPendingOutboxEvents(ctx, d.opts.BatchSize)
+	}
+
+	claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	tx, err := d.pool.Begin(claimCtx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = tx.Rollback(context.Background())
+	}()
+
+	events, err := d.storage.WithTx(tx).FetchPendingOutboxEvents(claimCtx, d.opts.BatchSize)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(claimCtx); err != nil {
+		return nil, err
+	}
+
+	return events, nil
+}
+
+// processSingleEvent обрабатывает отдельное событие вне транзакции БД, фиксирует метрики и обновляет статус.
+func (d *Dispatcher) processSingleEvent(ctx context.Context, storage Storage, event Event) {
 	start := time.Now()
 	err := d.handler(ctx, event)
 	duration := time.Since(start).Seconds()
@@ -291,7 +348,7 @@ func (d *Dispatcher) processSingleEvent(ctx context.Context, event Event) {
 			slog.String("aggregate_type", event.AggregateType),
 		)
 
-		if markErr := d.storage.MarkOutboxEventFailed(ctx, event.ID, err.Error()); markErr != nil {
+		if markErr := storage.MarkOutboxEventFailed(ctx, event.ID, err.Error()); markErr != nil {
 			d.log.ErrorContext(ctx, "Failed to mark event as failed",
 				slog.Any("error", markErr),
 				slog.Int64("event_id", event.ID),
@@ -303,7 +360,7 @@ func (d *Dispatcher) processSingleEvent(ctx context.Context, event Event) {
 	if d.opts.Metrics != nil {
 		d.opts.Metrics.RecordEventProcessed(event.EventType, duration)
 	}
-	if markErr := d.storage.MarkOutboxEventProcessed(ctx, event.ID); markErr != nil {
+	if markErr := storage.MarkOutboxEventProcessed(ctx, event.ID); markErr != nil {
 		d.log.ErrorContext(ctx, "Failed to mark event as processed",
 			slog.Any("error", markErr),
 			slog.Int64("event_id", event.ID),

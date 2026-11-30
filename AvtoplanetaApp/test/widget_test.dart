@@ -35,7 +35,6 @@ void main() {
             (ref, filter) async => const InventoryResponse(
               parts: [],
               total: 0,
-              page: 1,
               limit: 20,
             ),
           ),
@@ -94,7 +93,6 @@ void main() {
             (ref, filter) async => const InventoryResponse(
               parts: parts,
               total: 2,
-              page: 1,
               limit: 20,
             ),
           ),

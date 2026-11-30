@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 
 	"auth-service/internal/config"
 	"auth-service/internal/domain"
@@ -57,7 +58,7 @@ func TestAuthMiddleware_JWTBearer(t *testing.T) {
 		Role:  "admin",
 	}
 
-	mockRepo.On("FindByID", int64(1)).Return(adminUser, nil)
+	mockRepo.On("FindByID", mock.Anything, int64(1)).Return(adminUser, nil)
 
 	accessToken, _, err := security.GenerateJWTTokens(adminUser, cfg.JWTSecret)
 	assert.NoError(t, err)
@@ -126,8 +127,8 @@ func TestAuthMiddleware_RoleHierarchy(t *testing.T) {
 		Role:  "operator",
 	}
 
-	mockRepo.On("FindByID", int64(2)).Return(managerUser, nil)
-	mockRepo.On("FindByID", int64(3)).Return(operatorUser, nil)
+	mockRepo.On("FindByID", mock.Anything, int64(2)).Return(managerUser, nil)
+	mockRepo.On("FindByID", mock.Anything, int64(3)).Return(operatorUser, nil)
 
 	managerToken, _, _ := security.GenerateJWTTokens(managerUser, cfg.JWTSecret)
 	operatorToken, _, _ := security.GenerateJWTTokens(operatorUser, cfg.JWTSecret)

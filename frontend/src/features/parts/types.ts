@@ -20,8 +20,7 @@ export interface Part {
   photo?: string; // Для обратной совместимости
   inn?: string;                    // ИНН поставщика
   vin?: string;
-  to_delete_at_formatted?: string;
-  time_until_deletion?: string;
+  to_delete_at?: string;
   created_at?: string;
   updated_at?: string;
   // Характеристики запчасти
@@ -55,6 +54,14 @@ export interface Part {
   tire_model?: string;
 }
 
+export interface InventoryPageResponse {
+  parts: Part[];
+  total: number;
+  limit: number;
+  next_cursor?: string;
+  has_more: boolean;
+}
+
 export type { PartFormData } from './schemas/partSchema';
 export type { PartFilters } from '@/hooks/useParts';
 
@@ -63,4 +70,3 @@ export interface Shelf {
   name: string;
   created_at?: string;
 }
-

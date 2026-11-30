@@ -10,6 +10,8 @@ import (
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/utilities"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"parts-service/internal/catalog"
 	"parts-service/internal/domain"
@@ -19,6 +21,7 @@ import (
 type inventoryParamsCaptureService struct {
 	params domain.InventoryQueryParams
 	parts  []domain.Part
+	err    error
 }
 
 func (s *inventoryParamsCaptureService) GetInventory(_ context.Context, params domain.InventoryQueryParams) ([]domain.Part, error) {
@@ -29,12 +32,21 @@ func (s *inventoryParamsCaptureService) GetInventory(_ context.Context, params d
 	}}, nil
 }
 
-func (s *inventoryParamsCaptureService) GetInventoryWithCount(_ context.Context, params domain.InventoryQueryParams) ([]domain.Part, int64, error) {
+func (s *inventoryParamsCaptureService) GetInventoryWithCount(_ context.Context, params domain.InventoryQueryParams) (domain.InventoryPage, error) {
 	s.params = params
-	return []domain.Part{{
-		PartCore:           domain.PartCore{ID: 1, Name: "Test"},
-		PartSpecifications: domain.PartSpecifications{CarReleasePeriod: "2001-2007"},
-	}}, 1, nil
+	if s.err != nil {
+		return domain.InventoryPage{}, s.err
+	}
+	return domain.InventoryPage{
+		Parts: []domain.Part{{
+			PartCore:           domain.PartCore{ID: 1, Name: "Test"},
+			PartSpecifications: domain.PartSpecifications{CarReleasePeriod: "2001-2007"},
+		}},
+		Total:      1,
+		Limit:      params.Limit,
+		NextCursor: "next-cursor-token",
+		HasMore:    true,
+	}, nil
 }
 
 func (s *inventoryParamsCaptureService) AddPart(_ context.Context, part *domain.Part) (*domain.Part, error) {
@@ -70,32 +82,71 @@ func (s *inventoryParamsCaptureService) AddPartsBatch(_ context.Context, parts [
 	return parts, nil
 }
 
-func (s *inventoryParamsCaptureService) UpdatePart(context.Context, int64, map[string]interface{}) error { return nil }
-func (s *inventoryParamsCaptureService) DeletePart(context.Context, int64) error { return nil }
+func (s *inventoryParamsCaptureService) UpdatePart(context.Context, int64, map[string]interface{}) error {
+	return nil
+}
+func (s *inventoryParamsCaptureService) DeletePart(context.Context, int64) error          { return nil }
 func (s *inventoryParamsCaptureService) MarkPartForDeletion(context.Context, int64) error { return nil }
-func (s *inventoryParamsCaptureService) GetStatistics(context.Context) (domain.StatisticsResponse, error) { return domain.StatisticsResponse{}, nil }
-func (s *inventoryParamsCaptureService) InventoryVersion(context.Context) (string, error) { return "", nil }
-func (s *inventoryParamsCaptureService) RenameSeller(context.Context, int64, string) ([]domain.Part, error) { return nil, nil }
-func (s *inventoryParamsCaptureService) PartsForExport(context.Context) ([]domain.Part, error) { return nil, nil }
+func (s *inventoryParamsCaptureService) GetStatistics(context.Context) (domain.InventoryStatistics, error) {
+	return domain.InventoryStatistics{}, nil
+}
+func (s *inventoryParamsCaptureService) InventoryVersion(context.Context) (string, error) {
+	return "", nil
+}
+func (s *inventoryParamsCaptureService) RenameSeller(context.Context, int64, string) ([]domain.Part, error) {
+	return nil, nil
+}
+func (s *inventoryParamsCaptureService) PartsForExport(context.Context) ([]domain.Part, error) {
+	return nil, nil
+}
 func (s *inventoryParamsCaptureService) BulkDeleteParts(context.Context, []int64) error { return nil }
-func (s *inventoryParamsCaptureService) BulkDeletePartsWithProto(context.Context, *partsv1.BulkDeletePartsRequest) (int, error) { return 0, nil }
-func (s *inventoryParamsCaptureService) BulkUpdateParts(context.Context, *partsv1.BulkUpdatePartsRequest) (int, error) { return 0, nil }
-func (s *inventoryParamsCaptureService) DeleteZeroQuantityPartsBySupplier(context.Context, string) (int64, error) { return 0, nil }
-func (s *inventoryParamsCaptureService) GetSupplierCodes(context.Context) ([]string, error) { return nil, nil }
-func (s *inventoryParamsCaptureService) GetNextSupplierCode(context.Context) (string, error) { return "1", nil }
-func (s *inventoryParamsCaptureService) PeekNextSupplierCode(context.Context) (string, error) { return "1", nil }
-func (s *inventoryParamsCaptureService) GetShelves(context.Context) ([]domain.Shelf, error) { return nil, nil }
-func (s *inventoryParamsCaptureService) CreateShelf(context.Context, string) (*domain.Shelf, error) { return nil, nil }
+func (s *inventoryParamsCaptureService) BulkDeletePartsWithProto(context.Context, *partsv1.BulkDeletePartsRequest) (int, error) {
+	return 0, nil
+}
+func (s *inventoryParamsCaptureService) BulkUpdateParts(context.Context, *partsv1.BulkUpdatePartsRequest) (int, error) {
+	return 0, nil
+}
+func (s *inventoryParamsCaptureService) DeleteZeroQuantityPartsBySupplier(context.Context, string) (int64, error) {
+	return 0, nil
+}
+func (s *inventoryParamsCaptureService) GetSupplierCodes(context.Context) ([]string, error) {
+	return nil, nil
+}
+func (s *inventoryParamsCaptureService) GetNextSupplierCode(context.Context) (string, error) {
+	return "1", nil
+}
+func (s *inventoryParamsCaptureService) PeekNextSupplierCode(context.Context) (string, error) {
+	return "1", nil
+}
+func (s *inventoryParamsCaptureService) GetShelves(context.Context) ([]domain.Shelf, error) {
+	return nil, nil
+}
+func (s *inventoryParamsCaptureService) CreateShelf(context.Context, string) (*domain.Shelf, error) {
+	return nil, nil
+}
 func (s *inventoryParamsCaptureService) DeleteShelf(context.Context, int64) error { return nil }
-func (s *inventoryParamsCaptureService) UploadPartPhoto(context.Context, int64, *gin.Context) (string, error) { return "", nil }
-func (s *inventoryParamsCaptureService) DeletePartPhoto(context.Context, int64, string) error { return nil }
-func (s *inventoryParamsCaptureService) SavePhotoFromBytes(context.Context, int64, []byte) (string, error) { return "", nil }
-func (s *inventoryParamsCaptureService) GetPartByID(context.Context, int64) (*domain.Part, error) { return nil, nil }
-func (s *inventoryParamsCaptureService) DecreasePartQuantity(context.Context, int64, int, string) error { return nil }
-func (s *inventoryParamsCaptureService) IncreasePartQuantity(context.Context, int64, int, string) error { return nil }
+func (s *inventoryParamsCaptureService) UploadPartPhoto(context.Context, int64, *gin.Context) (string, error) {
+	return "", nil
+}
+func (s *inventoryParamsCaptureService) DeletePartPhoto(context.Context, int64, string) error {
+	return nil
+}
+func (s *inventoryParamsCaptureService) SavePhotoFromBytes(context.Context, int64, []byte) (string, error) {
+	return "", nil
+}
+func (s *inventoryParamsCaptureService) GetPartByID(context.Context, int64) (*domain.Part, error) {
+	return nil, nil
+}
+func (s *inventoryParamsCaptureService) DecreasePartQuantity(context.Context, int64, int, string) error {
+	return nil
+}
+func (s *inventoryParamsCaptureService) IncreasePartQuantity(context.Context, int64, int, string) error {
+	return nil
+}
 func (s *inventoryParamsCaptureService) UpdateEarnings(context.Context, float64) error { return nil }
-func (s *inventoryParamsCaptureService) ReindexAllParts(context.Context) error { return nil }
-func (s *inventoryParamsCaptureService) SetMonthlySalesProvider(func(context.Context) ([]domain.MonthlySales, error)) {}
+func (s *inventoryParamsCaptureService) ReindexAllParts(context.Context) error          { return nil }
+func (s *inventoryParamsCaptureService) SetMonthlySalesProvider(func(context.Context) ([]domain.MonthlySales, error)) {
+}
 
 func TestPartsGRPCServerGetInventoryForwardsEveryFilter(t *testing.T) {
 	service := &inventoryParamsCaptureService{}
@@ -144,7 +195,7 @@ func TestPartsGRPCServerGetInventoryForwardsEveryFilter(t *testing.T) {
 		Offset:             "45",
 		CenterHoleDiameter: "60.1",
 		TireModel:          "model-name",
-		Page:               2,
+		Cursor:             "cursor-2",
 		Limit:              100,
 	})
 	require.NoError(t, err)
@@ -192,11 +243,28 @@ func TestPartsGRPCServerGetInventoryForwardsEveryFilter(t *testing.T) {
 		Offset:             "45",
 		CenterHoleDiameter: "60.1",
 		TireModel:          "model-name",
-		Page:               2,
+		Cursor:             "cursor-2",
 		Limit:              100,
 	}, service.params)
-	require.Len(t, response.Parts, 1)
-	require.Equal(t, "2001-2007", response.Parts[0].CarReleasePeriod)
+	require.Len(t, response.GetParts(), 1)
+	require.Equal(t, "2001-2007", response.GetParts()[0].GetCarReleasePeriod())
+	require.Equal(t, "next-cursor-token", response.GetNextCursor())
+	require.True(t, response.GetHasMore())
+}
+
+func TestPartsGRPCServerGetInventoryInvalidCursor(t *testing.T) {
+	svc := &inventoryParamsCaptureService{
+		err: domain.NewDomainError(domain.ErrValidation, "некорректный курсор пагинации"),
+	}
+	server := NewPartsGRPCServer(svc, nil)
+
+	_, err := server.GetInventory(context.Background(), &partsv1.GetInventoryRequest{
+		Cursor: "bad-cursor",
+	})
+	require.Error(t, err)
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	require.Equal(t, codes.InvalidArgument, st.Code())
 }
 
 func TestInventoryGatewayContractAcceptsAdvancedQueryParameters(t *testing.T) {
@@ -208,14 +276,16 @@ func TestInventoryGatewayContractAcceptsAdvancedQueryParameters(t *testing.T) {
 		"manufacturer_code":    {"M-1"},
 		"center_hole_diameter": {"60.1"},
 		"hasPhoto":             {"with"},
+		"cursor":               {"abc-cursor"},
 	}, &utilities.DoubleArray{})
 	require.NoError(t, err)
-	require.Equal(t, "2001-2007", request.CarReleasePeriod)
-	require.Equal(t, "АКПП", request.Transmission)
-	require.Equal(t, "U660E", request.TransmissionModel)
-	require.Equal(t, "M-1", request.ManufacturerCode)
-	require.Equal(t, "60.1", request.CenterHoleDiameter)
-	require.Equal(t, "with", request.HasPhoto)
+	require.Equal(t, "2001-2007", request.GetCarReleasePeriod())
+	require.Equal(t, "АКПП", request.GetTransmission())
+	require.Equal(t, "U660E", request.GetTransmissionModel())
+	require.Equal(t, "M-1", request.GetManufacturerCode())
+	require.Equal(t, "60.1", request.GetCenterHoleDiameter())
+	require.Equal(t, "with", request.GetHasPhoto())
+	require.Equal(t, "abc-cursor", request.GetCursor())
 }
 
 func TestPartsGRPCServerAddPartKeepsCarReleasePeriod(t *testing.T) {
@@ -254,8 +324,8 @@ func TestPartsGRPCServerQueuesPreparedDefectReport(t *testing.T) {
 		}},
 	})
 	require.NoError(t, err)
-	require.EqualValues(t, 1, response.PartsQueued)
-	require.NotEmpty(t, response.Message)
+	require.EqualValues(t, 1, response.GetPartsQueued())
+	require.NotEmpty(t, response.GetMessage())
 	created := mockSvc.snapshot()
 	require.Len(t, created, 1, "gRPC adapter must create parts directly via service")
 

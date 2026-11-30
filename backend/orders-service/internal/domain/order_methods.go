@@ -12,10 +12,15 @@ var (
 )
 
 const (
-	OrderStatusRed    = "red"
-	OrderStatusBrown  = "brown"
-	OrderStatusYellow = "yellow"
-	OrderStatusGreen  = "green"
+	OrderStatusNew        = "new"
+	OrderStatusProcessing = "processing"
+	OrderStatusReady      = "ready"
+	OrderStatusCompleted  = "completed"
+	OrderStatusCancelled  = "cancelled"
+	OrderStatusRed        = "red"
+	OrderStatusBrown      = "brown"
+	OrderStatusYellow     = "yellow"
+	OrderStatusGreen      = "green"
 )
 
 // RecalculateTotal рассчитывает и обновляет итоговую стоимость заказа с учетом скидки
@@ -27,9 +32,9 @@ func (o *Order) RecalculateTotal() {
 	o.TotalAmount = math.Max(subtotal-o.Discount, 0)
 }
 
-// IsCompleted возвращает true, если заказ завершен (green) или помечен как удаленный
+// IsCompleted возвращает true, если заказ завершен (completed/green) или помечен как удаленный
 func (o *Order) IsCompleted() bool {
-	return o.Status == OrderStatusGreen || o.AutoDeleted
+	return o.Status == OrderStatusCompleted || o.Status == OrderStatusGreen || o.AutoDeleted
 }
 
 // CanTransitionTo проверяет допустимость перехода заказа в целевой статус
@@ -39,7 +44,8 @@ func (o *Order) CanTransitionTo(targetStatus string) error {
 	}
 
 	switch targetStatus {
-	case OrderStatusRed, OrderStatusBrown, OrderStatusYellow, OrderStatusGreen:
+	case OrderStatusNew, OrderStatusProcessing, OrderStatusReady, OrderStatusCompleted, OrderStatusCancelled,
+		OrderStatusRed, OrderStatusBrown, OrderStatusYellow, OrderStatusGreen:
 		return nil
 	default:
 		return ErrInvalidStatusTransition

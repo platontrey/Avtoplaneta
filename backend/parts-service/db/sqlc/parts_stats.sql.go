@@ -14,7 +14,7 @@ import (
 const GetStatsCategories = `-- name: GetStatsCategories :many
 SELECT category AS name, COUNT(*)::bigint AS count
 FROM parts
-WHERE to_delete_at IS NULL AND quantity >= 1 AND deleted_at IS NULL AND category != ''
+WHERE to_delete_at IS NULL AND quantity >= 0 AND deleted_at IS NULL AND category != ''
 GROUP BY category
 ORDER BY count DESC
 `
@@ -50,7 +50,7 @@ SELECT
     COALESCE(SUM(quantity), 0)::bigint AS total_quantity,
     COALESCE(SUM(price * quantity), 0)::float8 AS total_value
 FROM parts
-WHERE to_delete_at IS NULL AND quantity >= 1 AND deleted_at IS NULL
+WHERE to_delete_at IS NULL AND quantity >= 0 AND deleted_at IS NULL
 `
 
 type GetStatsTotalsRow struct {
@@ -73,7 +73,7 @@ SELECT
     COALESCE(SUM(price * quantity), 0)::float8 AS prev_value
 FROM parts
 WHERE to_delete_at IS NULL
-  AND quantity >= 1
+  AND quantity >= 0
   AND created_at < $1
   AND (deleted_at IS NULL OR deleted_at >= $1)
 `
@@ -84,8 +84,8 @@ type GetStatsTotalsBeforeRow struct {
 	PrevValue    float64 `json:"prev_value"`
 }
 
-func (q *Queries) GetStatsTotalsBefore(ctx context.Context, createdAt pgtype.Timestamptz) (GetStatsTotalsBeforeRow, error) {
-	row := q.db.QueryRow(ctx, GetStatsTotalsBefore, createdAt)
+func (q *Queries) GetStatsTotalsBefore(ctx context.Context, before pgtype.Timestamptz) (GetStatsTotalsBeforeRow, error) {
+	row := q.db.QueryRow(ctx, GetStatsTotalsBefore, before)
 	var i GetStatsTotalsBeforeRow
 	err := row.Scan(&i.PrevParts, &i.PrevQuantity, &i.PrevValue)
 	return i, err

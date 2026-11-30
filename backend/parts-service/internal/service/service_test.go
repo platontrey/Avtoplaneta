@@ -41,8 +41,8 @@ func (m *MockPartRepository) FindAll(ctx context.Context) ([]domain.Part, error)
 	return args.Get(0).([]domain.Part), args.Error(1)
 }
 
-func (m *MockPartRepository) FindWithFilters(ctx context.Context, filters map[string]interface{}, offset, limit int) ([]domain.Part, error) {
-	args := m.Called(ctx, filters, offset, limit)
+func (m *MockPartRepository) FindWithFilters(ctx context.Context, filters map[string]interface{}, cursorID int64, limit int) ([]domain.Part, error) {
+	args := m.Called(ctx, filters, cursorID, limit)
 	return args.Get(0).([]domain.Part), args.Error(1)
 }
 
@@ -127,9 +127,9 @@ func (m *MockPartRepository) DeleteZeroQuantityPartsBySupplier(ctx context.Conte
 	return args.Get(0).(int64), args.Error(1)
 }
 
-func (m *MockPartRepository) GetStatistics(ctx context.Context) (domain.StatisticsResponse, error) {
+func (m *MockPartRepository) GetStatistics(ctx context.Context) (domain.InventoryStatistics, error) {
 	args := m.Called(ctx)
-	return args.Get(0).(domain.StatisticsResponse), args.Error(1)
+	return args.Get(0).(domain.InventoryStatistics), args.Error(1)
 }
 
 func (m *MockPartRepository) InventoryVersion(context.Context) (string, error) {
@@ -225,19 +225,24 @@ type MockElasticsearchClient struct {
 	mock.Mock
 }
 
-func (m *MockElasticsearchClient) IndexPart(part *domain.Part) error {
-	args := m.Called(part)
+func (m *MockElasticsearchClient) IndexPart(ctx context.Context, part *domain.Part) error {
+	args := m.Called(ctx, part)
 	return args.Error(0)
 }
 
-func (m *MockElasticsearchClient) DeletePartFromIndex(partID int64) error {
-	args := m.Called(partID)
+func (m *MockElasticsearchClient) BulkIndexParts(ctx context.Context, parts []domain.Part) error {
+	args := m.Called(ctx, parts)
 	return args.Error(0)
 }
 
-func (m *MockElasticsearchClient) SearchParts(query map[string]interface{}, from, size int) ([]search.ElasticsearchPart, int64, error) {
-	args := m.Called(query, from, size)
-	return args.Get(0).([]search.ElasticsearchPart), args.Get(1).(int64), args.Error(2)
+func (m *MockElasticsearchClient) DeletePartFromIndex(ctx context.Context, partID int64) error {
+	args := m.Called(ctx, partID)
+	return args.Error(0)
+}
+
+func (m *MockElasticsearchClient) SearchParts(ctx context.Context, query map[string]interface{}, searchAfter []any, size int) ([]search.SearchHit, int64, error) {
+	args := m.Called(ctx, query, searchAfter, size)
+	return args.Get(0).([]search.SearchHit), args.Get(1).(int64), args.Error(2)
 }
 
 // ServiceTestSuite - набор тестов для сервиса
@@ -396,36 +401,58 @@ func (suite *ServiceTestSuite) TestMarkPartForDeletion() {
 	assert.NoError(suite.T(), err)
 }
 
-// TestGetInventory - тест получения инвентаря
+// TestGetInventory - тест получения инвентаря с keyset-пагинацией
 func (suite *ServiceTestSuite) TestGetInventory() {
+	part2 := domain.Part{PartCore: domain.PartCore{ID: 100, Name: "Part 100", Quantity: 1}}
+	part1 := domain.Part{PartCore: domain.PartCore{ID: 99, Name: "Part 99", Quantity: 1}}
+	partExtra := domain.Part{PartCore: domain.PartCore{ID: 98, Name: "Part 98", Quantity: 1}}
+
 	params := domain.InventoryQueryParams{
-		Page:  1,
-		Limit: 10,
+		Limit: 2,
 	}
 
-	expectedParts := []domain.Part{*suite.testPart}
-	suite.mockRepo.On("DeleteExpiredParts", mock.Anything, mock.Anything).Return(nil)
-	suite.mockRepo.On("FindWithFilters", mock.Anything, mock.Anything, 0, 10).Return(expectedParts, nil)
-	suite.mockRepo.On("CountWithFilters", mock.Anything, mock.Anything).Return(int64(1), nil)
+	suite.mockRepo.On("FindWithFilters", mock.Anything, mock.Anything, int64(0), 3).Return([]domain.Part{part2, part1, partExtra}, nil).Once()
+	suite.mockRepo.On("CountWithFilters", mock.Anything, mock.Anything).Return(int64(3), nil).Once()
 
-	parts, err := suite.service.GetInventory(context.Background(), params)
+	page, err := suite.service.GetInventoryWithCount(context.Background(), params)
 	assert.NoError(suite.T(), err)
-	assert.NotEmpty(suite.T(), parts)
-	assert.Equal(suite.T(), suite.testPart.Name, parts[0].Name)
+	assert.Len(suite.T(), page.Parts, 2)
+	assert.True(suite.T(), page.HasMore)
+	assert.NotEmpty(suite.T(), page.NextCursor)
+	assert.Equal(suite.T(), int64(3), page.Total)
+
+	// Вторая страница по NextCursor должна передать cursorID=99 в FindWithFilters
+	suite.mockRepo.On("FindWithFilters", mock.Anything, mock.Anything, int64(99), 3).Return([]domain.Part{partExtra}, nil).Once()
+	suite.mockRepo.On("CountWithFilters", mock.Anything, mock.Anything).Return(int64(3), nil).Once()
+
+	page2, err := suite.service.GetInventoryWithCount(context.Background(), domain.InventoryQueryParams{
+		Cursor: page.NextCursor,
+		Limit:  2,
+	})
+	assert.NoError(suite.T(), err)
+	assert.Len(suite.T(), page2.Parts, 1)
+	assert.False(suite.T(), page2.HasMore)
+	assert.Empty(suite.T(), page2.NextCursor)
+}
+
+func (suite *ServiceTestSuite) TestGetInventory_InvalidCursor() {
+	_, err := suite.service.GetInventoryWithCount(context.Background(), domain.InventoryQueryParams{
+		Cursor: "not-valid-base64!!!",
+		Limit:  10,
+	})
+	assert.ErrorIs(suite.T(), err, domain.ErrValidation)
 }
 
 // TestGetInventory_WithSearch - тест поиска в инвентаре
 func (suite *ServiceTestSuite) TestGetInventory_WithSearch() {
 	params := domain.InventoryQueryParams{
 		Search: "Test",
-		Page:   1,
 		Limit:  10,
 	}
 
 	expectedParts := []domain.Part{*suite.testPart}
-	suite.mockRepo.On("DeleteExpiredParts", mock.Anything, mock.Anything).Return(nil)
-	suite.mockES.On("SearchParts", mock.AnythingOfType("map[string]interface {}"), 0, 10).Return([]search.ElasticsearchPart{{ID: suite.testPart.ID, Name: suite.testPart.Name}}, int64(1), nil)
-	suite.mockRepo.On("FindWithFilters", mock.Anything, mock.Anything, 0, 0).Return(expectedParts, nil)
+	suite.mockES.On("SearchParts", mock.Anything, mock.AnythingOfType("map[string]interface {}"), ([]any)(nil), 11).Return([]search.SearchHit{{Part: search.ElasticsearchPart{ID: suite.testPart.ID, Name: suite.testPart.Name}, Sort: []any{float64(1.5), suite.testPart.ID}}}, int64(1), nil)
+	suite.mockRepo.On("FindWithFilters", mock.Anything, mock.Anything, int64(0), 0).Return(expectedParts, nil)
 
 	parts, err := suite.service.GetInventory(context.Background(), params)
 	assert.NoError(suite.T(), err)
@@ -435,7 +462,7 @@ func (suite *ServiceTestSuite) TestGetInventory_WithSearch() {
 
 // TestGetStatistics - тест получения статистики
 func (suite *ServiceTestSuite) TestGetStatistics() {
-	suite.mockRepo.On("GetStatistics", mock.Anything).Return(domain.StatisticsResponse{}, nil)
+	suite.mockRepo.On("GetStatistics", mock.Anything).Return(domain.InventoryStatistics{}, nil)
 	suite.mockRepo.On("GetTotalEarnings", mock.Anything).Return(500.0, nil)
 
 	stats, err := suite.service.GetStatistics(context.Background())
@@ -449,7 +476,7 @@ func (suite *ServiceTestSuite) TestBulkDeleteParts() {
 	part2 := &domain.Part{PartCore: domain.PartCore{ID: 2, Name: "Part 2", Quantity: 5}}
 	ids := []int64{suite.testPart.ID, part2.ID}
 
-	suite.mockRepo.On("FindWithFilters", mock.Anything, map[string]interface{}{"ids_in": ids}, 0, 2).Return([]domain.Part{*suite.testPart, *part2}, nil)
+	suite.mockRepo.On("FindWithFilters", mock.Anything, map[string]interface{}{"ids_in": ids}, int64(0), 2).Return([]domain.Part{*suite.testPart, *part2}, nil)
 	suite.mockRepo.On("BulkDelete", mock.Anything, ids).Return(nil)
 
 	err := suite.service.BulkDeleteParts(context.Background(), ids)
@@ -482,8 +509,8 @@ func (suite *ServiceTestSuite) TestBulkDeletePartsWithProto_FilterScope() {
 		},
 	}
 	esPartMatched := search.ElasticsearchPart{ID: 55, Name: "Бампер"}
-	suite.mockES.On("SearchParts", mock.Anything, 0, 10000).Return([]search.ElasticsearchPart{esPartMatched}, int64(1), nil)
-	suite.mockRepo.On("FindWithFilters", mock.Anything, map[string]interface{}{"ids_in": []int64{55}}, 0, 1).Return([]domain.Part{{PartCore: domain.PartCore{ID: 55, Name: "Бампер"}}}, nil)
+	suite.mockES.On("SearchParts", mock.Anything, mock.Anything, ([]any)(nil), 10000).Return([]search.SearchHit{{Part: esPartMatched}}, int64(1), nil)
+	suite.mockRepo.On("FindWithFilters", mock.Anything, map[string]interface{}{"ids_in": []int64{55}}, int64(0), 1).Return([]domain.Part{{PartCore: domain.PartCore{ID: 55, Name: "Бампер"}}}, nil)
 	suite.mockRepo.On("BulkDelete", mock.Anything, []int64{55}).Return(nil)
 
 	deleted, err := suite.service.BulkDeletePartsWithProto(context.Background(), reqFilter)
@@ -544,7 +571,7 @@ func (suite *ServiceTestSuite) TestBulkUpdateParts_FilterScope() {
 		},
 	}
 	esPartMatched := search.ElasticsearchPart{ID: 77, Name: "Фара левая"}
-	suite.mockES.On("SearchParts", mock.Anything, 0, 10000).Return([]search.ElasticsearchPart{esPartMatched}, int64(1), nil).Once()
+	suite.mockES.On("SearchParts", mock.Anything, mock.Anything, ([]any)(nil), 10000).Return([]search.SearchHit{{Part: esPartMatched}}, int64(1), nil).Once()
 	suite.mockRepo.On("BulkUpdateWithProto", mock.Anything, mock.MatchedBy(func(r *partsv1.BulkUpdatePartsRequest) bool {
 		return r.Scope != nil && r.Scope.Type == partsv1.BulkScopeType_BULK_SCOPE_TYPE_IDS && len(r.Scope.Ids) == 1 && r.Scope.Ids[0] == 77
 	}), mock.Anything).Return([]domain.Part{{PartCore: domain.PartCore{ID: 77, Name: "Фара левая", Location: "Стеллаж А"}}}, nil).Once()
@@ -1129,6 +1156,22 @@ func (suite *ServiceTestSuite) TestShelves() {
 	suite.mockRepo.On("DeleteShelf", ctx, int64(3)).Return(nil).Once()
 	err = suite.service.DeleteShelf(ctx, 3)
 	suite.NoError(err)
+}
+
+func (suite *ServiceTestSuite) TestDecreaseAndIncreasePartQuantity_NoDualWrite() {
+	ctx := context.Background()
+	// Проверяем, что списание и возврат остатка выполняются атомарно через репозиторий
+	// без прямого dual-write вызова ES (IndexPart / DeletePartFromIndex).
+	suite.mockRepo.On("DecreaseQuantity", ctx, int64(42), 2, "op-dec-42").Return(nil).Once()
+	err := suite.service.DecreasePartQuantity(ctx, 42, 2, "op-dec-42")
+	suite.NoError(err)
+
+	suite.mockRepo.On("IncreaseQuantity", ctx, int64(42), 2, "op-inc-42").Return(nil).Once()
+	err = suite.service.IncreasePartQuantity(ctx, 42, 2, "op-inc-42")
+	suite.NoError(err)
+
+	suite.mockES.AssertNotCalled(suite.T(), "IndexPart", mock.Anything, mock.Anything)
+	suite.mockES.AssertNotCalled(suite.T(), "DeletePartFromIndex", mock.Anything, mock.Anything)
 }
 
 // TestRunSuite - запуск всех тестов сервиса

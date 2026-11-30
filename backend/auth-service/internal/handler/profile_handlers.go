@@ -45,9 +45,10 @@ func (h *Handler) UpdateProfileHandler(c *gin.Context) {
 		return
 	}
 
-	var req domain.UpdateProfileRequest
+	var req UpdateProfileRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверные данные запроса: " + err.Error()})
+		slog.WarnContext(c.Request.Context(), "Invalid UpdateProfile payload", logger.Err(err), slog.Int64("user_id", user.ID))
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверные данные запроса"})
 		return
 	}
 
@@ -60,10 +61,15 @@ func (h *Handler) UpdateProfileHandler(c *gin.Context) {
 		return
 	}
 
-	updatedUser, err := h.authService.UpdateProfile(user.ID, req)
+	input := domain.UpdateProfileInput{
+		Name:     req.Name,
+		Username: req.Username,
+		INN:      req.INN,
+	}
+	updatedUser, err := h.authService.UpdateProfile(c.Request.Context(), user.ID, input)
 	if err != nil {
 		slog.WarnContext(c.Request.Context(), "Failed to update user profile", logger.Err(err), slog.Int64("user_id", user.ID))
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		respondDomainError(c, err, "Не удалось обновить профиль")
 		return
 	}
 
@@ -83,15 +89,16 @@ func (h *Handler) ChangePasswordHandler(c *gin.Context) {
 		return
 	}
 
-	var req domain.ChangePasswordRequest
+	var req ChangePasswordRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверные данные запроса: " + err.Error()})
+		slog.WarnContext(c.Request.Context(), "Invalid ChangePassword payload", logger.Err(err), slog.Int64("user_id", user.ID))
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверные данные запроса"})
 		return
 	}
 
-	if err := h.authService.ChangePassword(user.ID, req.OldPassword, req.NewPassword); err != nil {
+	if err := h.authService.ChangePassword(c.Request.Context(), user.ID, req.OldPassword, req.NewPassword); err != nil {
 		slog.WarnContext(c.Request.Context(), "Failed to change password", logger.Err(err), slog.Int64("user_id", user.ID))
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		respondDomainError(c, err, "Не удалось изменить пароль")
 		return
 	}
 
@@ -179,7 +186,7 @@ func (h *Handler) UploadAvatarHandler(c *gin.Context) {
 	}
 
 	avatarURL := "/auth/avatars/" + filename
-	updatedUser, err := h.authService.UpdateAvatar(user.ID, avatarURL)
+	updatedUser, err := h.authService.UpdateAvatar(c.Request.Context(), user.ID, avatarURL)
 	if err != nil {
 		slog.ErrorContext(c.Request.Context(), "Failed to save avatar URL to DB", logger.Err(err), slog.Int64("user_id", user.ID))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось обновить профиль пользователя"})
@@ -209,7 +216,7 @@ func (h *Handler) DeleteAvatarHandler(c *gin.Context) {
 		}
 	}
 
-	updatedUser, err := h.authService.DeleteAvatar(user.ID)
+	updatedUser, err := h.authService.DeleteAvatar(c.Request.Context(), user.ID)
 	if err != nil {
 		slog.ErrorContext(c.Request.Context(), "Failed to delete avatar from DB", logger.Err(err), slog.Int64("user_id", user.ID))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось удалить аватар"})

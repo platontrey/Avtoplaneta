@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -66,12 +67,14 @@ type Status struct {
 
 // Checker агрегатор проверок liveness и readiness сервиса
 type Checker struct {
-	serviceName  string
-	timeout      time.Duration
-	mu           sync.RWMutex
-	readiness    map[string]CheckFunc
-	liveness     map[string]CheckFunc
-	periodicOnce sync.Once
+	serviceName    string
+	timeout        time.Duration
+	mu             sync.RWMutex
+	readiness      map[string]CheckFunc
+	liveness       map[string]CheckFunc
+	periodicOnce   sync.Once
+	periodicCancel context.CancelFunc
+	periodicGroup  *errgroup.Group
 }
 
 // Option функциональная опция для настройки Checker
@@ -168,20 +171,21 @@ func (c *Checker) runChecks(ctx context.Context, checks map[string]CheckFunc) (S
 
 	results := make(map[string]string, len(checks))
 	var resultsMu sync.Mutex
-	var wg sync.WaitGroup
 	allHealthy := true
 	serviceName := c.serviceName
 
+	var g errgroup.Group
 	for name, fn := range checks {
-		wg.Add(1)
-		go func(checkName string, checkFn CheckFunc) {
-			defer wg.Done()
-
+		checkName := name
+		checkFn := fn
+		g.Go(func() error {
 			start := time.Now()
 			errChan := make(chan error, 1)
-			go func() {
+			var checkG errgroup.Group
+			checkG.Go(func() error {
 				errChan <- checkFn(timeoutCtx)
-			}()
+				return nil
+			})
 
 			var checkErr error
 			select {
@@ -189,6 +193,7 @@ func (c *Checker) runChecks(ctx context.Context, checks map[string]CheckFunc) (S
 				checkErr = timeoutCtx.Err()
 			case err := <-errChan:
 				checkErr = err
+				_ = checkG.Wait()
 			}
 			duration := time.Since(start)
 
@@ -208,10 +213,11 @@ func (c *Checker) runChecks(ctx context.Context, checks map[string]CheckFunc) (S
 					healthDurationSeconds.WithLabelValues(serviceName, checkName).Set(duration.Seconds())
 				}
 			}
-		}(name, fn)
+			return nil
+		})
 	}
 
-	wg.Wait()
+	_ = g.Wait()
 
 	overallStatus := StatusHealthy
 	if !allHealthy {
@@ -240,23 +246,49 @@ func (c *Checker) StartPeriodicChecks(ctx context.Context, interval time.Duratio
 		return
 	}
 	c.periodicOnce.Do(func() {
-		go func() {
+		periodicCtx, cancel := context.WithCancel(ctx)
+		g, gCtx := errgroup.WithContext(periodicCtx)
+
+		c.mu.Lock()
+		c.periodicCancel = cancel
+		c.periodicGroup = g
+		c.mu.Unlock()
+
+		g.Go(func() error {
 			// Первый опрос сразу при запуске
-			c.CheckReadiness(ctx)
+			c.CheckReadiness(gCtx)
 
 			ticker := time.NewTicker(interval)
 			defer ticker.Stop()
 
 			for {
 				select {
-				case <-ctx.Done():
-					return
+				case <-gCtx.Done():
+					return nil
 				case <-ticker.C:
-					c.CheckReadiness(ctx)
+					c.CheckReadiness(gCtx)
 				}
 			}
-		}()
+		})
 	})
+}
+
+// Stop останавливает фоновый периодический опрос проверок здоровья
+func (c *Checker) Stop() {
+	if c == nil {
+		return
+	}
+	c.mu.RLock()
+	cancel := c.periodicCancel
+	g := c.periodicGroup
+	c.mu.RUnlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if g != nil {
+		_ = g.Wait()
+	}
 }
 
 // LiveHandler возвращает Gin-обработчик для проверки жизнеспособности (liveness)

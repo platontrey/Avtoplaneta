@@ -12,7 +12,8 @@ import (
 )
 
 const GetUserStatusByUserID = `-- name: GetUserStatusByUserID :one
-SELECT id, user_id, last_seen, is_online FROM user_status
+SELECT id, user_id, last_seen, is_online
+FROM user_status
 WHERE user_id = $1
 `
 
@@ -29,7 +30,10 @@ func (q *Queries) GetUserStatusByUserID(ctx context.Context, userID int64) (User
 }
 
 const GetUserStatuses = `-- name: GetUserStatuses :many
-SELECT id, user_id, last_seen, is_online FROM user_status
+SELECT id, user_id, last_seen, is_online
+FROM user_status
+ORDER BY last_seen DESC
+LIMIT 500
 `
 
 func (q *Queries) GetUserStatuses(ctx context.Context) ([]UserStatus, error) {
@@ -58,12 +62,13 @@ func (q *Queries) GetUserStatuses(ctx context.Context) ([]UserStatus, error) {
 }
 
 const GetUserStatusesByUserIDs = `-- name: GetUserStatusesByUserIDs :many
-SELECT id, user_id, last_seen, is_online FROM user_status
+SELECT id, user_id, last_seen, is_online
+FROM user_status
 WHERE user_id = ANY($1::bigint[])
 `
 
-func (q *Queries) GetUserStatusesByUserIDs(ctx context.Context, dollar_1 []int64) ([]UserStatus, error) {
-	rows, err := q.db.Query(ctx, GetUserStatusesByUserIDs, dollar_1)
+func (q *Queries) GetUserStatusesByUserIDs(ctx context.Context, userIds []int64) ([]UserStatus, error) {
+	rows, err := q.db.Query(ctx, GetUserStatusesByUserIDs, userIds)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +94,11 @@ func (q *Queries) GetUserStatusesByUserIDs(ctx context.Context, dollar_1 []int64
 
 const UpsertUserStatus = `-- name: UpsertUserStatus :one
 INSERT INTO user_status (user_id, is_online, last_seen)
-VALUES ($1, $2, $3)
+VALUES (
+    $1,
+    $2,
+    $3
+)
 ON CONFLICT (user_id)
 DO UPDATE SET is_online = EXCLUDED.is_online,
               last_seen = EXCLUDED.last_seen

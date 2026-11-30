@@ -13,7 +13,14 @@ import (
 
 const CreateNotification = `-- name: CreateNotification :one
 INSERT INTO notifications (user_id, type, message, read, created_at, related_id)
-VALUES ($1, $2, $3, $4, $5, $6)
+VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    $5,
+    $6
+)
 RETURNING id, user_id, related_id, created_at, read, type, message
 `
 
@@ -49,9 +56,11 @@ func (q *Queries) CreateNotification(ctx context.Context, arg CreateNotification
 }
 
 const GetNotificationsByUserID = `-- name: GetNotificationsByUserID :many
-SELECT id, user_id, related_id, created_at, read, type, message FROM notifications
+SELECT id, user_id, related_id, created_at, read, type, message
+FROM notifications
 WHERE user_id = $1
 ORDER BY created_at DESC
+LIMIT 200
 `
 
 func (q *Queries) GetNotificationsByUserID(ctx context.Context, userID int64) ([]Notification, error) {
@@ -93,13 +102,35 @@ func (q *Queries) MarkAllNotificationsRead(ctx context.Context, userID int64) er
 	return err
 }
 
-const MarkNotificationRead = `-- name: MarkNotificationRead :exec
+const MarkNotificationRead = `-- name: MarkNotificationRead :execrows
+UPDATE notifications
+SET read = TRUE
+WHERE id = $1 AND user_id = $2
+`
+
+type MarkNotificationReadParams struct {
+	ID     int64 `json:"id"`
+	UserID int64 `json:"user_id"`
+}
+
+func (q *Queries) MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error) {
+	result, err := q.db.Exec(ctx, MarkNotificationRead, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const MarkNotificationReadByID = `-- name: MarkNotificationReadByID :execrows
 UPDATE notifications
 SET read = TRUE
 WHERE id = $1
 `
 
-func (q *Queries) MarkNotificationRead(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, MarkNotificationRead, id)
-	return err
+func (q *Queries) MarkNotificationReadByID(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, MarkNotificationReadByID, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/draw"
@@ -33,7 +34,7 @@ func TestOptimizeAndSaveImage_Downscaling(t *testing.T) {
 	defer os.RemoveAll(tmpDir)
 
 	targetFile := filepath.Join(tmpDir, "optimized.jpg")
-	err = OptimizeAndSaveImage(&buf, targetFile)
+	err = OptimizeAndSaveImage(context.Background(), &buf, targetFile)
 	require.NoError(t, err)
 
 	// Verify the saved file exists
@@ -69,7 +70,7 @@ func TestOptimizeAndSaveImage_TransparentPNG(t *testing.T) {
 	defer os.RemoveAll(tmpDir)
 
 	targetFile := filepath.Join(tmpDir, "from_png.jpg")
-	err = OptimizeAndSaveImage(&buf, targetFile)
+	err = OptimizeAndSaveImage(context.Background(), &buf, targetFile)
 	require.NoError(t, err)
 
 	// Read decoded image and check background corner (0,0) is white, not black

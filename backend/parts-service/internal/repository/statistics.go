@@ -1,10 +1,11 @@
 package repository
 
 import (
-	"math"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -37,8 +38,8 @@ func calculateGrowth(current, previous float64) float64 {
 	return math.Round(growth*10) / 10
 }
 
-func (r *partRepository) GetStatistics(ctx context.Context) (domain.StatisticsResponse, error) {
-	var stats domain.StatisticsResponse
+func (r *partRepository) GetStatistics(ctx context.Context) (domain.InventoryStatistics, error) {
+	var stats domain.InventoryStatistics
 
 	totals, err := r.queries.GetStatsTotals(ctx)
 	if err != nil {
@@ -86,8 +87,6 @@ func (r *partRepository) GetStatistics(ctx context.Context) (domain.StatisticsRe
 	return stats, nil
 }
 
-
-
 // ─── Earnings ───────────────────────────────────────────────────────────────
 
 func (r *partRepository) GetTotalEarnings(ctx context.Context) (float64, error) {
@@ -105,17 +104,24 @@ func (r *partRepository) GetTotalEarnings(ctx context.Context) (float64, error) 
 	return earning.TotalAmount, nil
 }
 
-func (r *partRepository) UpdateTotalEarnings(ctx context.Context, amount float64) error {
-	earning, err := r.queries.GetEarnings(ctx)
+// UpdateTotalEarnings атомарно увеличивает общий заработок на delta в PostgreSQL.
+func (r *partRepository) UpdateTotalEarnings(ctx context.Context, delta float64) error {
+	tx, err := r.pool.Begin(ctx)
 	if err != nil {
+		return fmt.Errorf("failed to begin tx for earnings update: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	qtx := r.queries.WithTx(tx)
+	if _, err := qtx.IncrementEarnings(ctx, delta); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			_, err = r.queries.CreateEarnings(ctx, amount)
-			return err
+			if _, createErr := qtx.CreateEarnings(ctx, delta); createErr != nil {
+				return createErr
+			}
+			return tx.Commit(ctx)
 		}
 		return err
 	}
-	return r.queries.UpdateEarnings(ctx, sqlc.UpdateEarningsParams{
-		TotalAmount: amount,
-		ID:          earning.ID,
-	})
+
+	return tx.Commit(ctx)
 }

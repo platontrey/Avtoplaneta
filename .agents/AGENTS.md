@@ -8,13 +8,13 @@
 
 | Класс задачи | Стандартное решение (Default) | Ограничения и контракт |
 | :--- | :--- | :--- |
-| **Параллелизм внутри процесса** | `errgroup.WithContext` + семафор на `chan struct{}` | Локально для памяти процесса; передача `ctx` обязательна; запрещены горутины без контекста и graceful shutdown. |
+| **Параллелизм внутри процесса** | `errgroup.WithContext` + семафор на `chan struct{}` | Локально для памяти процесса; передача `ctx` обязательна; запрещены голые `go func()` без `errgroup`/graceful shutdown; семафоры обязаны учитывать `<-ctx.Done()`. |
 | **Синхронный вызов `service ↔ service`** | **gRPC HTTP/2 (Protobuf)** | Необходима сильная согласованность (Strong Consistency). Идентификаторы строго `int64` (Bigint Standard), конвертеры `ToProto()` / `FromProto()`, безопасные геттеры `.Get...()`, явный таймаут `context.WithTimeout`, идемпотентный `operation_id`. |
-| **Асинхронные события между сервисами** | **Redis Streams** (Consumer Groups) | Слабая связанность (Eventual Consistency). Гарантия At-Least-Once (`XREADGROUP`, `XACK`), фоновое авто-восстановление зависших сообщений из PEL (`XAutoClaim`) через `pkg/redisstream`. |
-| **Синхронизация БД с ES/Redis (No Dual-Write)** | **Transactional Outbox Pattern** | Запись сущности и события в `outbox_events` строго в одной `pgx.Tx`. Мгновенное пробуждение через PostgreSQL `LISTEN/NOTIFY` (`backend/pkg/outbox/dispatcher.go`). Выборка воркером: `FOR UPDATE SKIP LOCKED`. |
-| **Полнотекстовый поиск, опечатки, морфология** | **Elasticsearch** (CQRS Read Model) | Русский стеммер, синонимы `synonyms.txt`. PostgreSQL — единственный Source of Truth. Обязателен Graceful Fallback на PostgreSQL (`ILIKE`) при отказе ES. |
-| **Хранение состояния и транзакции** | **PostgreSQL 16** (`Database-per-Service`) | Пул `*pgxpool.Pool` (`pkg/postgres`), компилируемый SQL (`sqlc` — 90% операций), динамический SQL (`squirrel` — только фильтры каталога 30+ полей и PATCH). Запрещены ORM. |
-| **Кэш витрины** | **Redis + ETag / `If-None-Match`** | Сброс ключей `parts:inventory` и `parts:statistics` через Outbox. Моментальный ответ `304 Not Modified` через `pkg/httpcache`. |
+| **Асинхронные события между сервисами** | **Redis Streams** (Consumer Groups) | Слабая связанность (Eventual Consistency). Гарантия At-Least-Once (`XREADGROUP`, `XACK`), фоновое авто-восстановление зависших сообщений из PEL (`XAutoClaim`) через `pkg/redisstream`, `XAck` только после успешного DLQ. |
+| **Синхронизация БД с ES/Redis (No Dual-Write)** | **Transactional Outbox Pattern** | Запись сущности и события в `outbox_events` строго в одной `pgx.Tx`; ошибка записи в outbox обязана откатывать транзакцию. Мгновенное пробуждение через PostgreSQL `LISTEN/NOTIFY` (`backend/pkg/outbox/dispatcher.go`). Не удерживать `pgx.Tx` / `FOR UPDATE SKIP LOCKED` поверх внешнего сетевого I/O (использовать короткую транзакцию claim/lease). |
+| **Полнотекстовый поиск, опечатки, морфология** | **Elasticsearch** (CQRS Read Model) | Русский стеммер, синонимы `synonyms.txt`. PostgreSQL — единственный Source of Truth. Graceful Fallback на PostgreSQL (`ILIKE`) срабатывает **только при ошибке ES (`err != nil`)**, но не при валидных `0 hits`. |
+| **Хранение состояния и транзакции** | **PostgreSQL 16** (`Database-per-Service`) | Пул `*pgxpool.Pool` (`pkg/postgres`), компилируемый SQL (`sqlc` — 90% операций), динамический SQL (`squirrel` — только фильтры каталога 30+ полей и типизированные/whitelist PATCH). Запрещены ORM. |
+| **Кэш витрины** | **Redis + ETag / `If-None-Match`** | Сброс ключей `parts:inventory` и `parts:statistics` через Outbox **после коммита БД** (запрещено сбрасывать кэш до записи в БД). Моментальный ответ `304 Not Modified` через `pkg/httpcache`. |
 
 ---
 
@@ -28,6 +28,7 @@
 3. **Моделирование данных и поиск:** добавление полей в поисковый индекс Elasticsearch, изменение анализаторов текста.
 4. **Контракты API:** изменение сигнатур Protobuf RPC, удаление полей в `.proto`, ломающие изменения REST эндпоинтов.
 5. **Стратегия отказоустойчивости:** поведение при отказе внешнего сервиса (падать с ошибкой, возвращать деградированные данные, fallback в БД).
+6. **Обнаружение антипаттернов и несоответствия стандартам (Architectural Drift & Legacy):** При обнаружении в кодовой базе несоответствия архитектурным стандартам Avtoplaneta (самописный сырой SQL вместо `sqlc`/`squirrel`, одиночные `INSERT`/`UPDATE` в цикле вместо `pgx.Batch`, дублирование общей инфраструктуры вместо пакетов `backend/pkg/*`, презентационные поля или структуры веб-запросов внутри `internal/domain`, мертвый код) — агент **ОБЯЗАН немедленно сообщить об этом пользователю**, зафиксировать технический долг и предложить план исправления. Категорически запрещено молча продолжать разработку поверх дефектных паттернов или копировать их.
 
 ### 2.2. Обязательный формат вопроса:
 > ### 🛑 Архитектурная развилка: [Название задачи]
@@ -44,7 +45,7 @@
 
 ### 3.1. Миграции и правило двойного размещения (Go embed trap)
 - Именование: `0000XX_name.up.sql` и `0000XX_name.down.sql` (6 цифр, идемпотентность `IF NOT EXISTS`).
-- **Правило размещения:** Директива `//go:embed` в Go не поднимается в родительские каталоги (`../`). Новая миграция создается **ОДНОВРЕМЕННО** в двух директориях:
+- **Правило размещения:** Директива `//go:embed` в Go не поднимается в родительские каталоги (`../`). Новая миграция создается **ОДНОВРЕМЕННО** в двух директориях с идентичным содержимым:
   1. `backend/<service>/db/migrations/` (для `sqlc.yaml`).
   2. `backend/<service>/internal/repository/migrations/` (для рантайм-раннера `schema_migrations`).
 
@@ -52,12 +53,15 @@
 - Запрещен монолитный `queries.sql`. Файлы декомпозируются по субдоменам в `db/queries/`: `<entity>_crud.sql`, `<entity>_stock.sql`, `<entity>_batches.sql`, `<entity>_stats.sql`, `outbox.sql`.
 - **Запрещены вложенные подзапросы** `FROM (SELECT ...)`. Использовать Common Table Expressions (**CTE**, `WITH ... AS`).
 - Использовать именованные аргументы: `sqlc.arg(name)` или `sqlc.narg(name)`. Позиционные `$1, $2` запрещены.
+- **Запрещён ручной `Scan` для `sqlc` запросов с `RETURNING *`:** в `pgx.Batch` и при чтении строк запрещено завязываться на неявный физический порядок колонок таблицы через `RETURNING *` + ручной `.Scan(...)`. Использовать явный список возвращаемых колонок либо `sqlc` `:batchone`/`:batchexec`.
+- **Сохранение цепочки ошибок БД:** при маппинге `pgx.ErrNoRows` и иных sentinel-ошибок БД обязательно сохранять оборачивание `%w` или возвращать типизированную доменную ошибку, сохраняющую `errors.Is`.
 - После правок в `.sql`: выполнить `cd backend/<service> && sqlc generate`.
 
 ### 3.3. Разделение sqlc vs squirrel vs pgx/v5
 - **`pgx/v5` (`*pgxpool.Pool`):** Фундамент. Сетевой wire protocol, пул соединений, транзакции `pgx.Tx`, пакетные вставки `pgx.Batch`, `LISTEN/NOTIFY`.
 - **`sqlc` (90% всех операций — Default):** Статический типизированный SQL. Нулевой рантайм-оверхед, автогенерация Go-структур.
 - **`squirrel` (10% операций — Динамический SQL):** Применяется **строго для динамических фильтров** каталога с 30+ параметрами (`GetPartsWithFilters`) и PATCH-апдейтов. Защищает оптимизатор PostgreSQL от деградации в Seq Scan при 40 условиях `($1 IS NULL OR col = $1)`.
+- **Запрет произвольных `map[string]any` в SQL `UPDATE`:** для `squirrel.Update` разрешены только типизированные структуры/литералы имён колонок либо строгий `whitelist` допустимых столбцов; передача произвольных ключей из входной карты напрямую в `.Set(key, val)` запрещена.
 
 ### 3.4. Индексирование, Constraints и производительность
 1. **Каждый Foreign Key ОБЯЗАН иметь B-Tree индекс:** PostgreSQL не индексирует FK автоматически; отсутствие индекса блокирует дочернюю таблицу при DELETE/UPDATE родителя.
@@ -72,7 +76,9 @@
 6. **GIN-индексы:** Для массивов (`photos TEXT[]`) и JSONB.
 7. **Constraints:** Бизнес-инварианты фиксируются в БД: `CHECK (quantity >= -1)`, `CHECK (price >= 0)`.
 8. **Пагинация:** Keyset pagination `WHERE (created_at, id) < (arg, arg) ORDER BY created_at DESC, id DESC LIMIT n;` вместо антипаттерна `OFFSET`.
-9. **Пакетная запись:** Массовые вставки выполнять строго через `pgx.Batch`, одиночные `INSERT` в цикле запрещены.
+9. **Пакетная запись:** Массовые вставки (включая запись нескольких событий Outbox) выполнять строго через `pgx.Batch`, одиночные `INSERT` в цикле запрещены.
+10. **Атомарность инкрементов:** Накопительные показатели (например, `total_amount`) обновляются атомарно в SQL (`SET col = col + delta`), без read-modify-write через память процесса.
+
 ### 3.5. Архитектурный стандарт проектирования DDL и таблиц (Senior Schema Design)
 Каждая новая миграция и таблица обязана сразу проектироваться по правилам высокой производительности:
 1. **Выравнивание колонок (Tuple Alignment & Zero-Padding):**
@@ -104,17 +110,19 @@
    Для тяжелых исторических данных и логов использовать `PARTITION BY RANGE (created_at)`, чтобы архивация и удаление старых данных производились мгновенно через `DROP TABLE partition_...` без блокировок и деградации производительности.
 
 ### 3.6. Шаблон и генерация новых сервисов (`make new-service`)
-- Эталонный сервис находится в `backend/template-service` (многоэтапный `Dockerfile` с кэш-моунтами, `sqlc.yaml`, раннер миграций, graceful shutdown, health/metrics).
+- Эталонный сервис находится в `backend/template-service` (многоэтапный `Dockerfile` с кэш-моунтами и тегами `-tags="sonic avx"`, `sqlc.yaml`, раннер миграций, graceful shutdown, health/metrics).
 - Команда создания: `cd backend && make new-service NAME=<name> PORT=<port> GRPC_PORT=<grpc_port>`.
+- **Сборка с поддержкой Sonic SIMD:** Все микросервисы (`Dockerfile`, `Makefile` команды `build-services`, `build-binaries`, `start-dev`) обязаны компилироваться со строгими флагами `-tags="sonic avx"`. Это активирует аппаратное ускорение сериализации/десериализации JSON в Gin/Sonic через векторные инструкции процессора AVX.
 
 ---
 
 ## 4. Elasticsearch и CQRS
 
 1. **PostgreSQL — единственный Source of Truth.** Elasticsearch — денормализованная поисковая проекция (CQRS Read Model).
-2. **Синхронизация:** Исключительно через Transactional Outbox. Прямой Dual-Write из HTTP/gRPC хэндлеров категорически запрещен.
-3. **Отказоустойчивость (Graceful Fallback):** При недоступности Elasticsearch сервис логирует `Warn` и автоматически переключается на fallback-поиск через PostgreSQL (`ILIKE`), не завершая работу аварийно.
-4. **Поисковые фильтры:** В любых поисковых запросах деталей обязателен фильтр `quantity >= 0`.
+2. **Синхронизация:** Исключительно через Transactional Outbox. Прямой Dual-Write из HTTP/gRPC хэндлеров и сервисов категорически запрещен.
+3. **Защита индекса при старте:** Запрещено удалять и пересоздавать рабочий индекс Elasticsearch при обычном запуске сервиса; переиндексация выполняется явной командой/флагом.
+4. **Отказоустойчивость (Graceful Fallback):** При недоступности Elasticsearch (исключительно при реальной ошибке `err != nil`, но не при `0 hits`) сервис логирует `Warn` и автоматически переключается на fallback-поиск через PostgreSQL (`ILIKE`), не завершая работу аварийно.
+5. **Поисковые фильтры:** В любых поисковых запросах деталей обязателен фильтр `quantity >= 0`.
 
 ---
 
@@ -137,11 +145,11 @@
 Категорически запрещено дублировать в `internal/` то, что реализовано в общей библиотеке `avtoplaneta/pkg/`:
 - **`pkg/logger`**: Структурированный `log/slog` с поддержкой JSON/текста и привязкой к OTel `trace_id`.
 - **`pkg/tracing`**: Инициализация OpenTelemetry TracerProvider и экспорт спанов в Grafana Tempo.
-- **`pkg/postgres`**: Пул соединений PostgreSQL (`*pgxpool.Pool`) с автоматическим трейсингом `otelpgx`.
+- **`pkg/postgres`**: Пул соединений PostgreSQL (`*pgxpool.Pool`) с автоматическим трейсингом `otelpgx`, `RunInTransaction`, кастомными типами (`StringArray`).
 - **`pkg/redisclient`**: Клиент Redis (`*redis.Client`) со встроенным трейсингом `otelredis`.
 - **`pkg/metrics`**: Единый сбор Prometheus метрик (`metrics.GinMiddleware(service)` и метрики Outbox).
-- **`pkg/outbox`**: Диспетчер Transactional Outbox (PostgreSQL LISTEN/NOTIFY, поллинг, ретраи).
-- **`pkg/grpcserver` / `pkg/grpcclient`**: Серверные и клиентские фабрики gRPC с интерцепторами трейсинга, метрик и `protovalidate`.
+- **`pkg/outbox`**: Диспетчер Transactional Outbox (PostgreSQL LISTEN/NOTIFY, поллинг, lease/claim без удержания `pgx.Tx` поверх I/O, ретраи с backoff).
+- **`pkg/grpcserver` / `pkg/grpcclient`**: Серверные и клиентские фабрики gRPC с интерцепторами трейсинга (`otelgrpc`), метрик и `protovalidate`.
 - **`pkg/httpserver`**: Базовый Gin сервер с graceful shutdown через `context` и `errgroup`.
 - **`pkg/health`**: Liveness (`/health/live`) и Readiness (`/health/ready`) проверки с опросом БД и Redis.
 - **`pkg/ginmw`**: Middleware CORS, аутентификации Traefik ForwardAuth (`RequireAuth`), ролей (`RequireRole`).
@@ -150,11 +158,19 @@
 - **`pkg/authcontext`**: Извлечение данных пользователя из заголовков ForwardAuth (`X-User-ID`, `X-User-Role`).
 - **`pkg/httpcache`**: Хелперы валидации ETag и ответа `304 Not Modified`.
 - **`pkg/userdirectory`**: Кэширующий gRPC-клиент каталога пользователей.
+- **`pkg/env`**: Безопасное чтение переменных окружения с типизированными fallback-значениями.
+- **`pkg/timeutil`**: Форматирование человекочитаемого времени на русском языке (`FormatPlural`, `FormatTimeUntil`).
 
 ### 5.4. Стандарты наблюдаемости (Observability: slog & OpenTelemetry)
 - **Логирование:** Использовать только `log/slog` через `pkg/logger`. **СТРОГИЙ ЗАПРЕТ** на `fmt.Println`, `log.Println` и сторонние логгеры (logrus, zap) в продакшене.
 - **Контекст:** Обязательно передавать `ctx` в логгер: `log.InfoContext(ctx, "сообщение", slog.Int64("id", id))`. Это связывает логи с трейсами по `trace_id` в Loki. Форматирование ошибок — через `logger.Err(err)`.
-- **Трейсинг:** Все вызовы gRPC, внешние запросы к PostgreSQL и Redis трассируются спанами автоматически через интерцепторы и обертки `pkg/postgres`, `pkg/redisclient`.
+- **Трейсинг:** Все вызовы HTTP (`otelgin`), gRPC (`otelgrpc`), внешние запросы к PostgreSQL и Redis трассируются спанами автоматически через интерцепторы и обертки `pkg/postgres`, `pkg/redisclient`.
+
+### 5.5. Конкурентность, файловые операции и Zero-Trust безопасность
+1. **Запрет неконтролируемых горутин и потери контекста:** Запрещено создавать `context.Background()`/`context.TODO()` внутри методов `service`, `repository`, `events`, `search`, `handler`, `grpc`. Запуск фоновых задач выполняется только через `errgroup.Group` или явно отслеживаемый `sync.WaitGroup` с корректным `Shutdown(ctx)` (проверяется `goleak`). Семафоры обязаны поддерживать отмену по `ctx.Done()`.
+2. **Атомарная запись файлов:** Запрещена запись в фиксированный `targetPath + ".tmp"` под `RLock()`; использовать `os.CreateTemp(dir, ...)` + `Sync()` + `Close()` + `os.Rename()` (или эксклюзивную блокировку `Lock()`).
+3. **Безопасная типобезопасность и ошибки:** Запрещены небезопасные type assertions `v.(T)` без `, ok`, проглатывание ошибок сериализации/валидации и возврат внутренних `err.Error()` клиенту в HTTP 500 ответах.
+4. **Zero-Trust внутри сервисов:** Наличие Traefik ForwardAuth не отменяет защиту на уровне микросервиса — все защищённые и админские маршруты обязаны подключать `pkg/ginmw.RequireAuth()` / `RequireRole()`. WebSocket-хэндлеры обязаны проверять `Origin` и контекст аутентификации (доверие query-параметру `?user_id` запрещено); gRPC-хэндлеры не могут подменять идентификатор вызывающего пользователя на `0`.
 
 ---
 
@@ -164,10 +180,10 @@
 1. `quantity > 0` — деталь в наличии на складе.
 2. `quantity == 0` — дефектная ведомость / спецпозиция. **ОБЯЗАНЫ ОСТАВАТЬСЯ ВИДИМЫМИ** в каталоге, поиске, UI и XML-выгрузках.
 3. `quantity == -1` — деталь списана/продана по заказу. Маркер сокрытия из выдачи.
-> **ПРАВИЛО ЗАПРОСОВ SQL И ELASTICSEARCH:**  
-> При выборке деталей для каталога, поиска и выгрузок **ВСЕГДА** использовать условие:  
-> `WHERE quantity >= 0` (включает нули и отсекает проданные `-1`).  
-> ❌ **ЗАПРЕЩЕНО:** `WHERE quantity > 0`.
+> **ПРАВИЛО ЗАПРОСОВ SQL, ELASTICSEARCH И ДОМЕНА:**  
+> При выборке деталей для каталога, поиска и XML-выгрузок **ВСЕГДА** использовать условие:  
+> `quantity >= 0` (включает нули и отсекает проданные `-1`).  
+> ❌ **ЗАПРЕЩЕНО:** `quantity > 0` или `quantity < 1` при фильтрации выдачи.
 
 ### 6.2. Идемпотентность списаний
 Списание остатков (`DecreasePartQuantity`) фиксируется в таблице `part_stock_operations` с уникальным ключом `operation_id` (защита от повторных списаний при сетевых сбоях). При исчерпании остаток переходит в `-1`.
@@ -180,16 +196,16 @@
 ## 7. Межсервисные контракты и маршрутизация Traefik
 
 - **100% межсервисных вызовов — строго через gRPC (Protobuf):** Внутренний межсервисный HTTP и прямой доступ к чужим БД запрещены. Контракты в `backend/proto/`. После правок запускать `make proto`.
-- **Стандарты Protobuf:**
+- **Стандарты Protobuf и парсинга ID:**
   - Buf CLI, категория `STANDARD` Google API Style Guide (парные `<Method>Request` и `<Method>Response`).
   - Валидация входных данных строго декларативная через правила `buf.validate` (CEL), без ручных проверок в хэндлерах.
-  - **Bigint Standard:** Все идентификаторы сущностей (`id`, `user_id`, `part_id`, `order_id` и срезы `ids`) объявляются strictly `int64` (соответствует `BIGSERIAL` в PostgreSQL). Запрещены `int32`/`uint32` для PK/FK.
+  - **Bigint Standard:** Все идентификаторы сущностей (`id`, `user_id`, `part_id`, `order_id` и срезы `ids`) объявляются strictly `int64` (соответствует `BIGSERIAL` в PostgreSQL). Запрещены `int32`/`uint32` для PK/FK, а также `strconv.ParseUint(..., 32)` / `ParseInt(..., 32)` для ID в HTTP/gRPC/events парсерах.
   - Методы конвертеров: доменные модели обязаны иметь метод `(m *Model) ToProto() *protov1.Model`.
   - Безопасные геттеры: чтение полей входящих gRPC-запросов выполняется строго через `req.Get...()`.
 - **Маршрутизация Traefik:**
   - `/api/v1/*` — типизированный gRPC-Gateway.
   - `/api/*` — фасадный REST Gin для multipart-загрузок фото, файлов Excel, XML-фидов и WebSocket (`/api/messaging/ws`).
-  - Проверка прав: централизованно через Traefik ForwardAuth (`auth-service /auth/verify`), заголовки извлекаются через `pkg/authcontext`.
+  - Проверка прав: централизованно через Traefik ForwardAuth (`auth-service /auth/verify`), заголовки извлекаются через `pkg/authcontext` с обязательным дублированием проверки через `pkg/ginmw` внутри сервиса.
 
 ---
 
@@ -205,8 +221,9 @@
 
 Перед сдачей задачи инженер/агент выполняет шаги:
 ```
-[ ] 1. АРХИТЕКТУРНЫЙ АНАЛИЗ:
+[ ] 1. АРХИТЕКТУРНЫЙ АНАЛИЗ И АУДИТ АНТИПАТТЕРНОВ:
        - Сформулированы развилки (gRPC vs Streams; DDL; ES)? Задан ли вопрос пользователю?
+       - Проверен ли затрагиваемый код на соответствие стандартам? Сообщено ли пользователю о найденных антипаттернах (сырой SQL, дублирование, засорение домена)?
 [ ] 2. БАЗА ДАННЫХ И МИГРАЦИИ:
        - Миграции созданы одновременно в db/migrations/ И internal/repository/migrations/?
        - Выравнивание полей в DDL по правилу «8 -> 4 -> 2 -> 1 -> Varlena» (Zero-Padding)?
@@ -214,19 +231,21 @@
        - Исключены неограниченные SELECT без LIMIT; добавлена keyset-пагинация?
        - Добавлен GIN gin_trgm_ops индекс при использовании ILIKE поиска?
        - Запросы в db/queries/*.sql используют CTE, именованные sqlc.arg и индексы на все FK?
+       - Исключены RETURNING * + ручной .Scan() и невалидированные map в squirrel.Update?
        - Выполнен sqlc generate?
-[ ] 3. МЕЖСЕРВИСНЫЕ КОНТРАКТЫ (при изменении API):
+[ ] 3. МЕЖСЕРВИСНЫЕ КОНТРАКТЫ И БЕЗОПАСНОСТЬ:
        - Обновлены proto-файлы? Выполнен make proto?
-       - Соблюден ли Bigint Standard (int64) и CEL валидация?
+       - Соблюден ли Bigint Standard (int64 и ParseInt(..., 64)), безопасные .Get...() и CEL?
+       - Подключены pkg/ginmw.RequireAuth/RequireRole на всех защищённых маршрутах сервиса?
 [ ] 4. ВНУТРЕННЯЯ АРХИТЕКТУРА И РЕЗИЛЬЕНТНОСТЬ:
-       - Переиспользованы пакеты из backend/pkg/* (logger, postgres, outbox, metrics)?
+       - Переиспользованы пакеты из backend/pkg/* (logger, postgres, outbox, metrics, env, timeutil)?
        - Логирование через slog.*Context(ctx) с пробросом OTel trace_id?
-       - Соблюден доменный инвариант quantity >= 0?
-       - Использован Transactional Outbox при синхронизации с ES/Redis?
-       - Обработана отмена контекста и Graceful Shutdown?
-[ ] 5. СБОРКА И ТЕСТИРОВАНИЕ:
-       - make build-services проходит без ошибок?
-       - make test проходит успешно?
+       - Соблюден доменный инвариант quantity >= 0 (включая export-service и stats)?
+       - Использован Transactional Outbox (без Dual-Write и без удержания pgx.Tx поверх I/O)?
+       - Обработана отмена контекста и Graceful Shutdown (без голых go func() вне errgroup)?
+[ ] 5. СБОРКА И ТЕСТИРОВАНИЕ (QUALITY GATE):
+       - make vet (стандартный go vet + avtolint + миграции) проходит без ошибок?
+       - make build-services (-tags="sonic avx") и make test (-race, включая goleak) проходят?
 [ ] 6. ЛОКАЛЬНЫЙ КОММИТ:
        - git add и git commit с осмысленным Conventional Commit сообщением.
        - СТРОГИЙ ЗАПРЕТ НА git push!
@@ -239,4 +258,4 @@
 - **Язык общения:** **ИСКЛЮЧИТЕЛЬНО РУССКИЙ ЯЗЫК**. Все ответы, комментарии к коду и отчеты формулируются на русском языке.
 - **Локальные коммиты:** Обязательна фиксация изменений через `git add` и `git commit` в формате Conventional Commits (`feat(...)`, `fix(...)`, `docs(...)`).
 - **СТРОГИЙ ЗАПРЕТ НА `git push`:** **НИКОГДА не выполнять `git push` от имени пользователя.** Пуш веток выполняет исключительно человек.
-- **Docker Compose:** Всегда использовать синтаксис `docker compose` (с пробелом). Команда `docker-compose` запрещена.\n
+- **Docker Compose:** Всегда использовать синтаксис `docker compose` (с пробелом). Команда `docker-compose` запрещена.

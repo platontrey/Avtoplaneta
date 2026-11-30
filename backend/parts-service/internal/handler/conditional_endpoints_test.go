@@ -21,8 +21,8 @@ func (s *versionedInventoryService) InventoryVersion(context.Context) (string, e
 	return s.version, nil
 }
 
-func (s *versionedInventoryService) GetStatistics(context.Context) (domain.StatisticsResponse, error) {
-	return domain.StatisticsResponse{TotalParts: 42}, nil
+func (s *versionedInventoryService) GetStatistics(context.Context) (domain.InventoryStatistics, error) {
+	return domain.InventoryStatistics{TotalParts: 42}, nil
 }
 
 func (s *versionedInventoryService) GetSupplierCodes(context.Context) ([]string, error) {

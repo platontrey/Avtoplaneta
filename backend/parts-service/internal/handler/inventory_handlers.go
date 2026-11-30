@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"avtoplaneta/pkg/logger"
 	"parts-service/internal/domain"
 )
 
@@ -57,27 +59,42 @@ func (h *Handler) GetInventoryHandler(c *gin.Context) {
 		Offset:             c.Query("offset"),
 		CenterHoleDiameter: c.Query("center_hole_diameter"),
 		TireModel:          c.Query("tire_model"),
+		Cursor:             strings.TrimSpace(c.Query("cursor")),
 	}
 
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
-	queryParams.Page = page
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", "50"))
+	if err != nil || limit < 1 {
+		limit = 50
+	}
+	if limit > 1000 {
+		limit = 1000
+	}
 	queryParams.Limit = limit
 
 	ctx := c.Request.Context()
-	parts, total, err := h.inventoryService.GetInventoryWithCount(ctx, queryParams)
+	page, err := h.inventoryService.GetInventoryWithCount(ctx, queryParams)
 	if err != nil {
-		slog.ErrorContext(ctx, "GetInventory failed", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось получить инвентарь: " + err.Error()})
+		if errors.Is(err, domain.ErrValidation) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		slog.ErrorContext(ctx, "GetInventory failed", logger.Err(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось получить инвентарь"})
 		return
+	}
+
+	parts := page.Parts
+	if parts == nil {
+		parts = []domain.Part{}
 	}
 
 	if strings.HasPrefix(c.Request.URL.Path, "/api/v1") {
 		c.JSON(http.StatusOK, gin.H{
-			"parts": parts,
-			"total": total,
-			"page":  page,
-			"limit": limit,
+			"parts":       parts,
+			"total":       page.Total,
+			"limit":       page.Limit,
+			"next_cursor": page.NextCursor,
+			"has_more":    page.HasMore,
 		})
 		return
 	}
@@ -89,17 +106,18 @@ func (h *Handler) GetInventoryHandler(c *gin.Context) {
 func (h *Handler) AddPartHandler(c *gin.Context) {
 	var part domain.Part
 	if err := c.ShouldBindJSON(&part); err != nil {
-		slog.WarnContext(c.Request.Context(), "Invalid JSON in AddPart", "error", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		slog.WarnContext(c.Request.Context(), "Invalid JSON in AddPart", logger.Err(err))
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверный формат данных"})
 		return
 	}
 
-		slog.DebugContext(c.Request.Context(), "Received part data", "part", part)
+	slog.DebugContext(c.Request.Context(), "Received part data", slog.String("part_name", part.Name))
 
 	ctx := c.Request.Context()
 	createdPart, err := h.inventoryService.AddPart(ctx, &part)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to add part"})
+		slog.ErrorContext(ctx, "AddPart failed", logger.Err(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось добавить запчасть"})
 		return
 	}
 
@@ -117,7 +135,7 @@ func (h *Handler) AddPartHandler(c *gin.Context) {
 func (h *Handler) DuplicatePartHandler(c *gin.Context) {
 	partIDStr := c.Param("id")
 	partID, err := strconv.ParseInt(partIDStr, 10, 64)
-	if err != nil {
+	if err != nil || partID <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверный ID части"})
 		return
 	}
@@ -125,7 +143,8 @@ func (h *Handler) DuplicatePartHandler(c *gin.Context) {
 	ctx := c.Request.Context()
 	duplicatedPart, err := h.inventoryService.DuplicatePart(ctx, partID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось продублировать часть: " + err.Error()})
+		slog.ErrorContext(ctx, "DuplicatePart failed", logger.Err(err), slog.Int64("part_id", partID))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось продублировать часть"})
 		return
 	}
 
@@ -139,31 +158,30 @@ func (h *Handler) DuplicatePartHandler(c *gin.Context) {
 // UpdatePartHandler обновляет запчасть по ID
 func (h *Handler) UpdatePartHandler(c *gin.Context) {
 	partIDStr := c.Param("id")
-	partID, err := strconv.ParseUint(partIDStr, 10, 32)
-	if err != nil {
+	partID, err := strconv.ParseInt(partIDStr, 10, 64)
+	if err != nil || partID <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверный ID части"})
 		return
 	}
 
 	var updateData map[string]interface{}
 	if err := c.ShouldBindJSON(&updateData); err != nil {
-		slog.WarnContext(c.Request.Context(), "Invalid JSON in UpdatePart", "error", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		slog.WarnContext(c.Request.Context(), "Invalid JSON in UpdatePart", logger.Err(err))
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверный формат данных"})
 		return
 	}
 
-		slog.DebugContext(c.Request.Context(), "Received updates for part", "part_id", partIDStr, "updates", updateData)
+	slog.DebugContext(c.Request.Context(), "Received updates for part", slog.Int64("part_id", partID), slog.Any("updates", updateData))
 
 	ctx := c.Request.Context()
-	if err := h.inventoryService.UpdatePart(ctx, int64(partID), updateData); err != nil {
-		slog.ErrorContext(ctx, "UpdatePart failed", "part_id", partIDStr, "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Не удалось обновить часть: %v", err)})
+	if err := h.inventoryService.UpdatePart(ctx, partID, updateData); err != nil {
+		slog.ErrorContext(ctx, "UpdatePart failed", slog.Int64("part_id", partID), logger.Err(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось обновить часть"})
 		return
 	}
 
 	// Логируем обновление запчасти
-	partIDUint := int64(partID)
-	h.logUserActivity(c, "update_part", "part", fmt.Sprintf("Updated part ID: %d with fields: %v", partID, getUpdatedFields(updateData)), &partIDUint)
+	h.logUserActivity(c, "update_part", "part", fmt.Sprintf("Updated part ID: %d with fields: %v", partID, getUpdatedFields(updateData)), &partID)
 
 	c.JSON(http.StatusOK, gin.H{"message": "Часть обновлена успешно"})
 }
@@ -171,26 +189,26 @@ func (h *Handler) UpdatePartHandler(c *gin.Context) {
 // DeletePartHandler удаляет запчасть по ID
 func (h *Handler) DeletePartHandler(c *gin.Context) {
 	idStr := c.Param("id")
-	partID, err := strconv.ParseUint(idStr, 10, 32)
-	if err != nil {
+	partID, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil || partID <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверный ID части"})
 		return
 	}
 
 	ctx := c.Request.Context()
-	if err := h.inventoryService.DeletePart(ctx, int64(partID)); err != nil {
+	if err := h.inventoryService.DeletePart(ctx, partID); err != nil {
+		slog.ErrorContext(ctx, "DeletePart failed", slog.Int64("part_id", partID), logger.Err(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось удалить часть"})
 		return
 	}
 
 	// Логируем удаление запчасти
-	partIDUint := int64(partID)
-	part, _ := h.inventoryService.GetPartByID(ctx, partIDUint)
+	part, _ := h.inventoryService.GetPartByID(ctx, partID)
 	partName := "Unknown"
 	if part != nil {
 		partName = part.Name
 	}
-	h.logUserActivity(c, "delete_part", "part", fmt.Sprintf("Deleted part: %s (ID: %d)", partName, partID), &partIDUint)
+	h.logUserActivity(c, "delete_part", "part", fmt.Sprintf("Deleted part: %s (ID: %d)", partName, partID), &partID)
 
 	c.JSON(http.StatusOK, gin.H{"message": "Запчасть удалена успешно"})
 }
@@ -198,21 +216,21 @@ func (h *Handler) DeletePartHandler(c *gin.Context) {
 // MarkPartForDeletionHandler отмечает запчасть для удаления
 func (h *Handler) MarkPartForDeletionHandler(c *gin.Context) {
 	idStr := c.Param("id")
-	partID, err := strconv.ParseUint(idStr, 10, 32)
-	if err != nil {
+	partID, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil || partID <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверный ID части"})
 		return
 	}
 
 	ctx := c.Request.Context()
-	if err := h.inventoryService.MarkPartForDeletion(ctx, int64(partID)); err != nil {
+	if err := h.inventoryService.MarkPartForDeletion(ctx, partID); err != nil {
+		slog.ErrorContext(ctx, "MarkPartForDeletion failed", slog.Int64("part_id", partID), logger.Err(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось отметить часть для удаления"})
 		return
 	}
 
 	// Логируем отметку для удаления
-	partIDUint := int64(partID)
-	h.logUserActivity(c, "mark_part_for_deletion", "part", fmt.Sprintf("Marked part ID: %d for deletion", partID), &partIDUint)
+	h.logUserActivity(c, "mark_part_for_deletion", "part", fmt.Sprintf("Marked part ID: %d for deletion", partID), &partID)
 
 	c.JSON(http.StatusOK, gin.H{
 		"message": "Часть отмечена для удаления через 14 дней",
@@ -223,7 +241,7 @@ func (h *Handler) MarkPartForDeletionHandler(c *gin.Context) {
 func (h *Handler) GetPartByIDHandler(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
-	if err != nil {
+	if err != nil || id <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверный ID запчасти"})
 		return
 	}

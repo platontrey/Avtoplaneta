@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	partsv1 "avtoplaneta/gen/parts/v1"
+	"avtoplaneta/pkg/cursor"
 	"parts-service/db/sqlc"
 	"parts-service/internal/catalog"
 	"parts-service/internal/config"
@@ -42,8 +43,8 @@ func (m *mockPartRepository) FindAll(ctx context.Context) ([]domain.Part, error)
 	args := m.Called(ctx)
 	return args.Get(0).([]domain.Part), args.Error(1)
 }
-func (m *mockPartRepository) FindWithFilters(ctx context.Context, filters map[string]interface{}, offset, limit int) ([]domain.Part, error) {
-	args := m.Called(ctx, filters, offset, limit)
+func (m *mockPartRepository) FindWithFilters(ctx context.Context, filters map[string]interface{}, cursorID int64, limit int) ([]domain.Part, error) {
+	args := m.Called(ctx, filters, cursorID, limit)
 	return args.Get(0).([]domain.Part), args.Error(1)
 }
 func (m *mockPartRepository) CountWithFilters(ctx context.Context, filters map[string]interface{}) (int64, error) {
@@ -97,9 +98,9 @@ func (m *mockPartRepository) GetSupplierCodes(ctx context.Context) ([]string, er
 	args := m.Called(ctx)
 	return args.Get(0).([]string), args.Error(1)
 }
-func (m *mockPartRepository) GetStatistics(ctx context.Context) (domain.StatisticsResponse, error) {
+func (m *mockPartRepository) GetStatistics(ctx context.Context) (domain.InventoryStatistics, error) {
 	args := m.Called(ctx)
-	return args.Get(0).(domain.StatisticsResponse), args.Error(1)
+	return args.Get(0).(domain.InventoryStatistics), args.Error(1)
 }
 func (m *mockPartRepository) GetTotalEarnings(ctx context.Context) (float64, error) {
 	args := m.Called(ctx)
@@ -182,22 +183,25 @@ func (m *mockPartRepository) DeleteShelf(ctx context.Context, id int64) error {
 	return nil
 }
 
-
 type mockElasticsearchClient struct {
 	mock.Mock
 }
 
-func (m *mockElasticsearchClient) IndexPart(part *domain.Part) error {
-	args := m.Called(part)
+func (m *mockElasticsearchClient) IndexPart(ctx context.Context, part *domain.Part) error {
+	args := m.Called(ctx, part)
 	return args.Error(0)
 }
-func (m *mockElasticsearchClient) DeletePartFromIndex(partID int64) error {
-	args := m.Called(partID)
+func (m *mockElasticsearchClient) BulkIndexParts(ctx context.Context, parts []domain.Part) error {
+	args := m.Called(ctx, parts)
 	return args.Error(0)
 }
-func (m *mockElasticsearchClient) SearchParts(query map[string]interface{}, from, size int) ([]search.ElasticsearchPart, int64, error) {
-	args := m.Called(query, from, size)
-	return args.Get(0).([]search.ElasticsearchPart), args.Get(1).(int64), args.Error(2)
+func (m *mockElasticsearchClient) DeletePartFromIndex(ctx context.Context, partID int64) error {
+	args := m.Called(ctx, partID)
+	return args.Error(0)
+}
+func (m *mockElasticsearchClient) SearchParts(ctx context.Context, query map[string]interface{}, searchAfter []any, size int) ([]search.SearchHit, int64, error) {
+	args := m.Called(ctx, query, searchAfter, size)
+	return args.Get(0).([]search.SearchHit), args.Get(1).(int64), args.Error(2)
 }
 
 func TestSearchIntegration_ElasticsearchSuccess(t *testing.T) {
@@ -208,7 +212,6 @@ func TestSearchIntegration_ElasticsearchSuccess(t *testing.T) {
 	cfg := &config.Config{RedisURL: "127.0.0.1:6379"}
 
 	mockRepo.On("GetTotalEarnings", mock.Anything).Return(1000.0, nil)
-	mockRepo.On("DeleteExpiredParts", mock.Anything, mock.Anything).Return(nil)
 
 	svc := service.NewInventoryService(mockRepo, mockES, cfg, nil)
 	cat, err := catalog.LoadPartCatalog()
@@ -231,7 +234,7 @@ func TestSearchIntegration_ElasticsearchSuccess(t *testing.T) {
 		},
 	}
 
-	mockES.On("SearchParts", mock.MatchedBy(func(query map[string]interface{}) bool {
+	mockES.On("SearchParts", mock.Anything, mock.MatchedBy(func(query map[string]interface{}) bool {
 		boolQ, ok := query["bool"].(map[string]interface{})
 		if !ok {
 			return false
@@ -241,16 +244,16 @@ func TestSearchIntegration_ElasticsearchSuccess(t *testing.T) {
 			return false
 		}
 		return true
-	}), 0, 20).Return([]search.ElasticsearchPart{
-		{ID: part1.ID, Name: part1.Name},
+	}), ([]any)(nil), 21).Return([]search.SearchHit{
+		{Part: search.ElasticsearchPart{ID: part1.ID, Name: part1.Name}, Sort: []any{float64(10.5), int64(10)}},
 	}, int64(1), nil)
 
 	mockRepo.On("FindWithFilters", mock.Anything, mock.MatchedBy(func(filters map[string]interface{}) bool {
 		ids, ok := filters["ids_in"].([]int64)
 		return ok && len(ids) == 1 && ids[0] == 10
-	}), 0, 0).Return([]domain.Part{part1}, nil)
+	}), int64(0), 0).Return([]domain.Part{part1}, nil)
 
-	req, _ := http.NewRequest("GET", "/api/inventory?search=АКПП+ACV30&page=1&limit=20", nil)
+	req, _ := http.NewRequest("GET", "/api/inventory?search=АКПП+ACV30&limit=20", nil)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
@@ -268,6 +271,72 @@ func TestSearchIntegration_ElasticsearchSuccess(t *testing.T) {
 	mockRepo.AssertExpectations(t)
 }
 
+func TestSearchIntegration_ElasticsearchCursorPagination(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	mockRepo := new(mockPartRepository)
+	mockES := new(mockElasticsearchClient)
+	cfg := &config.Config{RedisURL: "127.0.0.1:6379"}
+	mockRepo.On("GetTotalEarnings", mock.Anything).Return(1000.0, nil)
+
+	svc := service.NewInventoryService(mockRepo, mockES, cfg, nil)
+	cat, err := catalog.LoadPartCatalog()
+	require.NoError(t, err)
+	h := NewHandler(svc, cat, nil, nil)
+
+	router := gin.New()
+	router.GET("/api/v1/inventory", h.GetInventoryHandler)
+
+	part1 := domain.Part{PartCore: domain.PartCore{ID: 10, Name: "Фара 1", Quantity: 1}}
+	part2 := domain.Part{PartCore: domain.PartCore{ID: 9, Name: "Фара 2", Quantity: 1}}
+
+	inCursor, err := cursor.EncodeJSON(map[string]any{
+		"id":      15,
+		"es_sort": []any{12.5, 15},
+	})
+	require.NoError(t, err)
+
+	mockES.On("SearchParts", mock.Anything, mock.Anything, mock.MatchedBy(func(sa []any) bool {
+		return len(sa) == 2 && fmtNum(sa[0]) == "12.5" && fmtNum(sa[1]) == "15"
+	}), 2).Return([]search.SearchHit{
+		{Part: search.ElasticsearchPart{ID: 10, Name: "Фара 1"}, Sort: []any{json.Number("9.5"), json.Number("10")}},
+		{Part: search.ElasticsearchPart{ID: 9, Name: "Фара 2"}, Sort: []any{json.Number("8.5"), json.Number("9")}},
+	}, int64(5), nil)
+
+	mockRepo.On("FindWithFilters", mock.Anything, mock.MatchedBy(func(filters map[string]interface{}) bool {
+		ids, ok := filters["ids_in"].([]int64)
+		return ok && len(ids) == 1 && ids[0] == 10
+	}), int64(0), 0).Return([]domain.Part{part1}, nil)
+	_ = part2
+
+	req, _ := http.NewRequest("GET", "/api/v1/inventory?search=Фара&limit=1&cursor="+inCursor, nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	var response struct {
+		Parts      []domain.Part `json:"parts"`
+		Total      int64         `json:"total"`
+		Limit      int           `json:"limit"`
+		NextCursor string        `json:"next_cursor"`
+		HasMore    bool          `json:"has_more"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+	require.Len(t, response.Parts, 1)
+	assert.Equal(t, int64(10), response.Parts[0].ID)
+	assert.Equal(t, int64(5), response.Total)
+	assert.True(t, response.HasMore)
+	assert.NotEmpty(t, response.NextCursor)
+}
+
+func fmtNum(v any) string {
+	n, ok := v.(json.Number)
+	if !ok {
+		return ""
+	}
+	return n.String()
+}
+
 func TestSearchIntegration_ElasticsearchFallbackToDatabase(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -276,7 +345,6 @@ func TestSearchIntegration_ElasticsearchFallbackToDatabase(t *testing.T) {
 	cfg := &config.Config{RedisURL: "127.0.0.1:6379"}
 
 	mockRepo.On("GetTotalEarnings", mock.Anything).Return(1000.0, nil)
-	mockRepo.On("DeleteExpiredParts", mock.Anything, mock.Anything).Return(nil)
 
 	svc := service.NewInventoryService(mockRepo, mockES, cfg, nil)
 	cat, err := catalog.LoadPartCatalog()
@@ -298,8 +366,8 @@ func TestSearchIntegration_ElasticsearchFallbackToDatabase(t *testing.T) {
 		},
 	}
 
-	mockES.On("SearchParts", mock.Anything, 0, 10).Return(
-		[]search.ElasticsearchPart{},
+	mockES.On("SearchParts", mock.Anything, mock.Anything, ([]any)(nil), 11).Return(
+		[]search.SearchHit{},
 		int64(0),
 		errors.New("elasticsearch connection refused"),
 	)
@@ -307,9 +375,9 @@ func TestSearchIntegration_ElasticsearchFallbackToDatabase(t *testing.T) {
 	mockRepo.On("FindWithFilters", mock.Anything, mock.MatchedBy(func(filters map[string]interface{}) bool {
 		searchVal, ok := filters["search"].(string)
 		return ok && searchVal == "Бампер"
-	}), 0, 10).Return([]domain.Part{fallbackPart}, nil)
+	}), int64(0), 11).Return([]domain.Part{fallbackPart}, nil)
 
-	req, _ := http.NewRequest("GET", "/api/inventory?search=Бампер&page=1&limit=10", nil)
+	req, _ := http.NewRequest("GET", "/api/inventory?search=Бампер&limit=10", nil)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
@@ -334,7 +402,6 @@ func TestSearchIntegration_CategoryFilter(t *testing.T) {
 	cfg := &config.Config{RedisURL: "127.0.0.1:6379"}
 
 	mockRepo.On("GetTotalEarnings", mock.Anything).Return(1000.0, nil)
-	mockRepo.On("DeleteExpiredParts", mock.Anything, mock.Anything).Return(nil)
 
 	svc := service.NewInventoryService(mockRepo, mockES, cfg, nil)
 	cat, err := catalog.LoadPartCatalog()
@@ -355,7 +422,7 @@ func TestSearchIntegration_CategoryFilter(t *testing.T) {
 		},
 	}
 
-	mockES.On("SearchParts", mock.MatchedBy(func(query map[string]interface{}) bool {
+	mockES.On("SearchParts", mock.Anything, mock.MatchedBy(func(query map[string]interface{}) bool {
 		boolQ, ok := query["bool"].(map[string]interface{})
 		if !ok {
 			return false
@@ -383,14 +450,14 @@ func TestSearchIntegration_CategoryFilter(t *testing.T) {
 			}
 		}
 		return false
-	}), 0, 50).Return([]search.ElasticsearchPart{
-		{ID: part.ID, Name: part.Name},
+	}), ([]any)(nil), 51).Return([]search.SearchHit{
+		{Part: search.ElasticsearchPart{ID: part.ID, Name: part.Name}, Sort: []any{float64(0), int64(30)}},
 	}, int64(1), nil)
 
 	mockRepo.On("FindWithFilters", mock.Anything, mock.MatchedBy(func(filters map[string]interface{}) bool {
 		ids, ok := filters["ids_in"].([]int64)
 		return ok && len(ids) == 1 && ids[0] == 30
-	}), 0, 0).Return([]domain.Part{part}, nil)
+	}), int64(0), 0).Return([]domain.Part{part}, nil)
 
 	req, _ := http.NewRequest("GET", "/api/inventory?category=Тормозная+система", nil)
 	w := httptest.NewRecorder()

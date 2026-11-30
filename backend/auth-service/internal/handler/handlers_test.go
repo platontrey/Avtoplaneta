@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -62,8 +63,8 @@ func (suite *HandlersTestSuite) TestHealthEndpoint() {
 
 func (suite *HandlersTestSuite) TestUserLoginHandler_Success() {
 	user := &domain.User{ID: 1, Email: "test@example.com", Name: "Test", Role: "operator"}
-	suite.mockService.On("AuthenticateUser", "test@example.com", "password123").Return(user, nil)
-	suite.mockService.On("GenerateCSRFToken", mock.Anything).Return("mock-csrf-token", nil)
+	suite.mockService.On("AuthenticateUser", mock.Anything, "test@example.com", "password123").Return(user, nil)
+	suite.mockService.On("GenerateCSRFToken", mock.Anything, mock.Anything).Return("mock-csrf-token", nil)
 
 	jsonData, _ := json.Marshal(map[string]string{"email": "test@example.com", "password": "password123"})
 	req, _ := http.NewRequest("POST", "/auth/login", bytes.NewBuffer(jsonData))
@@ -76,13 +77,14 @@ func (suite *HandlersTestSuite) TestUserLoginHandler_Success() {
 }
 
 func (suite *HandlersTestSuite) TestUserLoginHandler_Unauthorized() {
-	suite.mockService.On("AuthenticateUser", "test@example.com", "wrong").Return(nil, assert.AnError)
+	suite.mockService.On("AuthenticateUser", mock.Anything, "test@example.com", "wrong").Return(nil, assert.AnError)
 	jsonData, _ := json.Marshal(map[string]string{"email": "test@example.com", "password": "wrong"})
 	req, _ := http.NewRequest("POST", "/auth/login", bytes.NewBuffer(jsonData))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	suite.router.ServeHTTP(w, req)
 	assert.Equal(suite.T(), http.StatusUnauthorized, w.Code)
+	assert.NotContains(suite.T(), w.Body.String(), assert.AnError.Error())
 }
 
 func (suite *HandlersTestSuite) TestUserLoginHandler_EmptyFields() {
@@ -107,6 +109,26 @@ func (suite *HandlersTestSuite) TestGetCurrentUserHandler_NoAuth() {
 	assert.Equal(suite.T(), http.StatusUnauthorized, w.Code)
 }
 
+func (suite *HandlersTestSuite) TestProtectedProfileRoutes_RequireAuth() {
+	endpoints := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/auth/avatar"},
+		{http.MethodDelete, "/auth/avatar"},
+		{http.MethodPost, "/api/users/me/password"},
+		{http.MethodPost, "/api/users/me/avatar"},
+		{http.MethodDelete, "/api/users/me/avatar"},
+	}
+
+	for _, ep := range endpoints {
+		req, _ := http.NewRequest(ep.method, ep.path, nil)
+		w := httptest.NewRecorder()
+		suite.router.ServeHTTP(w, req)
+		assert.Equal(suite.T(), http.StatusUnauthorized, w.Code, "%s %s must require auth", ep.method, ep.path)
+	}
+}
+
 func (suite *HandlersTestSuite) TestRefreshTokenHandler_EmptyToken() {
 	req, _ := http.NewRequest("POST", "/auth/login", bytes.NewBufferString(`{}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -118,9 +140,27 @@ func (suite *HandlersTestSuite) TestRefreshTokenHandler_EmptyToken() {
 func (suite *HandlersTestSuite) TestInternalLogUserActivityHandler_NoUserID() {
 	req, _ := http.NewRequest("POST", "/internal/log-activity", bytes.NewBufferString(`{"action":"test"}`))
 	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "127.0.0.1:12345"
 	w := httptest.NewRecorder()
 	suite.router.ServeHTTP(w, req)
 	assert.Equal(suite.T(), http.StatusBadRequest, w.Code)
+}
+
+func (suite *HandlersTestSuite) TestInternalEndpoints_AccessControl() {
+	// Публичный IP должен получать 403 Forbidden
+	reqExternal, _ := http.NewRequest("GET", "/internal/users", nil)
+	reqExternal.RemoteAddr = "203.0.113.1:54321"
+	wExternal := httptest.NewRecorder()
+	suite.router.ServeHTTP(wExternal, reqExternal)
+	assert.Equal(suite.T(), http.StatusForbidden, wExternal.Code)
+
+	// Внутренний IP Docker-сети (RFC1918) должен пропускаться
+	suite.mockService.On("GetUsers", mock.Anything).Return([]domain.User{}, nil).Once()
+	reqDocker, _ := http.NewRequest("GET", "/internal/users", nil)
+	reqDocker.RemoteAddr = "172.18.0.5:54321"
+	wDocker := httptest.NewRecorder()
+	suite.router.ServeHTTP(wDocker, reqDocker)
+	assert.Equal(suite.T(), http.StatusOK, wDocker.Code)
 }
 
 // ─── Admin handler tests (called directly, middleware bypassed) ──────────────
@@ -138,14 +178,20 @@ func newTestContext(method, path string, body []byte) (*gin.Context, *httptest.R
 }
 
 func (suite *HandlersTestSuite) TestCreateUserHandler_Success() {
-	req := domain.CreateUserRequest{
+	req := CreateUserRequest{
+		Email:    "new@example.com",
+		Name:     "New",
+		Password: "pass123",
+		Role:     "operator",
+	}
+	input := domain.CreateUserInput{
 		Email:    "new@example.com",
 		Name:     "New",
 		Password: "pass123",
 		Role:     "operator",
 	}
 	expected := &domain.User{ID: 2, Email: "new@example.com", Name: "New", Role: "operator"}
-	suite.mockService.On("CreateUser", req).Return(expected, nil)
+	suite.mockService.On("CreateUser", mock.Anything, input).Return(expected, nil)
 
 	jsonData, _ := json.Marshal(req)
 	c, w := newTestContext("POST", "/admin/users", jsonData)
@@ -155,14 +201,28 @@ func (suite *HandlersTestSuite) TestCreateUserHandler_Success() {
 }
 
 func (suite *HandlersTestSuite) TestCreateUserHandler_Duplicate() {
-	req := domain.CreateUserRequest{Email: "exists@example.com", Name: "Exists", Password: "pass", Role: "operator"}
-	suite.mockService.On("CreateUser", req).Return(nil, assert.AnError)
+	req := CreateUserRequest{Email: "exists@example.com", Name: "Exists", Password: "pass", Role: "operator"}
+	input := domain.CreateUserInput{Email: "exists@example.com", Name: "Exists", Password: "pass", Role: "operator"}
+	suite.mockService.On("CreateUser", mock.Anything, input).Return(nil, domain.NewDomainError(domain.ErrConflict, "пользователь с таким email уже существует"))
 
 	jsonData, _ := json.Marshal(req)
 	c, w := newTestContext("POST", "/admin/users", jsonData)
 	suite.handler.CreateUserHandler(c)
 
-	assert.Equal(suite.T(), http.StatusBadRequest, w.Code)
+	assert.Equal(suite.T(), http.StatusConflict, w.Code)
+}
+
+func (suite *HandlersTestSuite) TestCreateUserHandler_InternalErrorNoLeak() {
+	req := CreateUserRequest{Email: "err@example.com", Name: "Err", Password: "pass", Role: "operator"}
+	input := domain.CreateUserInput{Email: "err@example.com", Name: "Err", Password: "pass", Role: "operator"}
+	suite.mockService.On("CreateUser", mock.Anything, input).Return(nil, errors.New("pq: secret db schema detail"))
+
+	jsonData, _ := json.Marshal(req)
+	c, w := newTestContext("POST", "/admin/users", jsonData)
+	suite.handler.CreateUserHandler(c)
+
+	assert.Equal(suite.T(), http.StatusInternalServerError, w.Code)
+	assert.NotContains(suite.T(), w.Body.String(), "secret db schema detail")
 }
 
 func (suite *HandlersTestSuite) TestGetUsersHandler_Success() {
@@ -170,7 +230,7 @@ func (suite *HandlersTestSuite) TestGetUsersHandler_Success() {
 		{ID: 1, Email: "user1@example.com", Name: "User 1"},
 		{ID: 2, Email: "user2@example.com", Name: "User 2"},
 	}
-	suite.mockService.On("GetUsers").Return(users, nil)
+	suite.mockService.On("GetUsers", mock.Anything).Return(users, nil)
 
 	c, w := newTestContext("GET", "/admin/users", nil)
 	suite.handler.GetUsersHandler(c)
@@ -183,7 +243,7 @@ func (suite *HandlersTestSuite) TestGetUsersHandler_Success() {
 }
 
 func (suite *HandlersTestSuite) TestGetUsersHandler_Empty() {
-	suite.mockService.On("GetUsers").Return([]domain.User{}, nil)
+	suite.mockService.On("GetUsers", mock.Anything).Return([]domain.User{}, nil)
 
 	c, w := newTestContext("GET", "/admin/users", nil)
 	suite.handler.GetUsersHandler(c)
@@ -196,9 +256,10 @@ func (suite *HandlersTestSuite) TestGetUsersHandler_Empty() {
 }
 
 func (suite *HandlersTestSuite) TestUpdateUserHandler_Success() {
-	req := domain.UpdateUserRequest{Name: "Updated", Role: "admin"}
+	req := UpdateUserRequest{Name: "Updated", Role: "admin"}
+	input := domain.UpdateUserInput{Name: "Updated", Role: "admin"}
 	expected := &domain.User{ID: 1, Name: "Updated", Email: "test@example.com", Role: "admin"}
-	suite.mockService.On("UpdateUser", int64(1), req).Return(expected, nil)
+	suite.mockService.On("UpdateUser", mock.Anything, int64(1), input).Return(expected, nil)
 
 	jsonData, _ := json.Marshal(req)
 	c, w := newTestContext("PUT", "/admin/users/1", jsonData)
@@ -220,19 +281,20 @@ func (suite *HandlersTestSuite) TestUpdateUserHandler_InvalidID() {
 }
 
 func (suite *HandlersTestSuite) TestUpdateUserHandler_NotFound() {
-	req := domain.UpdateUserRequest{Name: "Updated"}
-	suite.mockService.On("UpdateUser", int64(999), req).Return(nil, assert.AnError)
+	req := UpdateUserRequest{Name: "Updated"}
+	input := domain.UpdateUserInput{Name: "Updated"}
+	suite.mockService.On("UpdateUser", mock.Anything, int64(999), input).Return(nil, domain.NewDomainError(domain.ErrNotFound, "пользователь не найден"))
 
 	jsonData, _ := json.Marshal(req)
 	c, w := newTestContext("PUT", "/admin/users/999", jsonData)
 	c.Params = gin.Params{{Key: "id", Value: "999"}}
 	suite.handler.UpdateUserHandler(c)
 
-	assert.Equal(suite.T(), http.StatusBadRequest, w.Code)
+	assert.Equal(suite.T(), http.StatusNotFound, w.Code)
 }
 
 func (suite *HandlersTestSuite) TestDeleteUserHandler_Success() {
-	suite.mockService.On("DeleteUser", int64(1)).Return(nil)
+	suite.mockService.On("DeleteUser", mock.Anything, int64(1)).Return(nil)
 
 	c, w := newTestContext("DELETE", "/admin/users/1", nil)
 	c.Params = gin.Params{{Key: "id", Value: "1"}}
@@ -249,7 +311,7 @@ func (suite *HandlersTestSuite) TestDeleteUserHandler_InvalidID() {
 }
 
 func (suite *HandlersTestSuite) TestGetServerStatusHandler() {
-	suite.mockService.On("GetTotalUsersCount").Return(5, nil)
+	suite.mockService.On("GetTotalUsersCount", mock.Anything).Return(5, nil)
 
 	c, w := newTestContext("GET", "/admin/status", nil)
 	suite.handler.GetServerStatusHandler(c)
@@ -276,18 +338,25 @@ func (suite *HandlersTestSuite) TestGetUserActivityLogsHandler() {
 	logs := []domain.UserActivityLog{
 		{ID: 1, UserID: 1, Action: "login", ResourceType: "user", CreatedAt: time.Now()},
 	}
-	suite.mockService.On("GetUserActivityLogs", filters).Return(logs, nil)
+	page := domain.ActivityLogPage{Logs: logs, NextCursor: "next-tok", HasMore: true}
+	suite.mockService.On("GetUserActivityLogs", mock.Anything, filters).Return(page, nil)
 
 	c, w := newTestContext("GET", "/admin/user-activity-logs?action=login", nil)
 	c.Request = httptest.NewRequest("GET", "/admin/user-activity-logs?action=login", nil)
 	suite.handler.GetUserActivityLogsHandler(c)
 
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
-	var response map[string][]domain.UserActivityLog
+	var response struct {
+		Logs       []domain.UserActivityLog `json:"logs"`
+		NextCursor string                   `json:"next_cursor"`
+		HasMore    bool                     `json:"has_more"`
+	}
 	err := json.Unmarshal(w.Body.Bytes(), &response)
 	assert.NoError(suite.T(), err)
-	assert.Len(suite.T(), response["logs"], 1)
-	assert.Equal(suite.T(), "login", response["logs"][0].Action)
+	assert.Len(suite.T(), response.Logs, 1)
+	assert.Equal(suite.T(), "login", response.Logs[0].Action)
+	assert.Equal(suite.T(), "next-tok", response.NextCursor)
+	assert.True(suite.T(), response.HasMore)
 }
 
 func (suite *HandlersTestSuite) TestGetUserActivityLogsHandler_WithUserID() {
@@ -299,17 +368,19 @@ func (suite *HandlersTestSuite) TestGetUserActivityLogsHandler_WithUserID() {
 	logs := []domain.UserActivityLog{
 		{ID: 1, UserID: 1, Action: "create_part", ResourceType: "part", CreatedAt: time.Now()},
 	}
-	suite.mockService.On("GetUserActivityLogs", filters).Return(logs, nil)
+	suite.mockService.On("GetUserActivityLogs", mock.Anything, filters).Return(domain.ActivityLogPage{Logs: logs}, nil)
 
 	c, w := newTestContext("GET", "/admin/user-activity-logs?user_id=1", nil)
 	c.Request = httptest.NewRequest("GET", "/admin/user-activity-logs?user_id=1", nil)
 	suite.handler.GetUserActivityLogsHandler(c)
 
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
-	var response map[string][]domain.UserActivityLog
+	var response struct {
+		Logs []domain.UserActivityLog `json:"logs"`
+	}
 	err := json.Unmarshal(w.Body.Bytes(), &response)
 	assert.NoError(suite.T(), err)
-	assert.Len(suite.T(), response["logs"], 1)
+	assert.Len(suite.T(), response.Logs, 1)
 }
 
 func (suite *HandlersTestSuite) TestGoogleMobileAuthHandler_Success() {
@@ -332,7 +403,7 @@ func (suite *HandlersTestSuite) TestGoogleMobileAuthHandler_Success() {
 	defer func() { googleTokenInfoURL = oldURL }()
 
 	user := &domain.User{ID: 10, Email: "test-google@example.com", Name: "Google User", Role: "operator"}
-	suite.mockService.On("CreateUserFromGoogle", "test-google@example.com", "Google User").Return(user, nil)
+	suite.mockService.On("CreateUserFromGoogle", mock.Anything, "test-google@example.com", "Google User").Return(user, nil)
 
 	jsonData, _ := json.Marshal(map[string]string{"id_token": "test-id-token"})
 	req, _ := http.NewRequest("POST", "/auth/google/mobile", bytes.NewBuffer(jsonData))
@@ -342,7 +413,7 @@ func (suite *HandlersTestSuite) TestGoogleMobileAuthHandler_Success() {
 
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
-	var resp domain.LoginResponse
+	var resp LoginResponse
 	err := json.Unmarshal(w.Body.Bytes(), &resp)
 	assert.NoError(suite.T(), err)
 	assert.Equal(suite.T(), "test-google@example.com", resp.User.Email)

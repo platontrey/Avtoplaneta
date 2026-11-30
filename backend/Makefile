@@ -3,7 +3,9 @@ export PATH := $(PATH):$(HOME)/go/bin:$(shell go env GOPATH 2>/dev/null)/bin
 .DEFAULT_GOAL := help
 .PHONY: help proto proto-lint proto-format proto-breaking proto-clean proto-deps proto-rebuild \
         build-all build-services build-binaries deps start-dev test test-integration \
-        vehicle-catalog setup-hooks new-service swagger-ui godoc
+        lint vet check-migrations check vehicle-catalog setup-hooks new-service swagger-ui godoc
+
+GO_MODULES := pkg auth-service orders-service parts-service messaging-service export-service template-service
 
 help: ## Показать интерактивную справку по всем командам бэкенда
 	@echo "Доступные команды backend/Makefile:"
@@ -13,7 +15,9 @@ help: ## Показать интерактивную справку по все�
 	@echo "Примеры:"
 	@echo "  make proto                  - Скомпилировать protobuf и обновить OpenAPI"
 	@echo "  make swagger-ui             - Запустить локальный Swagger UI на http://localhost:8088"
-	@echo "  make test                   - Запустить юнит-тесты всех микросервисов"
+	@echo "  make lint                   - Запустить go vet, avtolint (AST-инварианты) и golangci-lint"
+	@echo "  make check                  - Полная проверка: lint + build-services + test"
+	@echo "  make test                   - Запустить юнит-тесты всех микросервисов (-race)"
 	@echo "  make build-services         - Проверить компиляцию всех микросервисов"
 	@echo "  make new-service NAME=...   - Создать новый микросервис из шаблона"
 
@@ -65,6 +69,39 @@ proto-deps: ## Установить генераторы Protobuf, gRPC-Gateway,
 # Полная перегенерация
 proto-rebuild: proto-clean proto ## Полная перегенерация Protobuf с предварительной очисткой
 
+# Проверка синхронности db/migrations и internal/repository/migrations (Go embed rule)
+check-migrations: ## Проверить синхронизацию db/migrations и internal/repository/migrations
+	@for mod in $(GO_MODULES); do \
+		if [ -d "$$mod/db/migrations" ] && [ -d "$$mod/internal/repository/migrations" ]; then \
+			echo ">>> check-migrations: $$mod"; \
+			diff -ruN "$$mod/db/migrations" "$$mod/internal/repository/migrations" || exit 1; \
+		fi; \
+	done
+	@echo "All service migrations are synchronized!"
+
+# Кастомный AST-анализатор (avtolint) + стандартный go vet + миграции
+vet: check-migrations ## Прогнать стандартный go vet и архитектурный AST-анализатор avtolint по всем модулям
+	@echo "Building avtolint AST analyzer..."
+	@mkdir -p bin
+	cd tools/avtolint && go test ./... && go build -o ../../bin/avtolint .
+	@for mod in $(GO_MODULES); do \
+		echo ">>> go vet + avtolint: $$mod"; \
+		(cd $$mod && go vet -tags="sonic avx" ./... && go vet -vettool=../bin/avtolint -tags="sonic avx" ./...) || exit 1; \
+	done
+	@echo "All modules passed go vet and avtolint!"
+
+lint: vet ## Запустить avtolint, go vet и golangci-lint (если установлен) по всем модулям
+	@if command -v golangci-lint >/dev/null 2>&1; then \
+		for mod in $(GO_MODULES); do \
+			echo ">>> golangci-lint: $$mod"; \
+			(cd $$mod && golangci-lint run --config=../.golangci.yml ./...) || exit 1; \
+		done; \
+	else \
+		echo "⚠️  golangci-lint не найден в PATH (выполнены go vet и avtolint). Установите: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest"; \
+	fi
+
+check: lint build-services test ## Полная проверка бэкенда: lint + build-services + unit-тесты
+
 # Сборка всех сервисов (проверка компиляции)
 build-all: build-services ## Алиас для build-services
 
@@ -102,6 +139,7 @@ deps: ## Загрузить все Go-зависимости (go mod download в
 	cd messaging-service && go mod download
 	cd export-service && go mod download
 	cd template-service && go mod download
+	cd tools/avtolint && go mod download
 	cd gen && go mod download
 	cd pkg && go mod download
 	@echo "All dependencies downloaded"
@@ -116,15 +154,16 @@ start-dev: ## Запустить локально все микросервис�
 	@echo "All services started"
 
 # Запуск всех юнит-тестов во всех сервисах
-test: ## Запустить юнит-тесты всех микросервисов и библиотеки pkg
-	@echo "Running unit tests for all services..."
-	cd auth-service && go test ./...
-	cd parts-service && go test ./...
-	cd orders-service && go test ./...
-	cd messaging-service && go test ./...
-	cd export-service && go test ./...
-	cd template-service && go test ./...
-	cd pkg && go test ./...
+test: ## Запустить юнит-тесты всех микросервисов и библиотеки pkg (с -race)
+	@echo "Running unit tests (-race) for all services..."
+	cd auth-service && go test -race -tags="sonic avx" ./...
+	cd parts-service && go test -race -tags="sonic avx" ./...
+	cd orders-service && go test -race -tags="sonic avx" ./...
+	cd messaging-service && go test -race -tags="sonic avx" ./...
+	cd export-service && go test -race -tags="sonic avx" ./...
+	cd template-service && go test -race -tags="sonic avx" ./...
+	cd tools/avtolint && go test -race ./...
+	cd pkg && go test -race -tags="sonic avx" ./...
 	@echo "All unit tests passed!"
 
 # Генерация нового микросервиса из эталонного шаблона

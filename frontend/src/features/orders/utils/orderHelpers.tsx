@@ -7,6 +7,73 @@ import { Link } from 'react-router-dom';
 import { ExternalLink } from 'lucide-react';
 import type { Order } from '@/lib/types';
 
+function formatRuPlural(count: number, one: string, few: string, many: string): string {
+  const abs = Math.abs(count);
+  const rem100 = abs % 100;
+  const rem10 = abs % 10;
+  if (rem100 >= 11 && rem100 <= 19) {
+    return `${count} ${many}`;
+  }
+  switch (rem10) {
+    case 1:
+      return `${count} ${one}`;
+    case 2:
+    case 3:
+    case 4:
+      return `${count} ${few}`;
+    default:
+      return `${count} ${many}`;
+  }
+}
+
+export const formatOrderDateTime = (iso?: string | null, fallback = ''): string => {
+  if (!iso) return fallback;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return fallback;
+
+  return new Intl.DateTimeFormat('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+};
+
+export const formatOrderTimeAgo = (iso?: string | null, now = new Date()): string => {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+
+  const diffSeconds = Math.floor((now.getTime() - date.getTime()) / 1000);
+  if (diffSeconds < 60) {
+    return 'только что';
+  }
+
+  const diffMinutes = Math.floor(diffSeconds / 60);
+  if (diffMinutes < 60) {
+    return `${diffMinutes} мин. назад`;
+  }
+
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) {
+    return `${diffHours} ч. назад`;
+  }
+
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 30) {
+    return `${formatRuPlural(diffDays, 'день', 'дня', 'дней')} назад`;
+  }
+
+  const diffMonths = Math.floor(diffDays / 30);
+  if (diffMonths < 12) {
+    return `${formatRuPlural(diffMonths, 'месяц', 'месяца', 'месяцев')} назад`;
+  }
+
+  const diffYears = Math.floor(diffDays / 365);
+  return `${formatRuPlural(diffYears, 'год', 'года', 'лет')} назад`;
+};
+
 export const calcOrderTotal = (order: Order): number => {
   if (typeof order.total_amount === 'number' && order.total_amount >= 0) {
     return order.total_amount;

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -9,10 +11,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
+	"golang.org/x/sync/errgroup"
 
 	"avtoplaneta/pkg/httpserver"
 	"avtoplaneta/pkg/logger"
 	"avtoplaneta/pkg/redisclient"
+	"avtoplaneta/pkg/tracing"
 	"export-service/internal/config"
 	"export-service/internal/events"
 	"export-service/internal/grpc"
@@ -35,6 +40,17 @@ func main() {
 		Format:      logFmt,
 		ServiceName: "export-service",
 	})
+
+	tp, err := tracing.InitTracer("export-service")
+	if err != nil {
+		slog.Warn("Failed to init tracer for export-service", logger.Err(err))
+	} else {
+		defer func() {
+			if err := tp.Shutdown(context.Background()); err != nil {
+				slog.Warn("Error shutting down tracer provider", logger.Err(err))
+			}
+		}()
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -72,17 +88,12 @@ func main() {
 
 	// 5. Очередь асинхронных задач выгрузки
 	exportQueue := events.NewExportQueue(rdb, priceListSvc, cfg)
-	exportQueue.StartWorker(ctx)
 
 	// 6. Фоновые процессы: планировщик и слушатель изменений склада
 	readyChan := make(chan struct{})
 	if snapshotRepo.GetVersion() != "" {
 		close(readyChan)
 	}
-
-	go service.StartPriceListScheduler(ctx, priceListSvc, readyChan)
-	go events.StartCatalogEventListener(ctx, rdb, priceListSvc, readyChan)
-
 	// 7. HTTP-обработчик и роуты
 	h := handler.NewHandler(priceListSvc, exportQueue, cfg)
 	if rdb != nil {
@@ -92,12 +103,30 @@ func main() {
 	}
 
 	router := gin.Default()
+	router.Use(otelgin.Middleware("export-service"))
 	handler.SetupRoutes(router, h)
 
-	// 8. Запуск сервера с поддержкой graceful shutdown и TLS через avtoplaneta/pkg/httpserver
-	slog.Info("Запуск export-service", slog.String("port", cfg.Port))
-	if err := httpserver.Run(ctx, cfg.Port, router); err != nil {
-		slog.Error("Ошибка работы HTTP-сервера", logger.Err(err))
+	// 8. Запуск воркеров и HTTP-сервера через errgroup с graceful shutdown
+	g, gCtx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		if err := exportQueue.StartWorker(gCtx); err != nil && !errors.Is(err, context.Canceled) {
+			return fmt.Errorf("export worker failed: %w", err)
+		}
+		return nil
+	})
+	g.Go(func() error {
+		return service.StartPriceListScheduler(gCtx, priceListSvc, readyChan)
+	})
+	g.Go(func() error {
+		return events.StartCatalogEventListener(gCtx, rdb, priceListSvc, readyChan)
+	})
+	g.Go(func() error {
+		slog.Info("Запуск export-service", slog.String("port", cfg.Port))
+		return httpserver.Run(gCtx, cfg.Port, router)
+	})
+
+	if err := g.Wait(); err != nil && !errors.Is(err, context.Canceled) {
+		slog.Error("Ошибка работы export-service", logger.Err(err))
 		os.Exit(1)
 	}
 }

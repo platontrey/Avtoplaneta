@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -49,22 +50,25 @@ func TestPartToESPart(t *testing.T) {
 }
 
 func TestBulkIndexParts_NilClient(t *testing.T) {
-	oldClient := esClient
-	esClient = nil
-	defer func() { esClient = oldClient }()
+	var nilClient *Client
 
-	err := BulkIndexParts(context.Background(), []domain.Part{{PartCore: domain.PartCore{ID: 1, Name: "Test"}}})
+	err := nilClient.BulkIndexParts(context.Background(), []domain.Part{{PartCore: domain.PartCore{ID: 1, Name: "Test"}}})
 	assert.NoError(t, err)
 
-	err = RefreshPartsIndex(context.Background())
+	err = nilClient.RefreshPartsIndex(context.Background())
+	assert.NoError(t, err)
+
+	emptyClient := NewClientFromES(nil)
+	err = emptyClient.BulkIndexParts(context.Background(), []domain.Part{{PartCore: domain.PartCore{ID: 1, Name: "Test"}}})
 	assert.NoError(t, err)
 }
 
 func TestBulkIndexParts_Empty(t *testing.T) {
-	err := BulkIndexParts(context.Background(), nil)
+	client := NewClientFromES(nil)
+	err := client.BulkIndexParts(context.Background(), nil)
 	assert.NoError(t, err)
 
-	err = BulkIndexParts(context.Background(), []domain.Part{})
+	err = client.BulkIndexParts(context.Background(), []domain.Part{})
 	assert.NoError(t, err)
 }
 
@@ -94,21 +98,19 @@ func TestBulkIndexParts_MockServer(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	client, err := elasticsearch.NewClient(elasticsearch.Config{
+	es, err := elasticsearch.NewClient(elasticsearch.Config{
 		Addresses: []string{ts.URL},
 	})
 	require.NoError(t, err)
 
-	oldClient := esClient
-	esClient = client
-	defer func() { esClient = oldClient }()
+	searchClient := NewClientFromES(es)
 
 	parts := []domain.Part{
 		{PartCore: domain.PartCore{ID: 101, Name: "Фара левая", Price: 5000}},
 		{PartCore: domain.PartCore{ID: 102, Name: "Фара правая", Price: 5200}},
 	}
 
-	err = BulkIndexParts(context.Background(), parts)
+	err = searchClient.BulkIndexParts(context.Background(), parts)
 	assert.NoError(t, err)
 	assert.True(t, bulkCalled, "Bulk API must be invoked")
 	assert.True(t, refreshCalled, "IndicesRefresh must be invoked after bulk indexing")
@@ -117,4 +119,50 @@ func TestBulkIndexParts_MockServer(t *testing.T) {
 	assert.Contains(t, receivedBody, `"name":"Фара левая"`)
 	assert.Contains(t, receivedBody, `{"index":{"_index":"parts","_id":"102"}}`)
 	assert.Contains(t, receivedBody, `"name":"Фара правая"`)
+}
+
+func TestSearchParts_UsesDeterministicSortAndSearchAfter(t *testing.T) {
+	var receivedQuery map[string]interface{}
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-elastic-product", "Elasticsearch")
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/_search") {
+			dec := json.NewDecoder(r.Body)
+			dec.UseNumber()
+			_ = dec.Decode(&receivedQuery)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{
+				"hits": {
+					"total": {"value": 42},
+					"hits": [
+						{
+							"_source": {"id": 9007199254740993, "name": "Бампер", "quantity": 1},
+							"sort": [12.5, 9007199254740993]
+						}
+					]
+				}
+			}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+
+	es, err := elasticsearch.NewClient(elasticsearch.Config{Addresses: []string{ts.URL}})
+	require.NoError(t, err)
+
+	client := NewClientFromES(es)
+	searchAfter := []any{json.Number("15.25"), json.Number("9007199254740999")}
+	hits, total, err := client.SearchParts(context.Background(), map[string]interface{}{"match_all": map[string]interface{}{}}, searchAfter, 21)
+	require.NoError(t, err)
+	require.Equal(t, int64(42), total)
+	require.Len(t, hits, 1)
+	assert.Equal(t, int64(9007199254740993), hits[0].Part.ID)
+	assert.Equal(t, []any{json.Number("12.5"), json.Number("9007199254740993")}, hits[0].Sort)
+
+	_, hasFrom := receivedQuery["from"]
+	assert.False(t, hasFrom, "ES query must use search_after instead of from")
+	assert.Equal(t, searchAfter, receivedQuery["search_after"])
+	assert.NotNil(t, receivedQuery["sort"])
 }

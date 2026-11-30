@@ -73,8 +73,8 @@ func TestGenerateXMLPriceListSkipsPartsWithoutPhotos(t *testing.T) {
 	}
 }
 
-// Запчасти, у которых количество меньше 1 (quantity < 1), не должны передаваться
-func TestGenerateXMLPriceListSkipsQuantityLessThanOne(t *testing.T) {
+// Запчасти с quantity == 0 должны включаться в выгрузку (инвариант склада), а списанные (quantity < 0) — исключаться
+func TestGenerateXMLPriceListIncludesZeroAndSkipsNegativeQuantity(t *testing.T) {
 	parts := []domain.Part{
 		{Name: "В наличии (1 шт)", Status: true, Quantity: 1, Photos: []string{"/1.jpg"}},
 		{Name: "В наличии (5 шт)", Status: true, Quantity: 5, Photos: []string{"/5.jpg"}},
@@ -88,11 +88,16 @@ func TestGenerateXMLPriceListSkipsQuantityLessThanOne(t *testing.T) {
 	}
 
 	offers := parse(t, data)
-	if len(offers.Offers) != 2 {
-		t.Fatalf("ожидалось 2 предложения (с quantity >= 1), получено %d", len(offers.Offers))
+	if len(offers.Offers) != 3 {
+		t.Fatalf("ожидалось 3 предложения (с quantity >= 0), получено %d", len(offers.Offers))
 	}
-	if offers.Offers[0].Name != "В наличии (1 шт)" || offers.Offers[1].Name != "В наличии (5 шт)" {
+	if offers.Offers[0].Name != "В наличии (1 шт)" ||
+		offers.Offers[1].Name != "В наличии (5 шт)" ||
+		offers.Offers[2].Name != "Нулевой остаток (0 шт)" {
 		t.Errorf("неверный состав офферов: %+v", offers.Offers)
+	}
+	if !offers.Offers[2].Available {
+		t.Errorf("ожидалось available=\"true\" для позиции с quantity == 0")
 	}
 }
 
@@ -493,7 +498,7 @@ func TestGenerateSampleXMLFile(t *testing.T) {
 		},
 		{
 			Name:           "Акт дефектовки: Бампер передний (трещина снизу)",
-			Quantity:       0, // quantity = 0 не должно попасть в XML
+			Quantity:       0, // quantity = 0 должно попасть в XML по инварианту склада (дефектная ведомость)
 			Description:    "Дефектная позиция: трещина 5 см на нижней губе под пайку. Крепления целые.",
 			Price:          7000,
 			Salesman:       "Автопланета Томск",
@@ -523,9 +528,9 @@ func TestGenerateSampleXMLFile(t *testing.T) {
 	}
 
 	offers := parse(t, data)
-	// Третья позиция (quantity = 0) отфильтрована, должно быть ровно 2 позиции
-	if len(offers.Offers) != 2 {
-		t.Fatalf("Ожидалось 2 позиции (quantity >= 1), получено %d", len(offers.Offers))
+	// Все 3 позиции (включая quantity = 0) должны попасть в XML
+	if len(offers.Offers) != 3 {
+		t.Fatalf("Ожидалось 3 позиции (quantity >= 0), получено %d", len(offers.Offers))
 	}
 	if len(offers.Offers[0].Pictures) != 2 {
 		t.Fatalf("Ожидалось 2 фото у первой детали, получено %d", len(offers.Offers[0].Pictures))

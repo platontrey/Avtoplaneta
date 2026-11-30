@@ -16,17 +16,23 @@ import type { AdminUser, ActivityFilters, UserActivityResourceType } from '../ty
 interface UserActivityLogsCardProps {
   logs: UserActivityLog[];
   loading: boolean;
+  loadingMore?: boolean;
+  hasMore?: boolean;
   users: AdminUser[];
   onApplyFilters: (filters: ActivityFilters) => Promise<void>;
   onClearFilters: () => void;
+  onLoadMore?: () => void;
 }
 
 export const UserActivityLogsCard: React.FC<UserActivityLogsCardProps> = ({
   logs,
   loading,
+  loadingMore = false,
+  hasMore = false,
   users,
   onApplyFilters,
   onClearFilters,
+  onLoadMore,
 }) => {
   const [selectedUser, setSelectedUser] = useState<string>('');
   const [selectedAction, setSelectedAction] = useState<string>('');
@@ -178,40 +184,49 @@ export const UserActivityLogsCard: React.FC<UserActivityLogsCardProps> = ({
         {loading ? (
           <p className="text-center py-4">Загрузка логов активности...</p>
         ) : logs.length > 0 ? (
-          <div className="space-y-3 max-h-96 overflow-y-auto">
-            {logs.map((log) => (
-              <div key={log.id} className="flex items-start space-x-3 p-3 border rounded-lg bg-card">
-                <div className="flex-1">
-                  <div className="flex items-center space-x-2 mb-1">
-                    <span
-                      className={`px-2 py-1 text-xs rounded-full ${
-                        log.action === 'login'
-                          ? 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300'
-                          : log.action === 'logout'
-                          ? 'bg-muted text-muted-foreground'
-                          : log.action.includes('create')
-                          ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
-                          : log.action.includes('update')
-                          ? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-950 dark:text-yellow-300'
-                          : log.action.includes('delete')
-                          ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300'
-                          : 'bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300'
-                      }`}
-                    >
-                      {log.action.replace('_', ' ').toUpperCase()}
-                    </span>
-                    <span className="text-sm font-medium">{log.user_name}</span>
-                    <span className="text-xs text-muted-foreground">({log.user_email})</span>
-                  </div>
-                  <p className="text-sm text-foreground/90 mb-1">{log.details}</p>
-                  <div className="flex items-center space-x-4 text-xs text-muted-foreground">
-                    <span>Тип: {log.resource_type}</span>
-                    {log.resource_id && <span>ID: {log.resource_id}</span>}
-                    <span>{new Date(log.created_at).toLocaleString()}</span>
+          <div className="space-y-3">
+            <div className="space-y-3 max-h-96 overflow-y-auto">
+              {logs.map((log) => (
+                <div key={log.id} className="flex items-start space-x-3 p-3 border rounded-lg bg-card">
+                  <div className="flex-1">
+                    <div className="flex items-center space-x-2 mb-1">
+                      <span
+                        className={`px-2 py-1 text-xs rounded-full ${
+                          log.action === 'login'
+                            ? 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300'
+                            : log.action === 'logout'
+                            ? 'bg-muted text-muted-foreground'
+                            : log.action.includes('create')
+                            ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                            : log.action.includes('update')
+                            ? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-950 dark:text-yellow-300'
+                            : log.action.includes('delete')
+                            ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300'
+                            : 'bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300'
+                        }`}
+                      >
+                        {log.action.replace('_', ' ').toUpperCase()}
+                      </span>
+                      <span className="text-sm font-medium">{log.user_name}</span>
+                      <span className="text-xs text-muted-foreground">({log.user_email})</span>
+                    </div>
+                    <p className="text-sm text-foreground/90 mb-1">{log.details}</p>
+                    <div className="flex items-center space-x-4 text-xs text-muted-foreground">
+                      <span>Тип: {log.resource_type}</span>
+                      {log.resource_id && <span>ID: {log.resource_id}</span>}
+                      <span>{new Date(log.created_at).toLocaleString()}</span>
+                    </div>
                   </div>
                 </div>
+              ))}
+            </div>
+            {hasMore && onLoadMore && (
+              <div className="flex justify-center pt-2">
+                <Button variant="outline" size="sm" onClick={onLoadMore} disabled={loadingMore}>
+                  {loadingMore ? 'Загрузка...' : 'Загрузить ещё'}
+                </Button>
               </div>
-            ))}
+            )}
           </div>
         ) : (
           <p className="text-center py-8 text-gray-500">Логи активности недоступны</p>

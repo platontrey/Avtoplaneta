@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Edit, Trash2, CheckCircle2, MessageSquare, Truck } from 'lucide-react';
 import type { Order } from '@/lib/types';
 import { SOURCE_LABELS, PAYMENT_OPTIONS, WAREHOUSE_OPTIONS, DELIVERY_OPTIONS, normalizeWarehouseStatus } from '../constants';
-import { calcOrderTotal, renderOrderParts } from '../utils/orderHelpers';
+import { calcOrderTotal, formatOrderDateTime, formatOrderTimeAgo, renderOrderParts } from '../utils/orderHelpers';
 
 interface OrdersTableProps {
   orders: Order[];
@@ -61,17 +61,19 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
         <TableBody>
           {orders.map((order) => {
             const total = calcOrderTotal(order);
+            const dateLabel = formatOrderDateTime(
+              isCompleted && order.completed_at ? order.completed_at : order.created_at
+            );
+            const timeAgoLabel = !isCompleted ? formatOrderTimeAgo(order.created_at) : '';
             return (
               <TableRow key={order.id}>
                 <TableCell className="align-top">
                   <div className="font-bold">#{order.id}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {isCompleted && order.completed_at_formatted
-                      ? order.completed_at_formatted
-                      : order.created_at_formatted}
-                  </div>
-                  {!isCompleted && (
-                    <div className="text-[11px] text-muted-foreground">{order.time_ago}</div>
+                  {dateLabel && (
+                    <div className="text-xs text-muted-foreground">{dateLabel}</div>
+                  )}
+                  {timeAgoLabel && (
+                    <div className="text-[11px] text-muted-foreground">{timeAgoLabel}</div>
                   )}
                 </TableCell>
 

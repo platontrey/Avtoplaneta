@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { Order } from '@/lib/types';
 import { DELIVERY_OPTIONS, getWarehouseStatusLabel } from '../constants';
+import { formatOrderDateTime } from '../utils/orderHelpers';
 
 interface WarehouseOrdersViewProps {
   orders: Order[];
@@ -81,6 +82,7 @@ export const WarehouseOrdersView: React.FC<WarehouseOrdersViewProps> = ({
   const handlePrintAssemblySheet = (order: Order) => {
     const printWindow = window.open('', '_blank', 'width=800,height=700');
     if (!printWindow) return;
+    const formattedDate = formatOrderDateTime(order.created_at, 'Сегодня');
 
     const itemsHtml = (order.items && order.items.length > 0 ? order.items : [
       {
@@ -135,7 +137,7 @@ export const WarehouseOrdersView: React.FC<WarehouseOrdersViewProps> = ({
             <div>
               <h1 style="margin: 0 0 5px 0; font-size: 24px;">СБОРОЧНЫЙ ЛИСТ СКЛАДА</h1>
               <div style="font-size: 16px; font-weight: bold;">Заказ № ${order.order_number || order.id} (ID: ${order.id})</div>
-              <div style="font-size: 12px; color: #666; margin-top: 4px;">Дата: ${order.created_at_formatted || 'Сегодня'}</div>
+              <div style="font-size: 12px; color: #666; margin-top: 4px;">Дата: ${formattedDate}</div>
             </div>
             <div style="text-align: right;">
               <span class="badge">Avtoplaneta WMS</span>
@@ -282,7 +284,7 @@ export const WarehouseOrdersView: React.FC<WarehouseOrdersViewProps> = ({
                           Заказ №{order.order_number || order.id}
                         </span>
                         <Badge variant="outline" className="text-xs">
-                          {order.created_at_formatted || 'Сегодня'}
+                          {formatOrderDateTime(order.created_at, 'Сегодня')}
                         </Badge>
                       </div>
                       <div className="text-xs text-muted-foreground flex items-center gap-2 mt-1">

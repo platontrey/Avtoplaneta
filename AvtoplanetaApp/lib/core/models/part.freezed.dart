@@ -412,7 +412,7 @@ as bool,
 /// @nodoc
 mixin _$InventoryResponse {
 
- List<Part> get parts; int get total; int get page; int get limit; bool get isOffline;
+ List<Part> get parts; int get total; int get limit; String get nextCursor; bool get hasMore; bool get isOffline;
 /// Create a copy of InventoryResponse
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -423,16 +423,16 @@ $InventoryResponseCopyWith<InventoryResponse> get copyWith => _$InventoryRespons
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is InventoryResponse&&const DeepCollectionEquality().equals(other.parts, parts)&&(identical(other.total, total) || other.total == total)&&(identical(other.page, page) || other.page == page)&&(identical(other.limit, limit) || other.limit == limit)&&(identical(other.isOffline, isOffline) || other.isOffline == isOffline));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is InventoryResponse&&const DeepCollectionEquality().equals(other.parts, parts)&&(identical(other.total, total) || other.total == total)&&(identical(other.limit, limit) || other.limit == limit)&&(identical(other.nextCursor, nextCursor) || other.nextCursor == nextCursor)&&(identical(other.hasMore, hasMore) || other.hasMore == hasMore)&&(identical(other.isOffline, isOffline) || other.isOffline == isOffline));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(parts),total,page,limit,isOffline);
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(parts),total,limit,nextCursor,hasMore,isOffline);
 
 @override
 String toString() {
-  return 'InventoryResponse(parts: $parts, total: $total, page: $page, limit: $limit, isOffline: $isOffline)';
+  return 'InventoryResponse(parts: $parts, total: $total, limit: $limit, nextCursor: $nextCursor, hasMore: $hasMore, isOffline: $isOffline)';
 }
 
 
@@ -443,7 +443,7 @@ abstract mixin class $InventoryResponseCopyWith<$Res>  {
   factory $InventoryResponseCopyWith(InventoryResponse value, $Res Function(InventoryResponse) _then) = _$InventoryResponseCopyWithImpl;
 @useResult
 $Res call({
- List<Part> parts, int total, int page, int limit, bool isOffline
+ List<Part> parts, int total, int limit, String nextCursor, bool hasMore, bool isOffline
 });
 
 
@@ -460,13 +460,14 @@ class _$InventoryResponseCopyWithImpl<$Res>
 
 /// Create a copy of InventoryResponse
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? parts = null,Object? total = null,Object? page = null,Object? limit = null,Object? isOffline = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? parts = null,Object? total = null,Object? limit = null,Object? nextCursor = null,Object? hasMore = null,Object? isOffline = null,}) {
   return _then(_self.copyWith(
 parts: null == parts ? _self.parts : parts // ignore: cast_nullable_to_non_nullable
 as List<Part>,total: null == total ? _self.total : total // ignore: cast_nullable_to_non_nullable
-as int,page: null == page ? _self.page : page // ignore: cast_nullable_to_non_nullable
 as int,limit: null == limit ? _self.limit : limit // ignore: cast_nullable_to_non_nullable
-as int,isOffline: null == isOffline ? _self.isOffline : isOffline // ignore: cast_nullable_to_non_nullable
+as int,nextCursor: null == nextCursor ? _self.nextCursor : nextCursor // ignore: cast_nullable_to_non_nullable
+as String,hasMore: null == hasMore ? _self.hasMore : hasMore // ignore: cast_nullable_to_non_nullable
+as bool,isOffline: null == isOffline ? _self.isOffline : isOffline // ignore: cast_nullable_to_non_nullable
 as bool,
   ));
 }
@@ -552,10 +553,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( List<Part> parts,  int total,  int page,  int limit,  bool isOffline)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( List<Part> parts,  int total,  int limit,  String nextCursor,  bool hasMore,  bool isOffline)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _InventoryResponse() when $default != null:
-return $default(_that.parts,_that.total,_that.page,_that.limit,_that.isOffline);case _:
+return $default(_that.parts,_that.total,_that.limit,_that.nextCursor,_that.hasMore,_that.isOffline);case _:
   return orElse();
 
 }
@@ -573,10 +574,10 @@ return $default(_that.parts,_that.total,_that.page,_that.limit,_that.isOffline);
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( List<Part> parts,  int total,  int page,  int limit,  bool isOffline)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( List<Part> parts,  int total,  int limit,  String nextCursor,  bool hasMore,  bool isOffline)  $default,) {final _that = this;
 switch (_that) {
 case _InventoryResponse():
-return $default(_that.parts,_that.total,_that.page,_that.limit,_that.isOffline);case _:
+return $default(_that.parts,_that.total,_that.limit,_that.nextCursor,_that.hasMore,_that.isOffline);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -593,10 +594,10 @@ return $default(_that.parts,_that.total,_that.page,_that.limit,_that.isOffline);
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( List<Part> parts,  int total,  int page,  int limit,  bool isOffline)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( List<Part> parts,  int total,  int limit,  String nextCursor,  bool hasMore,  bool isOffline)?  $default,) {final _that = this;
 switch (_that) {
 case _InventoryResponse() when $default != null:
-return $default(_that.parts,_that.total,_that.page,_that.limit,_that.isOffline);case _:
+return $default(_that.parts,_that.total,_that.limit,_that.nextCursor,_that.hasMore,_that.isOffline);case _:
   return null;
 
 }
@@ -608,7 +609,7 @@ return $default(_that.parts,_that.total,_that.page,_that.limit,_that.isOffline);
 
 
 class _InventoryResponse implements InventoryResponse {
-  const _InventoryResponse({final  List<Part> parts = const [], this.total = 0, this.page = 1, this.limit = 20, this.isOffline = false}): _parts = parts;
+  const _InventoryResponse({final  List<Part> parts = const [], this.total = 0, this.limit = 20, this.nextCursor = '', this.hasMore = false, this.isOffline = false}): _parts = parts;
   
 
  final  List<Part> _parts;
@@ -619,8 +620,9 @@ class _InventoryResponse implements InventoryResponse {
 }
 
 @override@JsonKey() final  int total;
-@override@JsonKey() final  int page;
 @override@JsonKey() final  int limit;
+@override@JsonKey() final  String nextCursor;
+@override@JsonKey() final  bool hasMore;
 @override@JsonKey() final  bool isOffline;
 
 /// Create a copy of InventoryResponse
@@ -633,16 +635,16 @@ _$InventoryResponseCopyWith<_InventoryResponse> get copyWith => __$InventoryResp
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _InventoryResponse&&const DeepCollectionEquality().equals(other._parts, _parts)&&(identical(other.total, total) || other.total == total)&&(identical(other.page, page) || other.page == page)&&(identical(other.limit, limit) || other.limit == limit)&&(identical(other.isOffline, isOffline) || other.isOffline == isOffline));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _InventoryResponse&&const DeepCollectionEquality().equals(other._parts, _parts)&&(identical(other.total, total) || other.total == total)&&(identical(other.limit, limit) || other.limit == limit)&&(identical(other.nextCursor, nextCursor) || other.nextCursor == nextCursor)&&(identical(other.hasMore, hasMore) || other.hasMore == hasMore)&&(identical(other.isOffline, isOffline) || other.isOffline == isOffline));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_parts),total,page,limit,isOffline);
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_parts),total,limit,nextCursor,hasMore,isOffline);
 
 @override
 String toString() {
-  return 'InventoryResponse(parts: $parts, total: $total, page: $page, limit: $limit, isOffline: $isOffline)';
+  return 'InventoryResponse(parts: $parts, total: $total, limit: $limit, nextCursor: $nextCursor, hasMore: $hasMore, isOffline: $isOffline)';
 }
 
 
@@ -653,7 +655,7 @@ abstract mixin class _$InventoryResponseCopyWith<$Res> implements $InventoryResp
   factory _$InventoryResponseCopyWith(_InventoryResponse value, $Res Function(_InventoryResponse) _then) = __$InventoryResponseCopyWithImpl;
 @override @useResult
 $Res call({
- List<Part> parts, int total, int page, int limit, bool isOffline
+ List<Part> parts, int total, int limit, String nextCursor, bool hasMore, bool isOffline
 });
 
 
@@ -670,13 +672,14 @@ class __$InventoryResponseCopyWithImpl<$Res>
 
 /// Create a copy of InventoryResponse
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? parts = null,Object? total = null,Object? page = null,Object? limit = null,Object? isOffline = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? parts = null,Object? total = null,Object? limit = null,Object? nextCursor = null,Object? hasMore = null,Object? isOffline = null,}) {
   return _then(_InventoryResponse(
 parts: null == parts ? _self._parts : parts // ignore: cast_nullable_to_non_nullable
 as List<Part>,total: null == total ? _self.total : total // ignore: cast_nullable_to_non_nullable
-as int,page: null == page ? _self.page : page // ignore: cast_nullable_to_non_nullable
 as int,limit: null == limit ? _self.limit : limit // ignore: cast_nullable_to_non_nullable
-as int,isOffline: null == isOffline ? _self.isOffline : isOffline // ignore: cast_nullable_to_non_nullable
+as int,nextCursor: null == nextCursor ? _self.nextCursor : nextCursor // ignore: cast_nullable_to_non_nullable
+as String,hasMore: null == hasMore ? _self.hasMore : hasMore // ignore: cast_nullable_to_non_nullable
+as bool,isOffline: null == isOffline ? _self.isOffline : isOffline // ignore: cast_nullable_to_non_nullable
 as bool,
   ));
 }

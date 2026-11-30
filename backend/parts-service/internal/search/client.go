@@ -1,12 +1,12 @@
 package search
 
 import (
-	"errors"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 
 	"github.com/elastic/go-elasticsearch/v8"
 	"github.com/elastic/go-elasticsearch/v8/esapi"
@@ -30,48 +30,66 @@ func init() {
 	prometheus.MustRegister(esErrorsTotal)
 }
 
-var esClient *elasticsearch.Client
+// Client инкапсулирует подключение к Elasticsearch и реализует ElasticsearchClient.
+type Client struct {
+	es *elasticsearch.Client
+}
 
-// InitElasticsearch initializes the Elasticsearch client
-func InitElasticsearch(url string) error {
+// NewClientFromES оборачивает готовый *elasticsearch.Client (удобно для тестов).
+func NewClientFromES(es *elasticsearch.Client) *Client {
+	return &Client{es: es}
+}
+
+// NewClient инициализирует подключение к Elasticsearch и гарантирует наличие индекса parts.
+func NewClient(ctx context.Context, url string) (*Client, error) {
 	cfg := elasticsearch.Config{
 		Addresses: []string{url},
 	}
 
-	client, err := elasticsearch.NewClient(cfg)
+	es, err := elasticsearch.NewClient(cfg)
 	if err != nil {
 		RecordESError()
-		return fmt.Errorf("error creating the client: %w", err)
+		return nil, fmt.Errorf("error creating the client: %w", err)
 	}
 
-	res, err := client.Info()
+	res, err := es.Info(es.Info.WithContext(ctx))
 	if err != nil {
 		RecordESError()
-		return fmt.Errorf("error getting response: %w", err)
+		return nil, fmt.Errorf("error getting response: %w", err)
 	}
 	defer res.Body.Close()
 
 	if res.IsError() {
 		RecordESError()
-		return fmt.Errorf("error response: %s", res.String())
+		return nil, fmt.Errorf("error response: %s", res.String())
 	}
 
-	esClient = client
-	log.Println("Elasticsearch client initialized successfully")
+	client := &Client{es: es}
+	slog.InfoContext(ctx, "Elasticsearch client initialized successfully")
 
-	return CreatePartsIndex()
+	if err := client.EnsurePartsIndex(ctx); err != nil {
+		return nil, err
+	}
+
+	return client, nil
 }
 
-// SearchParts выполняет поиск запчастей по запросу
-func SearchParts(query map[string]interface{}, from, size int) ([]ElasticsearchPart, int64, error) {
-	if esClient == nil {
+// SearchParts выполняет поиск запчастей по запросу с детерминированной сортировкой и search_after.
+func (c *Client) SearchParts(ctx context.Context, query map[string]interface{}, searchAfter []any, size int) ([]SearchHit, int64, error) {
+	if c == nil || c.es == nil {
 		return nil, 0, errors.New("elasticsearch client is not initialized")
 	}
 
 	queryBody := map[string]interface{}{
 		"query": query,
-		"from":  from,
 		"size":  size,
+		"sort": []map[string]interface{}{
+			{"_score": map[string]string{"order": "desc"}},
+			{"id": map[string]string{"order": "desc"}},
+		},
+	}
+	if len(searchAfter) > 0 {
+		queryBody["search_after"] = searchAfter
 	}
 
 	var buf bytes.Buffer
@@ -85,7 +103,7 @@ func SearchParts(query map[string]interface{}, from, size int) ([]ElasticsearchP
 		Body:  &buf,
 	}
 
-	res, err := req.Do(context.Background(), esClient)
+	res, err := req.Do(ctx, c.es)
 	if err != nil {
 		RecordESError()
 		return nil, 0, fmt.Errorf("error performing search: %w", err)
@@ -98,29 +116,36 @@ func SearchParts(query map[string]interface{}, from, size int) ([]ElasticsearchP
 	}
 
 	var result map[string]interface{}
-	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
+	dec := json.NewDecoder(res.Body)
+	dec.UseNumber()
+	if err := dec.Decode(&result); err != nil {
 		RecordESError()
 		return nil, 0, fmt.Errorf("error parsing search response: %w", err)
 	}
 
 	hitsMap, ok := result["hits"].(map[string]interface{})
 	if !ok {
-		return []ElasticsearchPart{}, 0, nil
+		return []SearchHit{}, 0, nil
 	}
 
 	var total int64
 	if totalMap, ok := hitsMap["total"].(map[string]interface{}); ok {
-		if val, ok := totalMap["value"].(float64); ok {
-			total = int64(val)
+		switch v := totalMap["value"].(type) {
+		case json.Number:
+			if parsed, err := v.Int64(); err == nil {
+				total = parsed
+			}
+		case float64:
+			total = int64(v)
 		}
 	}
 
 	hitsList, ok := hitsMap["hits"].([]interface{})
 	if !ok {
-		return []ElasticsearchPart{}, total, nil
+		return []SearchHit{}, total, nil
 	}
 
-	parts := make([]ElasticsearchPart, 0, len(hitsList))
+	hits := make([]SearchHit, 0, len(hitsList))
 	for _, hit := range hitsList {
 		hitMap, ok := hit.(map[string]interface{})
 		if !ok {
@@ -142,8 +167,12 @@ func SearchParts(query map[string]interface{}, from, size int) ([]ElasticsearchP
 			continue
 		}
 
-		parts = append(parts, part)
+		sortVals, _ := hitMap["sort"].([]interface{})
+		hits = append(hits, SearchHit{
+			Part: part,
+			Sort: sortVals,
+		})
 	}
 
-	return parts, total, nil
+	return hits, total, nil
 }

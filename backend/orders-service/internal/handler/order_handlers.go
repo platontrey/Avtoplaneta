@@ -78,7 +78,7 @@ func (h *Handler) GetCompletedOrdersHandler(c *gin.Context) {
 // CreateOrderHandler создает новый заказ (или проводит быструю продажу)
 func (h *Handler) CreateOrderHandler(c *gin.Context) {
 	ctx := c.Request.Context()
-	var req domain.CreateOrderRequest
+	var req CreateOrderRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request data"})
 		return
@@ -95,7 +95,34 @@ func (h *Handler) CreateOrderHandler(c *gin.Context) {
 		return
 	}
 
-	order, err := h.ordersService.CreateOrder(ctx, req, user.ID, user.Name)
+	items := make([]domain.CreateOrderItemInput, len(req.Items))
+	for i, it := range req.Items {
+		items[i] = domain.CreateOrderItemInput{
+			PartID:   it.PartID,
+			Quantity: it.Quantity,
+			Price:    it.Price,
+		}
+	}
+
+	input := domain.CreateOrderInput{
+		CustomerID:       req.CustomerID,
+		OrderNumber:      req.OrderNumber,
+		Source:           req.Source,
+		Part:             req.Part,
+		PartID:           req.PartID,
+		BuyerNumber:      req.BuyerNumber,
+		PaymentStatus:    req.PaymentStatus,
+		WarehouseStatus:  req.WarehouseStatus,
+		DeliveryMethod:   req.DeliveryMethod,
+		TransportCompany: req.TransportCompany,
+		TrackingNumber:   req.TrackingNumber,
+		Notes:            req.Notes,
+		Discount:         req.Discount,
+		QuickSale:        req.QuickSale,
+		Items:            items,
+	}
+
+	order, err := h.ordersService.CreateOrder(ctx, input, user.ID, user.Name)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to create order",
 			slog.Int64("user_id", user.ID),
@@ -110,8 +137,7 @@ func (h *Handler) CreateOrderHandler(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		} else {
 			c.JSON(http.StatusInternalServerError, gin.H{
-				"error":   "Failed to create order",
-				"details": err.Error(),
+				"error": "Failed to create order",
 			})
 		}
 		return
@@ -165,7 +191,7 @@ func (h *Handler) UpdateOrderDetailsHandler(c *gin.Context) {
 		return
 	}
 
-	var req domain.UpdateOrderDetailsRequest
+	var req UpdateOrderDetailsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request data"})
 		return
@@ -178,7 +204,21 @@ func (h *Handler) UpdateOrderDetailsHandler(c *gin.Context) {
 		req.Discount = nil
 	}
 
-	updated, err := h.ordersService.UpdateOrderDetails(ctx, orderID, req)
+	input := domain.UpdateOrderDetailsInput{
+		BuyerNumber:      req.BuyerNumber,
+		OrderNumber:      req.OrderNumber,
+		Source:           req.Source,
+		Status:           req.Status,
+		PaymentStatus:    req.PaymentStatus,
+		WarehouseStatus:  req.WarehouseStatus,
+		DeliveryMethod:   req.DeliveryMethod,
+		TransportCompany: req.TransportCompany,
+		TrackingNumber:   req.TrackingNumber,
+		Notes:            req.Notes,
+		Discount:         req.Discount,
+	}
+
+	updated, err := h.ordersService.UpdateOrderDetails(ctx, orderID, input)
 	if err != nil {
 		if domain.IsNotFoundError(err) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
@@ -234,7 +274,7 @@ func (h *Handler) DeleteOrderHandler(c *gin.Context) {
 	}
 
 	user, ok := authcontext.FromRequest(c.Request)
-	if ok && user.Role != "" && user.Role != "admin" {
+	if !ok || !user.IsAdmin() {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Только администратор может удалять заказы"})
 		return
 	}
@@ -269,13 +309,19 @@ func (h *Handler) AddOrderItemHandler(c *gin.Context) {
 		return
 	}
 
-	var req domain.AddOrderItemRequest
+	var req AddOrderItemRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request data"})
 		return
 	}
 
-	if err := h.ordersService.AddOrderItem(ctx, orderID, req); err != nil {
+	input := domain.AddOrderItemInput{
+		PartID:   req.PartID,
+		Quantity: req.Quantity,
+		Price:    req.Price,
+	}
+
+	if err := h.ordersService.AddOrderItem(ctx, orderID, input); err != nil {
 		slog.ErrorContext(ctx, "Failed to add item to order",
 			slog.Int64("order_id", orderID),
 			slog.Int64("part_id", req.PartID),
@@ -289,8 +335,7 @@ func (h *Handler) AddOrderItemHandler(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		} else {
 			c.JSON(http.StatusInternalServerError, gin.H{
-				"error":   "Failed to add item to order",
-				"details": err.Error(),
+				"error": "Failed to add item to order",
 			})
 		}
 		return
@@ -319,13 +364,18 @@ func (h *Handler) UpdateOrderItemHandler(c *gin.Context) {
 		return
 	}
 
-	var req domain.UpdateOrderItemRequest
+	var req UpdateOrderItemRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request data"})
 		return
 	}
 
-	if err := h.ordersService.UpdateOrderItem(ctx, orderID, itemID, req); err != nil {
+	input := domain.UpdateOrderItemInput{
+		Quantity: req.Quantity,
+		Price:    req.Price,
+	}
+
+	if err := h.ordersService.UpdateOrderItem(ctx, orderID, itemID, input); err != nil {
 		if domain.IsNotFoundError(err) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		} else if domain.IsValidationError(err) {

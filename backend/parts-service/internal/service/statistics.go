@@ -12,27 +12,38 @@ import (
 )
 
 // GetStatistics получает статистику с кэшированием
-func (s *inventoryService) GetStatistics(ctx context.Context) (domain.StatisticsResponse, error) {
+func (s *inventoryService) GetStatistics(ctx context.Context) (domain.InventoryStatistics, error) {
 	// Проверяем кэш
-	cachedData, err := s.redis.Get(ctx, statisticsCacheKey).Result()
-	if err == nil {
-		// Данные найдены в кэше
-		var stats domain.StatisticsResponse
-		if err := json.Unmarshal([]byte(cachedData), &stats); err == nil {
-			slog.InfoContext(ctx, "Statistics retrieved from cache")
-			return stats, nil
+	if s.redis != nil {
+		cachedData, err := s.redis.Get(ctx, statisticsCacheKey).Result()
+		if err == nil {
+			var stats domain.InventoryStatistics
+			if err := json.Unmarshal([]byte(cachedData), &stats); err == nil {
+				slog.InfoContext(ctx, "Statistics retrieved from cache")
+				return stats, nil
+			}
+			slog.WarnContext(ctx, "Failed to unmarshal cached statistics, falling back to database", logger.Err(err))
 		}
-		slog.WarnContext(ctx, "Failed to unmarshal cached statistics, falling back to database", logger.Err(err))
 	}
 
 	// Получаем данные из базы данных
 	stats, err := s.repo.GetStatistics(ctx)
 	if err != nil {
-		return domain.StatisticsResponse{}, err
+		return domain.InventoryStatistics{}, err
 	}
 
-	// Устанавливаем общий заработок
-	stats.TotalEarnings = s.totalEarnings
+	// Читаем актуальный общий заработок из БД (источник истины)
+	if liveEarnings, err := s.repo.GetTotalEarnings(ctx); err == nil {
+		s.earningsMu.Lock()
+		s.totalEarnings = liveEarnings
+		s.earningsMu.Unlock()
+		stats.TotalEarnings = liveEarnings
+	} else {
+		slog.WarnContext(ctx, "Failed to read live total earnings from database, using cached in-memory value", logger.Err(err))
+		s.earningsMu.RLock()
+		stats.TotalEarnings = s.totalEarnings
+		s.earningsMu.RUnlock()
+	}
 
 	// Получаем месячные продажи из orders-service
 	monthlySales, err := s.getMonthlySalesFromOrdersService(ctx)
@@ -60,14 +71,16 @@ func (s *inventoryService) GetStatistics(ctx context.Context) (domain.Statistics
 	}
 
 	// Кэшируем результат
-	if data, err := json.Marshal(stats); err == nil {
-		if err := s.redis.Set(ctx, statisticsCacheKey, data, statisticsCacheTTL).Err(); err != nil {
-			slog.WarnContext(ctx, "Failed to cache statistics", logger.Err(err))
+	if s.redis != nil {
+		if data, err := json.Marshal(stats); err == nil {
+			if err := s.redis.Set(ctx, statisticsCacheKey, data, statisticsCacheTTL).Err(); err != nil {
+				slog.WarnContext(ctx, "Failed to cache statistics", logger.Err(err))
+			} else {
+				slog.InfoContext(ctx, "Statistics cached successfully")
+			}
 		} else {
-			slog.InfoContext(ctx, "Statistics cached successfully")
+			slog.WarnContext(ctx, "Failed to marshal statistics for caching", logger.Err(err))
 		}
-	} else {
-		slog.WarnContext(ctx, "Failed to marshal statistics for caching", logger.Err(err))
 	}
 
 	return stats, nil
@@ -92,6 +105,9 @@ func (s *inventoryService) getMonthlySalesFromOrdersService(ctx context.Context)
 
 // invalidateStatisticsCache инвалидирует кэш статистики
 func (s *inventoryService) invalidateStatisticsCache(ctx context.Context) {
+	if s.redis == nil {
+		return
+	}
 	if err := s.redis.Del(ctx, statisticsCacheKey).Err(); err != nil {
 		slog.WarnContext(ctx, "Failed to invalidate statistics cache", logger.Err(err))
 	} else {
@@ -99,17 +115,21 @@ func (s *inventoryService) invalidateStatisticsCache(ctx context.Context) {
 	}
 }
 
-// UpdateEarnings обновляет общий заработок
-func (s *inventoryService) UpdateEarnings(ctx context.Context, amount float64) error {
-	s.totalEarnings += amount
-
-	// Сохраняем в базу данных для персистентности
-	if err := s.repo.UpdateTotalEarnings(ctx, s.totalEarnings); err != nil {
-		slog.ErrorContext(ctx, "Failed to save total earnings to database", logger.Err(err))
+// UpdateEarnings атомарно увеличивает общий заработок на delta в базе данных.
+func (s *inventoryService) UpdateEarnings(ctx context.Context, delta float64) error {
+	if err := s.repo.UpdateTotalEarnings(ctx, delta); err != nil {
+		slog.ErrorContext(ctx, "Failed to increment total earnings in database", logger.Err(err), slog.Float64("delta", delta))
 		return err
 	}
 
+	s.earningsMu.Lock()
+	s.totalEarnings += delta
+	current := s.totalEarnings
+	s.earningsMu.Unlock()
+
 	s.invalidateStatisticsCache(ctx)
-	slog.InfoContext(ctx, "Updated total earnings in database", slog.Float64("totalEarnings", s.totalEarnings))
+	slog.InfoContext(ctx, "Incremented total earnings in database",
+		slog.Float64("delta", delta),
+		slog.Float64("cached_total", current))
 	return nil
 }

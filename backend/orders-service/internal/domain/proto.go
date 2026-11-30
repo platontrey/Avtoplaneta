@@ -29,21 +29,23 @@ func (o *Order) ToProto() *ordersv1.Order {
 		items[i] = o.Items[i].ToProto()
 	}
 
-	return &ordersv1.Order{
-		Id:                 o.ID,
-		CustomerId:         o.CustomerID,
-		SellerId:           o.SellerID,
-		Seller:             o.Seller,
-		Part:               o.Part,
-		PartId:             o.PartID,
-		Location:           o.Location,
-		BuyerNumber:        o.BuyerNumber,
-		Status:             o.Status,
-		StatusText:         o.StatusText,
-		AutoDeleted:        o.AutoDeleted,
-		CreatedAt:          timestamppb.New(o.CreatedAt),
-		CreatedAtFormatted: o.CreatedAtFormatted,
-		TimeAgo:            o.TimeAgo,
-		Items:              items,
+	protoOrder := &ordersv1.Order{
+		Id:          o.ID,
+		CustomerId:  o.CustomerID,
+		SellerId:    o.SellerID,
+		Seller:      o.Seller,
+		Part:        o.Part,
+		PartId:      o.PartID,
+		Location:    o.Location,
+		BuyerNumber: o.BuyerNumber,
+		Status:      o.Status,
+		StatusText:  o.StatusText,
+		AutoDeleted: o.AutoDeleted,
+		CreatedAt:   timestamppb.New(o.CreatedAt),
+		Items:       items,
 	}
+	if o.CompletedAt != nil {
+		protoOrder.CompletedAt = timestamppb.New(*o.CompletedAt)
+	}
+	return protoOrder
 }

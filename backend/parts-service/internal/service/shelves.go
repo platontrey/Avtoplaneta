@@ -8,42 +8,17 @@ import (
 
 	"avtoplaneta/pkg/logger"
 	"parts-service/internal/domain"
-	"parts-service/internal/search"
 )
 
-// DeleteZeroQuantityPartsBySupplier удаляет запчасти с нулевым количеством по поставщику
+// DeleteZeroQuantityPartsBySupplier удаляет запчасти с нулевым количеством по поставщику.
+// Синхронизация Elasticsearch и сброс Redis выполняются транзакционно через Outbox.
 func (s *inventoryService) DeleteZeroQuantityPartsBySupplier(ctx context.Context, supplierCode string) (int64, error) {
 	slog.InfoContext(ctx, "DeleteZeroQuantityPartsBySupplier started", slog.String("supplier_code", supplierCode))
 
-	var (
-		deletedCount int64
-		deletedIDs   []int64
-		err          error
-	)
-
-	if idDeleter, ok := s.repo.(interface {
-		DeleteZeroQuantityPartsWithIDs(ctx context.Context, supplierCode string) ([]int64, error)
-	}); ok {
-		deletedIDs, err = idDeleter.DeleteZeroQuantityPartsWithIDs(ctx, supplierCode)
-		deletedCount = int64(len(deletedIDs))
-	} else {
-		deletedCount, err = s.repo.DeleteZeroQuantityPartsBySupplier(ctx, supplierCode)
-	}
+	deletedCount, err := s.repo.DeleteZeroQuantityPartsBySupplier(ctx, supplierCode)
 	if err != nil {
 		slog.ErrorContext(ctx, "DeleteZeroQuantityPartsBySupplier failed", slog.String("supplier_code", supplierCode), logger.Err(err))
 		return 0, err
-	}
-
-	if len(deletedIDs) > 0 {
-		if esErr := search.BulkDeletePartsFromIndex(ctx, deletedIDs); esErr != nil {
-			slog.WarnContext(ctx, "Failed to bulk delete zero-quantity parts from Elasticsearch", logger.Err(esErr))
-		}
-	}
-
-	if s.redis != nil {
-		s.redis.Del(ctx, inventoryCacheKey)
-		s.redis.Del(ctx, inventoryCacheKeyWithoutPhotos)
-		s.invalidateStatisticsCache(ctx)
 	}
 
 	slog.InfoContext(ctx, "DeleteZeroQuantityPartsBySupplier completed successfully",

@@ -1,10 +1,12 @@
 package repository
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 
 	"auth-service/internal/domain"
@@ -26,8 +28,8 @@ func (suite *RepositoryTestSuite) TestUserCreate() {
 	user := &domain.User{Email: "test@example.com", Name: "Test User", Role: "operator"}
 	expected := &domain.User{ID: 1, Email: "test@example.com", Name: "Test User", Role: "operator"}
 
-	suite.mockUserRepo.On("Create", user).Return(expected, nil)
-	result, err := suite.mockUserRepo.Create(user)
+	suite.mockUserRepo.On("Create", mock.Anything, user).Return(expected, nil)
+	result, err := suite.mockUserRepo.Create(context.Background(), user)
 
 	assert.NoError(suite.T(), err)
 	assert.Equal(suite.T(), int64(1), result.ID)
@@ -37,8 +39,8 @@ func (suite *RepositoryTestSuite) TestUserCreate() {
 func (suite *RepositoryTestSuite) TestUserFindByID() {
 	expected := &domain.User{ID: 1, Email: "test@example.com", Name: "Test"}
 
-	suite.mockUserRepo.On("FindByID", int64(1)).Return(expected, nil)
-	result, err := suite.mockUserRepo.FindByID(1)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(1)).Return(expected, nil)
+	result, err := suite.mockUserRepo.FindByID(context.Background(), 1)
 
 	assert.NoError(suite.T(), err)
 	assert.Equal(suite.T(), "test@example.com", result.Email)
@@ -46,8 +48,8 @@ func (suite *RepositoryTestSuite) TestUserFindByID() {
 }
 
 func (suite *RepositoryTestSuite) TestUserFindByID_NotFound() {
-	suite.mockUserRepo.On("FindByID", int64(999)).Return(nil, assert.AnError)
-	result, err := suite.mockUserRepo.FindByID(999)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(999)).Return(nil, assert.AnError)
+	result, err := suite.mockUserRepo.FindByID(context.Background(), 999)
 
 	assert.Error(suite.T(), err)
 	assert.Nil(suite.T(), result)
@@ -57,8 +59,8 @@ func (suite *RepositoryTestSuite) TestUserFindByID_NotFound() {
 func (suite *RepositoryTestSuite) TestUserFindByEmailOrName() {
 	expected := &domain.User{ID: 1, Email: "user@example.com", Name: "username"}
 
-	suite.mockUserRepo.On("FindByEmailOrName", "user@example.com").Return(expected, nil)
-	result, err := suite.mockUserRepo.FindByEmailOrName("user@example.com")
+	suite.mockUserRepo.On("FindByEmailOrName", mock.Anything, "user@example.com").Return(expected, nil)
+	result, err := suite.mockUserRepo.FindByEmailOrName(context.Background(), "user@example.com")
 
 	assert.NoError(suite.T(), err)
 	assert.Equal(suite.T(), int64(1), result.ID)
@@ -69,8 +71,8 @@ func (suite *RepositoryTestSuite) TestUserUpdate() {
 	params := domain.UpdateUserParams{Name: "Updated Name", Email: "updated@example.com"}
 	expected := &domain.User{ID: 1, Name: "Updated Name", Email: "updated@example.com"}
 
-	suite.mockUserRepo.On("Update", int64(1), params).Return(expected, nil)
-	result, err := suite.mockUserRepo.Update(1, params)
+	suite.mockUserRepo.On("Update", mock.Anything, int64(1), params).Return(expected, nil)
+	result, err := suite.mockUserRepo.Update(context.Background(), 1, params)
 
 	assert.NoError(suite.T(), err)
 	assert.Equal(suite.T(), "Updated Name", result.Name)
@@ -78,8 +80,8 @@ func (suite *RepositoryTestSuite) TestUserUpdate() {
 }
 
 func (suite *RepositoryTestSuite) TestUserDelete() {
-	suite.mockUserRepo.On("Delete", int64(1)).Return(nil)
-	err := suite.mockUserRepo.Delete(1)
+	suite.mockUserRepo.On("Delete", mock.Anything, int64(1)).Return(nil)
+	err := suite.mockUserRepo.Delete(context.Background(), 1)
 
 	assert.NoError(suite.T(), err)
 	suite.mockUserRepo.AssertExpectations(suite.T())
@@ -91,8 +93,8 @@ func (suite *RepositoryTestSuite) TestUserFindAll() {
 		{ID: 2, Email: "user2@example.com"},
 	}
 
-	suite.mockUserRepo.On("FindAll").Return(expected, nil)
-	results, err := suite.mockUserRepo.FindAll()
+	suite.mockUserRepo.On("FindAll", mock.Anything).Return(expected, nil)
+	results, err := suite.mockUserRepo.FindAll(context.Background())
 
 	assert.NoError(suite.T(), err)
 	assert.Len(suite.T(), results, 2)
@@ -100,8 +102,8 @@ func (suite *RepositoryTestSuite) TestUserFindAll() {
 }
 
 func (suite *RepositoryTestSuite) TestUserExistsByEmailOrName_Exists() {
-	suite.mockUserRepo.On("ExistsByEmailOrName", "test@example.com", "").Return(true, nil)
-	exists, err := suite.mockUserRepo.ExistsByEmailOrName("test@example.com", "")
+	suite.mockUserRepo.On("ExistsByEmailOrName", mock.Anything, "test@example.com", "").Return(true, nil)
+	exists, err := suite.mockUserRepo.ExistsByEmailOrName(context.Background(), "test@example.com", "")
 
 	assert.NoError(suite.T(), err)
 	assert.True(suite.T(), exists)
@@ -109,8 +111,8 @@ func (suite *RepositoryTestSuite) TestUserExistsByEmailOrName_Exists() {
 }
 
 func (suite *RepositoryTestSuite) TestUserCountAll() {
-	suite.mockUserRepo.On("CountAll").Return(5, nil)
-	count, err := suite.mockUserRepo.CountAll()
+	suite.mockUserRepo.On("CountAll", mock.Anything).Return(5, nil)
+	count, err := suite.mockUserRepo.CountAll(context.Background())
 
 	assert.NoError(suite.T(), err)
 	assert.Equal(suite.T(), 5, count)
@@ -133,8 +135,8 @@ func (suite *RepositoryTestSuite) TestActivityLogCreate() {
 		CreatedAt:    time.Now(),
 	}
 
-	suite.mockActivityRepo.On("Create", log).Return(expected, nil)
-	result, err := suite.mockActivityRepo.Create(log)
+	suite.mockActivityRepo.On("Create", mock.Anything, log).Return(expected, nil)
+	result, err := suite.mockActivityRepo.Create(context.Background(), log)
 
 	assert.NoError(suite.T(), err)
 	assert.Equal(suite.T(), int64(10), result.ID)
@@ -149,8 +151,8 @@ func (suite *RepositoryTestSuite) TestActivityLogFindWithFilters() {
 		{ID: 2, UserID: 1, Action: "logout"},
 	}
 
-	suite.mockActivityRepo.On("FindWithFilters", filters).Return(expected, nil)
-	results, err := suite.mockActivityRepo.FindWithFilters(filters)
+	suite.mockActivityRepo.On("FindWithFilters", mock.Anything, filters).Return(expected, nil)
+	results, err := suite.mockActivityRepo.FindWithFilters(context.Background(), filters)
 
 	assert.NoError(suite.T(), err)
 	assert.Len(suite.T(), results, 2)

@@ -76,7 +76,6 @@ function Inventory() {
        const regularQuery = useParts(!isSinglePartMode && !isInfiniteMode ? {
           ...filters,
           limit: displayLimit || 20,
-          page: 1
        } : undefined);
  
        // Выбираем данные в зависимости от режима
@@ -88,7 +87,7 @@ function Inventory() {
           fetchNextPage: () => {},
           isFetchingNextPage: false,
        } : isInfiniteMode ? {
-          data: infiniteQuery.data?.pages.flat() || [],
+          data: infiniteQuery.data?.pages.flatMap((page) => page.parts) || [],
           isLoading: infiniteQuery.isLoading,
           error: infiniteQuery.error,
           hasNextPage: infiniteQuery.hasNextPage,

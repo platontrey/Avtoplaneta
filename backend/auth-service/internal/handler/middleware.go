@@ -1,17 +1,31 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"log/slog"
 
-	"avtoplaneta/pkg/constants"
 	"auth-service/internal/domain"
 	"auth-service/internal/security"
+	"avtoplaneta/pkg/constants"
 )
+
+func isInternalIP(ipStr string) bool {
+	trimmed := strings.Trim(strings.TrimSpace(ipStr), "[]")
+	if trimmed == "" {
+		return false
+	}
+	addr, err := netip.ParseAddr(trimmed)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast()
+}
 
 // CORSMiddleware настраивает CORS заголовки
 func (h *Handler) CORSMiddleware() gin.HandlerFunc {
@@ -28,9 +42,11 @@ func (h *Handler) CORSMiddleware() gin.HandlerFunc {
 				"http://192.168.1.63:5173",
 				"http://192.168.56.1:5173",
 				"http://192.168.51.2:5173",
+				"https://avtoplaneta70.ru",
+				"https://www.avtoplaneta70.ru",
 				"https://backend-server.ru",
 				"https://www.backend-server.ru",
-				"https://192.168.1.3",
+				"https://192.168.1.108",
 			}
 		}
 
@@ -78,7 +94,7 @@ func (h *Handler) AuthMiddleware(c *gin.Context) {
 			return
 		}
 
-		user, err := h.userRepo.FindByID(claims.UserID)
+		user, err := h.userRepo.FindByID(c.Request.Context(), claims.UserID)
 		if err != nil || user == nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Пользователь не найден"})
 			c.Abort()
@@ -133,7 +149,7 @@ func (h *Handler) AuthMiddleware(c *gin.Context) {
 		return
 	}
 
-	user, err := h.userRepo.FindByID(userID)
+	user, err := h.userRepo.FindByID(c.Request.Context(), userID)
 	if err != nil || user == nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Неверный сеанс"})
 		c.Abort()
@@ -145,11 +161,11 @@ func (h *Handler) AuthMiddleware(c *gin.Context) {
 	c.Next()
 }
 
-// InternalOnlyMiddleware ограничивает доступ только запросам с loopback IP
+// InternalOnlyMiddleware ограничивает доступ только запросам с loopback или приватной подсети (Docker)
 func (h *Handler) InternalOnlyMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		clientIP := c.ClientIP()
-		if clientIP != "127.0.0.1" && clientIP != "::1" && clientIP != "[::1]" {
+		if !isInternalIP(clientIP) {
 			slog.WarnContext(c.Request.Context(), "Access denied to internal endpoint", slog.String("ip", clientIP))
 			c.JSON(http.StatusForbidden, gin.H{"error": "Доступ запрещен"})
 			c.Abort()
@@ -183,7 +199,7 @@ func (h *Handler) CSRFMiddleware(c *gin.Context) {
 		return
 	}
 
-	if (path == "/admin/user-activity-logs" || path == "/api/admin/user-activity-logs" || path == "/api/v1/admin/user-activity-logs") && (c.ClientIP() == "127.0.0.1" || c.ClientIP() == "::1" || c.ClientIP() == "[::1]") {
+	if (path == "/admin/user-activity-logs" || path == "/api/admin/user-activity-logs" || path == "/api/v1/admin/user-activity-logs") && isInternalIP(c.ClientIP()) {
 		c.Next()
 		return
 	}

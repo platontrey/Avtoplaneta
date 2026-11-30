@@ -2,7 +2,8 @@ package handler
 
 import (
 	"github.com/gin-gonic/gin"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"avtoplaneta/pkg/metrics"
 )
 
 // SetupRoutes настраивает все маршруты HTTP-сервера
@@ -15,18 +16,25 @@ func SetupRoutes(r *gin.Engine, h *Handler) {
 
 	// Регистрация health-проверок (/health, /health/live, /health/ready, /live, /ready)
 	h.HealthChecker().RegisterRoutes(r)
-	r.GET("/metrics", gin.WrapH(promhttp.Handler()))
+	r.GET("/metrics", metrics.Handler())
 
-	// Публичные или защищенные API-роуты
+	// API-роуты v1
 	v1 := r.Group("/api/v1")
 	{
 		items := v1.Group("/items")
 		{
+			// Публичные read-only маршруты
 			items.GET("", h.ListItems)
 			items.GET("/:id", h.GetItem)
-			items.POST("", h.CreateItem)
-			items.PUT("/:id", h.UpdateItem)
-			items.DELETE("/:id", h.DeleteItem)
+
+			// Защищенные маршруты модификации (требуется ForwardAuth)
+			protected := items.Group("")
+			protected.Use(AuthMiddleware())
+			{
+				protected.POST("", h.CreateItem)
+				protected.PUT("/:id", h.UpdateItem)
+				protected.DELETE("/:id", h.DeleteItem)
+			}
 		}
 	}
 }

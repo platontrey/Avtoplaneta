@@ -67,7 +67,7 @@ func HandlePhotoUpload(ctx context.Context, c *gin.Context, partID int64, repo r
 
 	// Оптимизировать и сохранить файл в Progressive JPEG (авто-ориентация по EXIF, макс 2048px)
 	slog.DebugContext(ctx, "HandlePhotoUpload: optimizing and saving file", "path", filePath)
-	if err := OptimizeAndSaveImage(src, filePath); err != nil {
+	if err := OptimizeAndSaveImage(ctx, src, filePath); err != nil {
 		slog.ErrorContext(ctx, "HandlePhotoUpload: failed to process and save file", "error", err)
 		return "", fmt.Errorf("не удалось обработать и сохранить фото: %w", err)
 	}
@@ -229,7 +229,7 @@ func SavePhotoFromBytes(ctx context.Context, partID int64, data []byte, repo rep
 	filePath := filepath.Join("./uploads", filename)
 
 	// Оптимизировать и сохранить файл
-	if err := OptimizeAndSaveImageBytes(data, filePath); err != nil {
+	if err := OptimizeAndSaveImageBytes(ctx, data, filePath); err != nil {
 		return "", fmt.Errorf("не удалось обработать и сохранить фото: %w", err)
 	}
 

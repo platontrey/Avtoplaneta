@@ -50,7 +50,7 @@ abstract class InventoryFilter with _$InventoryFilter {
     @Default('') String centerHoleDiameter,
     @Default('') String tireModel,
     @Default('all') String pageSize,
-    @Default(1) int page,
+    @Default('') String cursor,
   }) = _InventoryFilter;
 
   int get activeFilterCount => [
@@ -103,7 +103,7 @@ abstract class InventoryFilter with _$InventoryFilter {
         overrideLimit ??
         (pageSize == 'all' ? 20 : (int.tryParse(pageSize) ?? 20));
     return {
-      'page': page,
+      if (cursor.isNotEmpty) 'cursor': cursor,
       'limit': limitVal,
       if (search.isNotEmpty) 'search': search,
       if (category.isNotEmpty) 'category': category,

@@ -2,6 +2,8 @@ package events
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 
@@ -20,10 +22,10 @@ const (
 
 // StartCatalogEventListener подписывается на поток изменений склада из parts-service
 // через надежный инфраструктурный воркер pkg/redisstream с поддержкой ReadyChan.
-func StartCatalogEventListener(ctx context.Context, client *redis.Client, svc *service.PriceListService, readyChan <-chan struct{}) {
+func StartCatalogEventListener(ctx context.Context, client *redis.Client, svc *service.PriceListService, readyChan <-chan struct{}) error {
 	if client == nil {
 		slog.InfoContext(ctx, "Redis не подключен: инкрементальный слушатель событий каталога отключен")
-		return
+		return nil
 	}
 
 	handler := func(ctx context.Context, msg redis.XMessage) error {
@@ -69,5 +71,8 @@ func StartCatalogEventListener(ctx context.Context, client *redis.Client, svc *s
 		ReadyChan: readyChan,
 	})
 
-	_ = worker.Start(ctx)
+	if err := worker.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		return fmt.Errorf("catalog event listener failed: %w", err)
+	}
+	return nil
 }

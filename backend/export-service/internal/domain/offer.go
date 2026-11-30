@@ -96,10 +96,10 @@ func (o *YMLOffer) GetParam(name string) string {
 // IsEligibleForExport определяет критерии включения детали в XML выгрузку на Drom:
 // 1. Деталь не помечена на удаление (to_delete_at == nil)
 // 2. Деталь активна (status == true)
-// 3. Количество не менее 1 (quantity >= 1) — детали с quantity < 1 не выгружаются
+// 3. Количество не менее 0 (quantity >= 0) — детали с quantity == 0 (дефектные/спецпозиции) включаются, списанные (quantity == -1) не выгружаются
 // 4. Есть хотя бы одна валидная фотография — детали без фото не выгружаются
 func IsEligibleForExport(part Part) bool {
-	if part.ToDeleteAt != nil || !part.Status || part.Quantity < 1 {
+	if part.ToDeleteAt != nil || !part.Status || part.Quantity < 0 {
 		return false
 	}
 	return HasValidPhotos(part.Photos)
@@ -165,7 +165,7 @@ func BuildYMLOffer(part Part, sellerINN string, baseImageURL string) YMLOffer {
 
 	offer := YMLOffer{
 		ID:          partIDStr,
-		Available:   part.Status && part.Quantity >= 1,
+		Available:   part.Status && part.Quantity >= 0,
 		Bid:         "3",
 		URL:         offerURL,
 		Price:       part.Price,

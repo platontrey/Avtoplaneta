@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"template-service/internal/domain"
 	"template-service/internal/repository"
@@ -10,7 +11,7 @@ import (
 
 type ItemService interface {
 	GetItem(ctx context.Context, id int64) (*domain.Item, error)
-	ListItems(ctx context.Context, page, limit int32) ([]domain.Item, error)
+	ListItems(ctx context.Context, cursorCreatedAt *time.Time, cursorID int64, limit int32) ([]domain.Item, error)
 	CreateItem(ctx context.Context, item *domain.Item) (*domain.Item, error)
 	UpdateItem(ctx context.Context, item *domain.Item) (*domain.Item, error)
 	DeleteItem(ctx context.Context, id int64) error
@@ -33,16 +34,15 @@ func (s *itemService) GetItem(ctx context.Context, id int64) (*domain.Item, erro
 	return s.repo.GetByID(ctx, id)
 }
 
-func (s *itemService) ListItems(ctx context.Context, page, limit int32) ([]domain.Item, error) {
+func (s *itemService) ListItems(ctx context.Context, cursorCreatedAt *time.Time, cursorID int64, limit int32) ([]domain.Item, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
-	if page < 1 {
-		page = 1
+	if cursorID < 0 {
+		return nil, domain.ErrInvalidInput
 	}
-	offset := (page - 1) * limit
 
-	return s.repo.List(ctx, offset, limit)
+	return s.repo.List(ctx, cursorCreatedAt, cursorID, limit)
 }
 
 func (s *itemService) CreateItem(ctx context.Context, item *domain.Item) (*domain.Item, error) {

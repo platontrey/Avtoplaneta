@@ -2,7 +2,7 @@
  * Copyright (c) 2025 Avtoplaneta. All rights reserved.
  */
 
-export type { Part, PartFormData, PartFilters } from '@/features/parts/types';
+export type { Part, PartFormData, PartFilters, InventoryPageResponse } from '@/features/parts/types';
 
 export interface CategoryCount {
   name: string;
@@ -61,10 +61,7 @@ export interface Order {
   total_amount?: number;
   auto_deleted?: boolean;
   created_at: string;
-  created_at_formatted?: string;
-  time_ago?: string;
   completed_at?: string;
-  completed_at_formatted?: string;
   items: OrderItem[];
 }
 
@@ -82,7 +79,6 @@ export interface UserActivityLog {
   ip_address?: string;
   user_agent?: string;
   created_at: string;
-  created_at_formatted?: string;
 }
 
 export type UserActivityAction =
@@ -176,4 +172,3 @@ export interface UpdateCustomerInput {
   discount_percent?: number;
   notes?: string;
 }
-

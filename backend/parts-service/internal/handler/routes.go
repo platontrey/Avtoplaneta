@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"avtoplaneta/pkg/constants"
 	"avtoplaneta/pkg/ginmw"
 	"avtoplaneta/pkg/metrics"
 )
@@ -20,101 +21,87 @@ func SetupRoutes(r *gin.Engine, handler *Handler) {
 	// Add /metrics endpoint
 	r.GET("/metrics", metrics.Handler())
 
-	// v1 и legacy маршруты для инвентаря
+	// ─── Публичные read-only маршруты витрины и каталогов ───────────────────────
 	for _, path := range []string{"/api/v1/inventory", "/api/inventory"} {
 		r.GET(path, handler.GetInventoryHandler)
 	}
-
-	// v1 и legacy маршруты для конкретной детали
 	for _, path := range []string{"/api/v1/parts/item/:id", "/api/v1/parts/:id", "/api/inventory/:id"} {
 		r.GET(path, handler.GetPartByIDHandler)
 	}
-
-	// v1 и legacy маршруты создания деталей
-	for _, path := range []string{"/api/v1/parts", "/api/addpart"} {
-		r.POST(path, handler.AddPartHandler)
-	}
-
-	// v1 и legacy маршруты обновления деталей
-	for _, path := range []string{"/api/v1/parts/:id", "/api/updatepart/:id"} {
-		r.PUT(path, handler.UpdatePartHandler)
-	}
-
-	// v1 и legacy маршруты удаления деталей
-	for _, path := range []string{"/api/v1/parts/:id", "/api/deletepart/:id"} {
-		r.DELETE(path, handler.DeletePartHandler)
-	}
-
-	// v1 и legacy маршруты отметки на удаление
-	for _, path := range []string{"/api/v1/parts/:id/mark-deletion", "/api/markpartfordeletion/:id"} {
-		r.POST(path, handler.MarkPartForDeletionHandler)
-	}
-
-	// v1 и legacy маршруты дублирования деталей
-	for _, path := range []string{"/api/v1/parts/:id/duplicate", "/api/parts/:id/duplicate"} {
-		r.POST(path, handler.DuplicatePartHandler)
-	}
-
-	// v1 и legacy маршруты загрузки фото
-	for _, path := range []string{"/api/v1/uploadpartphoto/:id", "/api/v1/parts/:id/photos", "/api/uploadpartphoto/:id"} {
-		r.POST(path, handler.UploadPartPhotoHandler)
-	}
-
-	// v1 и legacy маршруты удаления фото
-	for _, path := range []string{"/api/v1/deletepartphoto/:id", "/api/v1/parts/:id/photo", "/api/deletepartphoto/:id"} {
-		r.DELETE(path, handler.DeletePartPhotoHandler)
-	}
-
-	// v1 и legacy маршруты статистики
 	for _, path := range []string{"/api/v1/statistics", "/api/statistics"} {
 		r.GET(path, handler.GetStatisticsHandler)
 	}
-	for _, path := range []string{"/api/v1/statistics/earnings", "/api/statistics/update-earnings"} {
-		r.POST(path, handler.UpdateEarningsHandler)
-	}
-
-	// v1 и legacy маршруты каталогов
 	for _, path := range []string{"/api/v1/part-catalog", "/api/v1/catalogs/parts", "/api/part-catalog"} {
 		r.GET(path, handler.GetPartCatalogHandler)
 	}
 	for _, path := range []string{"/api/v1/vehicle-catalog", "/api/v1/catalogs/vehicles", "/api/vehicle-catalog"} {
 		r.GET(path, handler.GetVehicleCatalogHandler)
 	}
-
-	// v1 и legacy маршруты дефектных ведомостей
-	for _, path := range []string{"/api/v1/defect-reports/preview", "/api/defect-reports/preview"} {
-		r.POST(path, handler.PreviewDefectReportHandler)
-	}
-	for _, path := range []string{"/api/v1/defect-reports", "/api/defect-reports"} {
-		r.POST(path, handler.CreateDefectReportHandler)
-	}
-
-	// v1 и legacy админ-маршруты
-	for _, path := range []string{"/api/v1/admin/parts/bulk-delete", "/api/admin/bulk-delete-parts"} {
-		r.DELETE(path, handler.BulkDeletePartsHandler)
-		r.POST(path, handler.BulkDeletePartsHandler)
-	}
-	for _, path := range []string{"/api/v1/admin/parts/bulk-update", "/api/admin/bulk-update-parts"} {
-		r.PUT(path, handler.BulkUpdatePartsHandler)
-		r.POST(path, handler.BulkUpdatePartsHandler)
-	}
-	for _, path := range []string{"/api/v1/admin/supplier-codes", "/api/admin/supplier-codes"} {
-		r.GET(path, handler.GetSupplierCodesHandler)
-	}
-	for _, path := range []string{"/api/v1/admin/parts/zero-quantity", "/api/admin/delete-zero-quantity-parts/:supplier_code"} {
-		r.DELETE(path, handler.DeleteZeroQuantityPartsBySupplierHandler)
-		r.POST(path, handler.DeleteZeroQuantityPartsBySupplierHandler)
-	}
-
-	// Маршруты складских полок
 	for _, path := range []string{"/api/v1/shelves", "/api/shelves"} {
 		r.GET(path, handler.GetShelvesHandler)
 	}
-	for _, path := range []string{"/api/v1/admin/shelves", "/api/admin/shelves"} {
-		r.POST(path, handler.CreateShelfHandler)
+
+	// ─── Защищенные маршруты модификации склада (operator, manager, admin) ─────
+	authStaff := r.Group("")
+	authStaff.Use(ginmw.RequireAuth(), ginmw.RequireRole(constants.RoleAdmin, constants.RoleManager, constants.RoleOperator))
+	{
+		for _, path := range []string{"/api/v1/parts", "/api/addpart"} {
+			authStaff.POST(path, handler.AddPartHandler)
+		}
+		for _, path := range []string{"/api/v1/parts/:id", "/api/updatepart/:id"} {
+			authStaff.PUT(path, handler.UpdatePartHandler)
+		}
+		for _, path := range []string{"/api/v1/parts/:id", "/api/deletepart/:id"} {
+			authStaff.DELETE(path, handler.DeletePartHandler)
+		}
+		for _, path := range []string{"/api/v1/parts/:id/mark-deletion", "/api/markpartfordeletion/:id"} {
+			authStaff.POST(path, handler.MarkPartForDeletionHandler)
+		}
+		for _, path := range []string{"/api/v1/parts/:id/duplicate", "/api/parts/:id/duplicate"} {
+			authStaff.POST(path, handler.DuplicatePartHandler)
+		}
+		for _, path := range []string{"/api/v1/uploadpartphoto/:id", "/api/v1/parts/:id/photos", "/api/uploadpartphoto/:id"} {
+			authStaff.POST(path, handler.UploadPartPhotoHandler)
+		}
+		for _, path := range []string{"/api/v1/deletepartphoto/:id", "/api/v1/parts/:id/photo", "/api/deletepartphoto/:id"} {
+			authStaff.DELETE(path, handler.DeletePartPhotoHandler)
+		}
+		for _, path := range []string{"/api/v1/defect-reports/preview", "/api/defect-reports/preview"} {
+			authStaff.POST(path, handler.PreviewDefectReportHandler)
+		}
+		for _, path := range []string{"/api/v1/defect-reports", "/api/defect-reports"} {
+			authStaff.POST(path, handler.CreateDefectReportHandler)
+		}
 	}
-	for _, path := range []string{"/api/v1/admin/shelves/:id", "/api/admin/shelves/:id"} {
-		r.DELETE(path, handler.DeleteShelfHandler)
+
+	// ─── Административные маршруты (только admin) ──────────────────────────────
+	authAdmin := r.Group("")
+	authAdmin.Use(ginmw.RequireAuth(), ginmw.RequireRole(constants.RoleAdmin))
+	{
+		for _, path := range []string{"/api/v1/statistics/earnings", "/api/statistics/update-earnings"} {
+			authAdmin.POST(path, handler.UpdateEarningsHandler)
+		}
+		for _, path := range []string{"/api/v1/admin/parts/bulk-delete", "/api/admin/bulk-delete-parts"} {
+			authAdmin.DELETE(path, handler.BulkDeletePartsHandler)
+			authAdmin.POST(path, handler.BulkDeletePartsHandler)
+		}
+		for _, path := range []string{"/api/v1/admin/parts/bulk-update", "/api/admin/bulk-update-parts"} {
+			authAdmin.PUT(path, handler.BulkUpdatePartsHandler)
+			authAdmin.POST(path, handler.BulkUpdatePartsHandler)
+		}
+		for _, path := range []string{"/api/v1/admin/supplier-codes", "/api/admin/supplier-codes"} {
+			authAdmin.GET(path, handler.GetSupplierCodesHandler)
+		}
+		for _, path := range []string{"/api/v1/admin/parts/zero-quantity", "/api/admin/delete-zero-quantity-parts/:supplier_code"} {
+			authAdmin.DELETE(path, handler.DeleteZeroQuantityPartsBySupplierHandler)
+			authAdmin.POST(path, handler.DeleteZeroQuantityPartsBySupplierHandler)
+		}
+		for _, path := range []string{"/api/v1/admin/shelves", "/api/admin/shelves"} {
+			authAdmin.POST(path, handler.CreateShelfHandler)
+		}
+		for _, path := range []string{"/api/v1/admin/shelves/:id", "/api/admin/shelves/:id"} {
+			authAdmin.DELETE(path, handler.DeleteShelfHandler)
+		}
 	}
 
 	// Статическое обслуживание файлов для загрузок

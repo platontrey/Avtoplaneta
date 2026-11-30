@@ -24,12 +24,12 @@ type PartRepository interface {
 	DecreaseQuantity(ctx context.Context, id int64, amount int, operationID string) error
 	IncreaseQuantity(ctx context.Context, id int64, amount int, operationID string) error
 
-	FindWithFilters(ctx context.Context, filters map[string]interface{}, offset, limit int) ([]domain.Part, error)
+	FindWithFilters(ctx context.Context, filters map[string]interface{}, cursorID int64, limit int) ([]domain.Part, error)
 	CountWithFilters(ctx context.Context, filters map[string]interface{}) (int64, error)
 
 	MarkForDeletion(ctx context.Context, id int64, deleteAt time.Time) error
 	DeleteExpiredParts(ctx context.Context, before time.Time) error
-	GetStatistics(ctx context.Context) (domain.StatisticsResponse, error)
+	GetStatistics(ctx context.Context) (domain.InventoryStatistics, error)
 	InventoryVersion(ctx context.Context) (string, error)
 	RenameSeller(ctx context.Context, sellerID int64, name string) ([]domain.Part, error)
 	BulkDelete(ctx context.Context, ids []int64) error

@@ -7,9 +7,16 @@ WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
 SELECT id, created_at, updated_at, deleted_at, status, name, description, metadata
 FROM items
 WHERE deleted_at IS NULL
-ORDER BY created_at DESC
-LIMIT sqlc.arg(limit_count)::integer
-OFFSET sqlc.arg(offset_count)::integer;
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg(limit_count)::integer;
+
+-- name: ListItemsAfterCursor :many
+SELECT id, created_at, updated_at, deleted_at, status, name, description, metadata
+FROM items
+WHERE deleted_at IS NULL
+  AND (created_at, id) < (sqlc.arg(cursor_created_at)::timestamptz, sqlc.arg(cursor_id)::bigint)
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg(limit_count)::integer;
 
 -- name: CreateItem :one
 INSERT INTO items (

@@ -17,7 +17,7 @@ import (
 // GetOrders получает все активные заказы с использованием кеша
 func (s *ordersService) GetOrders(ctx context.Context) ([]domain.Order, error) {
 	if s.cache != nil {
-		cachedOrders, err := s.cache.GetOrders()
+		cachedOrders, err := s.cache.GetOrders(ctx)
 		if err != nil {
 			slog.WarnContext(ctx, "Failed to get orders from cache, falling back to database", logger.Err(err))
 		} else if cachedOrders != nil {
@@ -35,7 +35,7 @@ func (s *ordersService) GetOrders(ctx context.Context) ([]domain.Order, error) {
 	s.enrichOrders(ctx, orders, true)
 
 	if s.cache != nil {
-		if err := s.cache.SetOrders(orders); err != nil {
+		if err := s.cache.SetOrders(ctx, orders); err != nil {
 			slog.WarnContext(ctx, "Failed to cache orders", logger.Err(err))
 		}
 	}
@@ -56,7 +56,7 @@ func (s *ordersService) GetCompletedOrders(ctx context.Context) ([]domain.Order,
 }
 
 // CreateOrder создает новый заказ
-func (s *ordersService) CreateOrder(ctx context.Context, req domain.CreateOrderRequest, userID int64, userName string) (*domain.Order, error) {
+func (s *ordersService) CreateOrder(ctx context.Context, req domain.CreateOrderInput, userID int64, userName string) (*domain.Order, error) {
 	if len(req.Items) == 0 {
 		return nil, domain.ValidationError{Field: "items", Message: "at least one part must be selected"}
 	}
@@ -225,11 +225,14 @@ func (s *ordersService) CreateOrder(ctx context.Context, req domain.CreateOrderR
 			}
 		}
 
-		payload, _ := json.Marshal(map[string]interface{}{
+		payload, err := json.Marshal(map[string]interface{}{
 			"order_id": order.ID,
 		})
+		if err != nil {
+			return fmt.Errorf("failed to marshal order_created outbox payload: %w", err)
+		}
 		if err := s.orderRepo.CreateOutboxEvent(txCtx, "order", order.ID, "order_created", payload); err != nil {
-			slog.WarnContext(ctx, "Failed to create order_created outbox event", logger.Err(err))
+			return fmt.Errorf("failed to create order_created outbox event: %w", err)
 		}
 
 		var errLoad error
@@ -267,7 +270,7 @@ func (s *ordersService) CreateOrder(ctx context.Context, req domain.CreateOrderR
 	*completeOrder = ordersSlice[0]
 
 	if s.cache != nil {
-		if err := s.cache.InvalidateOrders(); err != nil {
+		if err := s.cache.InvalidateOrders(ctx); err != nil {
 			slog.WarnContext(ctx, "Failed to invalidate orders cache after creating order", logger.Err(err))
 		}
 	}
@@ -275,66 +278,61 @@ func (s *ordersService) CreateOrder(ctx context.Context, req domain.CreateOrderR
 	return completeOrder, nil
 }
 
+// normalizeOrderStatus приводит канонические и legacy-статусы заказа к единому стандарту БД (миграция 000008).
+func normalizeOrderStatus(raw string) (canonical string, statusText string, warehouseStatus string, paymentStatus string, ok bool) {
+	st := strings.TrimSpace(raw)
+	switch st {
+	case "new":
+		return "new", "Новый", "pending", "", true
+	case "processing", "red", "brown", "yellow", "Принят в обработку", "Упаковывается":
+		text := st
+		if st == "processing" {
+			text = "Принят в обработку"
+		}
+		return "processing", text, "", "", true
+	case "Ожидает предоплаты":
+		return "processing", "Ожидает предоплаты", "", "unpaid", true
+	case "Оплачен":
+		return "processing", "Оплачен", "", "paid", true
+	case "На фотофиксации":
+		return "processing", "На фотофиксации", "inspecting", "", true
+	case "Перемещение между складами":
+		return "processing", "Перемещение между складами", "picking", "", true
+	case "Отправлен":
+		return "processing", "Отправлен", "shipped", "", true
+	case "Проверен":
+		return "ready", "Проверен", "packed", "", true
+	case "ready", "Готов к выдаче":
+		return "ready", "Готов к выдаче", "packed", "", true
+	case "completed", "green", "Выдан клиенту", "Выдан / Завершён", "Завершён":
+		return "completed", "Выдан / Завершён", "shipped", "paid", true
+	case "cancelled", "Отменен", "Возврат":
+		text := st
+		if st == "cancelled" {
+			text = "Отменен"
+		}
+		return "cancelled", text, "", "", true
+	default:
+		return "", "", "", "", false
+	}
+}
+
 // UpdateOrderStatus обновляет статус заказа
 func (s *ordersService) UpdateOrderStatus(ctx context.Context, orderID int64, status string) error {
-	validStatuses := map[string]bool{
-		"new":                         true,
-		"processing":                  true,
-		"ready":                       true,
-		"completed":                   true,
-		"cancelled":                   true,
-		// legacy compatibility
-		"green":                       true,
-		"yellow":                      true,
-		"red":                         true,
-		"Принят в обработку":          true,
-		"Ожидает предоплаты":          true,
-		"Оплачен":                     true,
-		"На фотофиксации":             true,
-		"Перемещение между складами":  true,
-		"Проверен":                    true,
-		"Упаковывается":               true,
-		"Готов к выдаче":              true,
-		"Отправлен":                   true,
-		"Выдан клиенту":               true,
-		"Возврат":                     true,
-		"Отменен":                     true,
-	}
-
-	if !validStatuses[status] {
+	canonical, statusText, warehouseStatus, paymentStatus, ok := normalizeOrderStatus(status)
+	if !ok {
 		return domain.ValidationError{Field: "status", Message: "invalid status"}
 	}
 
 	updates := map[string]interface{}{
-		"status":      status,
-		"status_text": status,
+		"status":      canonical,
+		"status_text": statusText,
 	}
-
-	switch status {
-	case "new":
-		updates["warehouse_status"] = "pending"
-	case "ready", "Готов к выдаче":
-		updates["status"] = "ready"
-		updates["status_text"] = "Готов к выдаче"
-		updates["warehouse_status"] = "packed"
-	case "completed", "green", "Выдан клиенту":
-		updates["status"] = "completed"
-		updates["status_text"] = "Выдан / Завершён"
-		updates["payment_status"] = "paid"
-		updates["warehouse_status"] = "shipped"
-	case "cancelled", "Отменен", "Возврат":
-		updates["status"] = "cancelled"
-		updates["status_text"] = "Отменен"
-	case "Оплачен":
-		updates["payment_status"] = "paid"
-	case "Ожидает предоплаты":
-		updates["payment_status"] = "unpaid"
-	case "На фотофиксации":
-		updates["warehouse_status"] = "inspecting"
-	case "Перемещение между складами":
-		updates["warehouse_status"] = "picking"
-	case "Проверен":
-		updates["warehouse_status"] = "packed"
+	if warehouseStatus != "" {
+		updates["warehouse_status"] = warehouseStatus
+	}
+	if paymentStatus != "" {
+		updates["payment_status"] = paymentStatus
 	}
 
 	if err := s.orderRepo.Update(ctx, orderID, updates); err != nil {
@@ -342,7 +340,7 @@ func (s *ordersService) UpdateOrderStatus(ctx context.Context, orderID int64, st
 	}
 
 	if s.cache != nil {
-		if err := s.cache.InvalidateOrders(); err != nil {
+		if err := s.cache.InvalidateOrders(ctx); err != nil {
 			slog.WarnContext(ctx, "Failed to invalidate orders cache after updating status", logger.Err(err))
 		}
 	}
@@ -351,7 +349,7 @@ func (s *ordersService) UpdateOrderStatus(ctx context.Context, orderID int64, st
 }
 
 // UpdateOrderDetails обновляет реквизиты сделки
-func (s *ordersService) UpdateOrderDetails(ctx context.Context, orderID int64, req domain.UpdateOrderDetailsRequest) (*domain.Order, error) {
+func (s *ordersService) UpdateOrderDetails(ctx context.Context, orderID int64, req domain.UpdateOrderDetailsInput) (*domain.Order, error) {
 	if _, err := s.orderRepo.FindByID(ctx, orderID); err != nil {
 		return nil, domain.NotFoundError{Resource: "order", ID: orderID}
 	}
@@ -367,15 +365,26 @@ func (s *ordersService) UpdateOrderDetails(ctx context.Context, orderID int64, r
 		updates["source"] = strings.TrimSpace(*req.Source)
 	}
 	if req.Status != nil && strings.TrimSpace(*req.Status) != "" {
-		st := strings.TrimSpace(*req.Status)
-		updates["status"] = st
-		updates["status_text"] = st
+		canonical, statusText, _, _, ok := normalizeOrderStatus(*req.Status)
+		if !ok {
+			return nil, domain.ValidationError{Field: "status", Message: "invalid status"}
+		}
+		updates["status"] = canonical
+		updates["status_text"] = statusText
 	}
 	if req.PaymentStatus != nil {
 		updates["payment_status"] = strings.TrimSpace(*req.PaymentStatus)
 	}
 	if req.WarehouseStatus != nil {
 		ws := strings.TrimSpace(*req.WarehouseStatus)
+		switch ws {
+		case "transfer":
+			ws = "picking"
+		case "ready":
+			ws = "packed"
+		case "":
+			ws = "pending"
+		}
 		updates["warehouse_status"] = ws
 		if req.Status == nil {
 			switch ws {
@@ -385,10 +394,10 @@ func (s *ordersService) UpdateOrderDetails(ctx context.Context, orderID int64, r
 			case "inspecting":
 				updates["status"] = "processing"
 				updates["status_text"] = "На осмотре / фото"
-			case "picking", "transfer":
+			case "picking":
 				updates["status"] = "processing"
 				updates["status_text"] = "В процессе сборки"
-			case "packed", "ready":
+			case "packed":
 				updates["status"] = "ready"
 				updates["status_text"] = "Собран / Готов к выдаче"
 			case "shipped":
@@ -407,7 +416,7 @@ func (s *ordersService) UpdateOrderDetails(ctx context.Context, orderID int64, r
 		tn := strings.TrimSpace(*req.TrackingNumber)
 		updates["tracking_number"] = tn
 		if tn != "" && req.Status == nil {
-			updates["status"] = "Отправлен"
+			updates["status"] = "processing"
 			updates["status_text"] = "Отправлен"
 		}
 	}
@@ -423,7 +432,7 @@ func (s *ordersService) UpdateOrderDetails(ctx context.Context, orderID int64, r
 	}
 
 	if s.cache != nil {
-		if err := s.cache.InvalidateOrders(); err != nil {
+		if err := s.cache.InvalidateOrders(ctx); err != nil {
 			slog.WarnContext(ctx, "Failed to invalidate orders cache after updating order details", logger.Err(err))
 		}
 	}
@@ -463,28 +472,24 @@ func (s *ordersService) CompleteOrder(ctx context.Context, orderID int64) error 
 			CreatedAt: time.Now(),
 		}
 		if err := s.orderRepo.CreateSalesHistory(txCtx, salesHistory); err != nil {
-			slog.WarnContext(ctx, "Failed to create sales history entry", logger.Err(err), slog.Int64("order_id", orderID))
+			return fmt.Errorf("failed to create sales history entry: %w", err)
 		}
 
-		payload, _ := json.Marshal(map[string]interface{}{
+		payload, err := json.Marshal(map[string]interface{}{
 			"order_id": orderID,
 			"amount":   totalAmount,
 		})
+		if err != nil {
+			return fmt.Errorf("failed to marshal order_completed outbox payload: %w", err)
+		}
 		return s.orderRepo.CreateOutboxEvent(txCtx, "order", orderID, "order_completed", payload)
 	})
 	if err != nil {
 		return err
 	}
 
-	// 2. Быстрый путь (Fast-path): уведомляем через publisher
-	if s.publisher != nil {
-		if err := s.publisher.PublishOrderCompleted(ctx, orderID, totalAmount); err != nil {
-			slog.WarnContext(ctx, "Fast-path publish failed, Outbox Dispatcher will retry", logger.Err(err), slog.Int64("order_id", orderID))
-		}
-	}
-
 	if s.cache != nil {
-		if err := s.cache.InvalidateOrders(); err != nil {
+		if err := s.cache.InvalidateOrders(ctx); err != nil {
 			slog.WarnContext(ctx, "Failed to invalidate orders cache after completing order", logger.Err(err))
 		}
 	}
@@ -530,12 +535,15 @@ func (s *ordersService) DeleteOrder(ctx context.Context, orderID int64) error {
 		}
 
 		if len(itemsPayload) > 0 {
-			payload, _ := json.Marshal(map[string]interface{}{
+			payload, err := json.Marshal(map[string]interface{}{
 				"order_id": orderID,
 				"items":    itemsPayload,
 			})
+			if err != nil {
+				return fmt.Errorf("failed to marshal order_deleted outbox payload: %w", err)
+			}
 			if err := s.orderRepo.CreateOutboxEvent(txCtx, "order", orderID, "order_deleted", payload); err != nil {
-				slog.WarnContext(ctx, "Failed to create order_deleted outbox event", logger.Err(err), slog.Int64("order_id", orderID))
+				return fmt.Errorf("failed to create order_deleted outbox event: %w", err)
 			}
 		}
 
@@ -557,7 +565,7 @@ func (s *ordersService) DeleteOrder(ctx context.Context, orderID int64) error {
 	}
 
 	if s.cache != nil {
-		if err := s.cache.InvalidateOrders(); err != nil {
+		if err := s.cache.InvalidateOrders(ctx); err != nil {
 			slog.WarnContext(ctx, "Failed to invalidate orders cache after deleting order", logger.Err(err))
 		}
 	}

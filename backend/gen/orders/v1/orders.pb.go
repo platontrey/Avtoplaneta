@@ -100,24 +100,23 @@ func (x *OrderItem) GetPrice() float64 {
 }
 
 type Order struct {
-	state              protoimpl.MessageState `protogen:"open.v1"`
-	Id                 int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	CustomerId         int64                  `protobuf:"varint,2,opt,name=customer_id,json=customerId,proto3" json:"customer_id,omitempty"`
-	SellerId           int64                  `protobuf:"varint,3,opt,name=seller_id,json=sellerId,proto3" json:"seller_id,omitempty"`
-	Seller             string                 `protobuf:"bytes,4,opt,name=seller,proto3" json:"seller,omitempty"`
-	Part               string                 `protobuf:"bytes,5,opt,name=part,proto3" json:"part,omitempty"`
-	PartId             int64                  `protobuf:"varint,6,opt,name=part_id,json=partId,proto3" json:"part_id,omitempty"`
-	Location           string                 `protobuf:"bytes,7,opt,name=location,proto3" json:"location,omitempty"`
-	BuyerNumber        string                 `protobuf:"bytes,8,opt,name=buyer_number,json=buyerNumber,proto3" json:"buyer_number,omitempty"`
-	Status             string                 `protobuf:"bytes,9,opt,name=status,proto3" json:"status,omitempty"`
-	StatusText         string                 `protobuf:"bytes,10,opt,name=status_text,json=statusText,proto3" json:"status_text,omitempty"`
-	AutoDeleted        bool                   `protobuf:"varint,11,opt,name=auto_deleted,json=autoDeleted,proto3" json:"auto_deleted,omitempty"`
-	CreatedAt          *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	CreatedAtFormatted string                 `protobuf:"bytes,13,opt,name=created_at_formatted,json=createdAtFormatted,proto3" json:"created_at_formatted,omitempty"`
-	TimeAgo            string                 `protobuf:"bytes,14,opt,name=time_ago,json=timeAgo,proto3" json:"time_ago,omitempty"`
-	Items              []*OrderItem           `protobuf:"bytes,15,rep,name=items,proto3" json:"items,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	CustomerId    int64                  `protobuf:"varint,2,opt,name=customer_id,json=customerId,proto3" json:"customer_id,omitempty"`
+	SellerId      int64                  `protobuf:"varint,3,opt,name=seller_id,json=sellerId,proto3" json:"seller_id,omitempty"`
+	Seller        string                 `protobuf:"bytes,4,opt,name=seller,proto3" json:"seller,omitempty"`
+	Part          string                 `protobuf:"bytes,5,opt,name=part,proto3" json:"part,omitempty"`
+	PartId        int64                  `protobuf:"varint,6,opt,name=part_id,json=partId,proto3" json:"part_id,omitempty"`
+	Location      string                 `protobuf:"bytes,7,opt,name=location,proto3" json:"location,omitempty"`
+	BuyerNumber   string                 `protobuf:"bytes,8,opt,name=buyer_number,json=buyerNumber,proto3" json:"buyer_number,omitempty"`
+	Status        string                 `protobuf:"bytes,9,opt,name=status,proto3" json:"status,omitempty"`
+	StatusText    string                 `protobuf:"bytes,10,opt,name=status_text,json=statusText,proto3" json:"status_text,omitempty"`
+	AutoDeleted   bool                   `protobuf:"varint,11,opt,name=auto_deleted,json=autoDeleted,proto3" json:"auto_deleted,omitempty"`
+	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	Items         []*OrderItem           `protobuf:"bytes,15,rep,name=items,proto3" json:"items,omitempty"`
+	CompletedAt   *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Order) Reset() {
@@ -234,23 +233,16 @@ func (x *Order) GetCreatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
-func (x *Order) GetCreatedAtFormatted() string {
-	if x != nil {
-		return x.CreatedAtFormatted
-	}
-	return ""
-}
-
-func (x *Order) GetTimeAgo() string {
-	if x != nil {
-		return x.TimeAgo
-	}
-	return ""
-}
-
 func (x *Order) GetItems() []*OrderItem {
 	if x != nil {
 		return x.Items
+	}
+	return nil
+}
+
+func (x *Order) GetCompletedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CompletedAt
 	}
 	return nil
 }
@@ -1074,7 +1066,7 @@ const file_orders_v1_orders_proto_rawDesc = "" +
 	"\border_id\x18\x02 \x01(\x03R\aorderId\x12\x17\n" +
 	"\apart_id\x18\x03 \x01(\x03R\x06partId\x12\x1a\n" +
 	"\bquantity\x18\x04 \x01(\x05R\bquantity\x12\x14\n" +
-	"\x05price\x18\x05 \x01(\x01R\x05price\"\xe9\x03\n" +
+	"\x05price\x18\x05 \x01(\x01R\x05price\"\x87\x04\n" +
 	"\x05Order\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x1f\n" +
 	"\vcustomer_id\x18\x02 \x01(\x03R\n" +
@@ -1091,10 +1083,9 @@ const file_orders_v1_orders_proto_rawDesc = "" +
 	"statusText\x12!\n" +
 	"\fauto_deleted\x18\v \x01(\bR\vautoDeleted\x129\n" +
 	"\n" +
-	"created_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x120\n" +
-	"\x14created_at_formatted\x18\r \x01(\tR\x12createdAtFormatted\x12\x19\n" +
-	"\btime_ago\x18\x0e \x01(\tR\atimeAgo\x12*\n" +
-	"\x05items\x18\x0f \x03(\v2\x14.orders.v1.OrderItemR\x05items\"]\n" +
+	"created_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12*\n" +
+	"\x05items\x18\x0f \x03(\v2\x14.orders.v1.OrderItemR\x05items\x12=\n" +
+	"\fcompleted_at\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\vcompletedAtJ\x04\b\r\x10\x0eJ\x04\b\x0e\x10\x0fR\x14created_at_formattedR\btime_ago\"]\n" +
 	"\x14CreateOrderItemInput\x12 \n" +
 	"\apart_id\x18\x01 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\x06partId\x12#\n" +
 	"\bquantity\x18\x02 \x01(\x05B\a\xbaH\x04\x1a\x02 \x00R\bquantity\"\xfd\x01\n" +
@@ -1187,32 +1178,33 @@ var file_orders_v1_orders_proto_goTypes = []any{
 var file_orders_v1_orders_proto_depIdxs = []int32{
 	18, // 0: orders.v1.Order.created_at:type_name -> google.protobuf.Timestamp
 	0,  // 1: orders.v1.Order.items:type_name -> orders.v1.OrderItem
-	2,  // 2: orders.v1.CreateOrderRequest.items:type_name -> orders.v1.CreateOrderItemInput
-	1,  // 3: orders.v1.CreateOrderResponse.order:type_name -> orders.v1.Order
-	1,  // 4: orders.v1.GetOrdersResponse.orders:type_name -> orders.v1.Order
-	1,  // 5: orders.v1.UpdateOrderStatusResponse.order:type_name -> orders.v1.Order
-	1,  // 6: orders.v1.CompleteOrderResponse.order:type_name -> orders.v1.Order
-	1,  // 7: orders.v1.AddOrderItemResponse.order:type_name -> orders.v1.Order
-	16, // 8: orders.v1.GetMonthlySalesResponse.entries:type_name -> orders.v1.MonthlySalesEntry
-	3,  // 9: orders.v1.OrdersService.CreateOrder:input_type -> orders.v1.CreateOrderRequest
-	5,  // 10: orders.v1.OrdersService.GetOrders:input_type -> orders.v1.GetOrdersRequest
-	7,  // 11: orders.v1.OrdersService.UpdateOrderStatus:input_type -> orders.v1.UpdateOrderStatusRequest
-	9,  // 12: orders.v1.OrdersService.CompleteOrder:input_type -> orders.v1.CompleteOrderRequest
-	11, // 13: orders.v1.OrdersService.DeleteOrder:input_type -> orders.v1.DeleteOrderRequest
-	13, // 14: orders.v1.OrdersService.AddOrderItem:input_type -> orders.v1.AddOrderItemRequest
-	15, // 15: orders.v1.OrdersService.GetMonthlySales:input_type -> orders.v1.GetMonthlySalesRequest
-	4,  // 16: orders.v1.OrdersService.CreateOrder:output_type -> orders.v1.CreateOrderResponse
-	6,  // 17: orders.v1.OrdersService.GetOrders:output_type -> orders.v1.GetOrdersResponse
-	8,  // 18: orders.v1.OrdersService.UpdateOrderStatus:output_type -> orders.v1.UpdateOrderStatusResponse
-	10, // 19: orders.v1.OrdersService.CompleteOrder:output_type -> orders.v1.CompleteOrderResponse
-	12, // 20: orders.v1.OrdersService.DeleteOrder:output_type -> orders.v1.DeleteOrderResponse
-	14, // 21: orders.v1.OrdersService.AddOrderItem:output_type -> orders.v1.AddOrderItemResponse
-	17, // 22: orders.v1.OrdersService.GetMonthlySales:output_type -> orders.v1.GetMonthlySalesResponse
-	16, // [16:23] is the sub-list for method output_type
-	9,  // [9:16] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	18, // 2: orders.v1.Order.completed_at:type_name -> google.protobuf.Timestamp
+	2,  // 3: orders.v1.CreateOrderRequest.items:type_name -> orders.v1.CreateOrderItemInput
+	1,  // 4: orders.v1.CreateOrderResponse.order:type_name -> orders.v1.Order
+	1,  // 5: orders.v1.GetOrdersResponse.orders:type_name -> orders.v1.Order
+	1,  // 6: orders.v1.UpdateOrderStatusResponse.order:type_name -> orders.v1.Order
+	1,  // 7: orders.v1.CompleteOrderResponse.order:type_name -> orders.v1.Order
+	1,  // 8: orders.v1.AddOrderItemResponse.order:type_name -> orders.v1.Order
+	16, // 9: orders.v1.GetMonthlySalesResponse.entries:type_name -> orders.v1.MonthlySalesEntry
+	3,  // 10: orders.v1.OrdersService.CreateOrder:input_type -> orders.v1.CreateOrderRequest
+	5,  // 11: orders.v1.OrdersService.GetOrders:input_type -> orders.v1.GetOrdersRequest
+	7,  // 12: orders.v1.OrdersService.UpdateOrderStatus:input_type -> orders.v1.UpdateOrderStatusRequest
+	9,  // 13: orders.v1.OrdersService.CompleteOrder:input_type -> orders.v1.CompleteOrderRequest
+	11, // 14: orders.v1.OrdersService.DeleteOrder:input_type -> orders.v1.DeleteOrderRequest
+	13, // 15: orders.v1.OrdersService.AddOrderItem:input_type -> orders.v1.AddOrderItemRequest
+	15, // 16: orders.v1.OrdersService.GetMonthlySales:input_type -> orders.v1.GetMonthlySalesRequest
+	4,  // 17: orders.v1.OrdersService.CreateOrder:output_type -> orders.v1.CreateOrderResponse
+	6,  // 18: orders.v1.OrdersService.GetOrders:output_type -> orders.v1.GetOrdersResponse
+	8,  // 19: orders.v1.OrdersService.UpdateOrderStatus:output_type -> orders.v1.UpdateOrderStatusResponse
+	10, // 20: orders.v1.OrdersService.CompleteOrder:output_type -> orders.v1.CompleteOrderResponse
+	12, // 21: orders.v1.OrdersService.DeleteOrder:output_type -> orders.v1.DeleteOrderResponse
+	14, // 22: orders.v1.OrdersService.AddOrderItem:output_type -> orders.v1.AddOrderItemResponse
+	17, // 23: orders.v1.OrdersService.GetMonthlySales:output_type -> orders.v1.GetMonthlySalesResponse
+	17, // [17:24] is the sub-list for method output_type
+	10, // [10:17] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_orders_v1_orders_proto_init() }

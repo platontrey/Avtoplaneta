@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strconv"
 	"strings"
@@ -35,74 +36,78 @@ func NewPartsGRPCServer(service service.InventoryService, defectReports *service
 // GetInventory возвращает список запчастей с фильтрами
 func (s *partsGRPCServer) GetInventory(ctx context.Context, req *partsv1.GetInventoryRequest) (*partsv1.GetInventoryResponse, error) {
 	params := domain.InventoryQueryParams{
-		Search:             req.Search,
-		Category:           req.Category,
-		Brand:              req.Brand,
-		Model:              req.Model,
-		Location:           req.Location,
-		Address:            req.Address,
-		Salesman:           req.Salesman,
-		Status:             req.Status,
-		HasPhoto:           req.HasPhoto,
-		Number:             req.Number,
-		OEMCode:            req.OemCode,
-		VIN:                req.Vin,
-		BodyBrand:          req.BodyBrand,
-		EngineBrand:        req.EngineBrand,
-		CarReleaseDate:     req.CarReleaseDate,
-		CarReleasePeriod:   req.CarReleasePeriod,
-		Transmission:       req.Transmission,
-		Drive:              req.Drive,
-		Condition:          req.Condition,
-		Manufacturer:       req.Manufacturer,
-		Defect:             req.Defect,
-		Color:              req.Color,
-		MinPrice:           req.MinPrice,
-		MaxPrice:           req.MaxPrice,
-		MinQuantity:        req.MinQuantity,
-		MaxQuantity:        req.MaxQuantity,
-		FrontRear:          req.FrontRear,
-		LeftRight:          req.LeftRight,
-		TopBottom:          req.TopBottom,
-		ManufacturerCode:   req.ManufacturerCode,
-		SupplierCode:       req.SupplierCode,
-		TransmissionModel:  req.TransmissionModel,
-		WearPercentage:     req.WearPercentage,
-		Season:             req.Season,
-		Diameter:           req.Diameter,
-		Width:              req.Width,
-		Profile:            req.Profile,
-		TireQuantity:       req.TireQuantity,
-		Drilling:           req.Drilling,
-		Offset:             req.Offset,
-		CenterHoleDiameter: req.CenterHoleDiameter,
-		TireModel:          req.TireModel,
-		Page:               int(req.Page),
-		Limit:              int(req.Limit),
+		Search:             req.GetSearch(),
+		Category:           req.GetCategory(),
+		Brand:              req.GetBrand(),
+		Model:              req.GetModel(),
+		Location:           req.GetLocation(),
+		Address:            req.GetAddress(),
+		Salesman:           req.GetSalesman(),
+		Status:             req.GetStatus(),
+		HasPhoto:           req.GetHasPhoto(),
+		Number:             req.GetNumber(),
+		OEMCode:            req.GetOemCode(),
+		VIN:                req.GetVin(),
+		BodyBrand:          req.GetBodyBrand(),
+		EngineBrand:        req.GetEngineBrand(),
+		CarReleaseDate:     req.GetCarReleaseDate(),
+		CarReleasePeriod:   req.GetCarReleasePeriod(),
+		Transmission:       req.GetTransmission(),
+		Drive:              req.GetDrive(),
+		Condition:          req.GetCondition(),
+		Manufacturer:       req.GetManufacturer(),
+		Defect:             req.GetDefect(),
+		Color:              req.GetColor(),
+		MinPrice:           req.GetMinPrice(),
+		MaxPrice:           req.GetMaxPrice(),
+		MinQuantity:        req.GetMinQuantity(),
+		MaxQuantity:        req.GetMaxQuantity(),
+		FrontRear:          req.GetFrontRear(),
+		LeftRight:          req.GetLeftRight(),
+		TopBottom:          req.GetTopBottom(),
+		ManufacturerCode:   req.GetManufacturerCode(),
+		SupplierCode:       req.GetSupplierCode(),
+		TransmissionModel:  req.GetTransmissionModel(),
+		WearPercentage:     req.GetWearPercentage(),
+		Season:             req.GetSeason(),
+		Diameter:           req.GetDiameter(),
+		Width:              req.GetWidth(),
+		Profile:            req.GetProfile(),
+		TireQuantity:       req.GetTireQuantity(),
+		Drilling:           req.GetDrilling(),
+		Offset:             req.GetOffset(),
+		CenterHoleDiameter: req.GetCenterHoleDiameter(),
+		TireModel:          req.GetTireModel(),
+		Cursor:             strings.TrimSpace(req.GetCursor()),
+		Limit:              int(req.GetLimit()),
 	}
 
-	if params.Page == 0 {
-		params.Page = 1
-	}
-	if params.Limit == 0 {
+	if params.Limit <= 0 {
 		params.Limit = 50
 	}
+	if params.Limit > 1000 {
+		params.Limit = 1000
+	}
 
-	parts, total, err := s.service.GetInventoryWithCount(ctx, params)
+	page, err := s.service.GetInventoryWithCount(ctx, params)
 	if err != nil {
+		if errors.Is(err, domain.ErrValidation) {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
 		return nil, status.Errorf(codes.Internal, "не удалось получить инвентарь: %v", err)
 	}
 
-	protoParts := make([]*partsv1.Part, len(parts))
-	for i := range parts {
-		protoParts[i] = parts[i].ToProto()
+	protoParts := make([]*partsv1.Part, len(page.Parts))
+	for i := range page.Parts {
+		protoParts[i] = page.Parts[i].ToProto()
 	}
 
 	return &partsv1.GetInventoryResponse{
-		Parts: protoParts,
-		Total: int32(total),
-		Page:  req.Page,
-		Limit: req.Limit,
+		Parts:      protoParts,
+		Total:      int32(page.Total),
+		Limit:      int32(page.Limit),
+		NextCursor: page.NextCursor,
+		HasMore:    page.HasMore,
 	}, nil
 }
 
@@ -156,51 +161,51 @@ func (s *partsGRPCServer) IncreasePartQuantity(ctx context.Context, req *partsv1
 func (s *partsGRPCServer) AddPart(ctx context.Context, req *partsv1.AddPartRequest) (*partsv1.AddPartResponse, error) {
 	part := &domain.Part{
 		PartCore: domain.PartCore{
-			Name:        req.Name,
-			Quantity:    int(req.Quantity),
-			Description: req.Description,
-			Category:    req.Category,
-			Price:       req.Price,
-			Salesman:    req.Salesman,
-			Location:    req.Location,
-			Address:     req.Address,
-			Status:      req.Status,
-			Brand:       req.Brand,
-			Model:       req.Model,
+			Name:        req.GetName(),
+			Quantity:    int(req.GetQuantity()),
+			Description: req.GetDescription(),
+			Category:    req.GetCategory(),
+			Price:       req.GetPrice(),
+			Salesman:    req.GetSalesman(),
+			Location:    req.GetLocation(),
+			Address:     req.GetAddress(),
+			Status:      req.GetStatus(),
+			Brand:       req.GetBrand(),
+			Model:       req.GetModel(),
 			SellerID:    req.GetSellerId(),
-			VIN:         req.Vin,
+			VIN:         req.GetVin(),
 		},
 		PartSpecifications: domain.PartSpecifications{
-			BodyBrand:         req.BodyBrand,
-			EngineBrand:       req.EngineBrand,
-			CarReleaseDate:    req.CarReleaseDate,
-			CarReleasePeriod:  req.CarReleasePeriod,
-			FrontRear:         req.FrontRear,
-			LeftRight:         req.LeftRight,
-			TopBottom:         req.TopBottom,
-			Number:            req.Number,
-			Manufacturer:      req.Manufacturer,
-			ManufacturerCode:  req.ManufacturerCode,
-			OEMCode:           req.OemCode,
-			Color:             req.Color,
-			Condition:         req.Condition,
-			SupplierCode:      req.SupplierCode,
-			Defect:            req.Defect,
-			Transmission:      req.Transmission,
-			TransmissionModel: req.TransmissionModel,
-			Drive:             req.Drive,
-			WearPercentage:    req.WearPercentage,
+			BodyBrand:         req.GetBodyBrand(),
+			EngineBrand:       req.GetEngineBrand(),
+			CarReleaseDate:    req.GetCarReleaseDate(),
+			CarReleasePeriod:  req.GetCarReleasePeriod(),
+			FrontRear:         req.GetFrontRear(),
+			LeftRight:         req.GetLeftRight(),
+			TopBottom:         req.GetTopBottom(),
+			Number:            req.GetNumber(),
+			Manufacturer:      req.GetManufacturer(),
+			ManufacturerCode:  req.GetManufacturerCode(),
+			OEMCode:           req.GetOemCode(),
+			Color:             req.GetColor(),
+			Condition:         req.GetCondition(),
+			SupplierCode:      req.GetSupplierCode(),
+			Defect:            req.GetDefect(),
+			Transmission:      req.GetTransmission(),
+			TransmissionModel: req.GetTransmissionModel(),
+			Drive:             req.GetDrive(),
+			WearPercentage:    req.GetWearPercentage(),
 		},
 		PartTireSpecifications: domain.PartTireSpecifications{
-			Season:             req.Season,
-			Diameter:           req.Diameter,
-			Width:              req.Width,
-			Profile:            req.Profile,
-			TireQuantity:       req.TireQuantity,
-			Drilling:           req.Drilling,
-			Offset:             req.Offset,
-			CenterHoleDiameter: req.CenterHoleDiameter,
-			TireModel:          req.TireModel,
+			Season:             req.GetSeason(),
+			Diameter:           req.GetDiameter(),
+			Width:              req.GetWidth(),
+			Profile:            req.GetProfile(),
+			TireQuantity:       req.GetTireQuantity(),
+			Drilling:           req.GetDrilling(),
+			Offset:             req.GetOffset(),
+			CenterHoleDiameter: req.GetCenterHoleDiameter(),
+			TireModel:          req.GetTireModel(),
 		},
 	}
 
@@ -217,129 +222,129 @@ func (s *partsGRPCServer) UpdatePart(ctx context.Context, req *partsv1.UpdatePar
 	updates := make(map[string]interface{})
 
 	if req.Name != nil {
-		updates["name"] = *req.Name
+		updates["name"] = req.GetName()
 	}
 	if req.Quantity != nil {
-		updates["quantity"] = int(*req.Quantity)
+		updates["quantity"] = int(req.GetQuantity())
 	}
 	if req.Description != nil {
-		updates["description"] = *req.Description
+		updates["description"] = req.GetDescription()
 	}
 	if req.Category != nil {
-		updates["category"] = *req.Category
+		updates["category"] = req.GetCategory()
 	}
 	if req.Price != nil {
-		updates["price"] = *req.Price
+		updates["price"] = req.GetPrice()
 	}
 	if req.Salesman != nil {
-		updates["salesman"] = *req.Salesman
+		updates["salesman"] = req.GetSalesman()
 	}
 	if req.Location != nil {
-		updates["location"] = *req.Location
+		updates["location"] = req.GetLocation()
 	}
 	if req.Address != nil {
-		updates["address"] = *req.Address
+		updates["address"] = req.GetAddress()
 	}
 	if req.Status != nil {
-		updates["status"] = *req.Status
+		updates["status"] = req.GetStatus()
 	}
 	if req.Brand != nil {
-		updates["brand"] = *req.Brand
+		updates["brand"] = req.GetBrand()
 	}
 	if req.Model != nil {
-		updates["model"] = *req.Model
+		updates["model"] = req.GetModel()
 	}
 	if req.SellerId != nil {
 		updates["seller_id"] = req.GetSellerId()
 	}
 	if req.Vin != nil {
-		updates["vin"] = *req.Vin
+		updates["vin"] = req.GetVin()
 	}
 	// Specifications
 	if req.BodyBrand != nil {
-		updates["body_brand"] = *req.BodyBrand
+		updates["body_brand"] = req.GetBodyBrand()
 	}
 	if req.EngineBrand != nil {
-		updates["engine_brand"] = *req.EngineBrand
+		updates["engine_brand"] = req.GetEngineBrand()
 	}
 	if req.CarReleaseDate != nil {
-		updates["car_release_date"] = *req.CarReleaseDate
+		updates["car_release_date"] = req.GetCarReleaseDate()
 	}
 	if req.CarReleasePeriod != nil {
-		updates["car_release_period"] = *req.CarReleasePeriod
+		updates["car_release_period"] = req.GetCarReleasePeriod()
 	}
 	if req.FrontRear != nil {
-		updates["front_rear"] = *req.FrontRear
+		updates["front_rear"] = req.GetFrontRear()
 	}
 	if req.LeftRight != nil {
-		updates["left_right"] = *req.LeftRight
+		updates["left_right"] = req.GetLeftRight()
 	}
 	if req.TopBottom != nil {
-		updates["top_bottom"] = *req.TopBottom
+		updates["top_bottom"] = req.GetTopBottom()
 	}
 	if req.Number != nil {
-		updates["number"] = *req.Number
+		updates["number"] = req.GetNumber()
 	}
 	if req.Manufacturer != nil {
-		updates["manufacturer"] = *req.Manufacturer
+		updates["manufacturer"] = req.GetManufacturer()
 	}
 	if req.ManufacturerCode != nil {
-		updates["manufacturer_code"] = *req.ManufacturerCode
+		updates["manufacturer_code"] = req.GetManufacturerCode()
 	}
 	if req.OemCode != nil {
-		updates["oem_code"] = *req.OemCode
+		updates["oem_code"] = req.GetOemCode()
 	}
 	if req.Color != nil {
-		updates["color"] = *req.Color
+		updates["color"] = req.GetColor()
 	}
 	if req.Condition != nil {
-		updates["condition"] = *req.Condition
+		updates["condition"] = req.GetCondition()
 	}
 	if req.SupplierCode != nil {
-		updates["supplier_code"] = *req.SupplierCode
+		updates["supplier_code"] = req.GetSupplierCode()
 	}
 	if req.Defect != nil {
-		updates["defect"] = *req.Defect
+		updates["defect"] = req.GetDefect()
 	}
 	if req.Transmission != nil {
-		updates["transmission"] = *req.Transmission
+		updates["transmission"] = req.GetTransmission()
 	}
 	if req.TransmissionModel != nil {
-		updates["transmission_model"] = *req.TransmissionModel
+		updates["transmission_model"] = req.GetTransmissionModel()
 	}
 	if req.Drive != nil {
-		updates["drive"] = *req.Drive
+		updates["drive"] = req.GetDrive()
 	}
 	if req.WearPercentage != nil {
-		updates["wear_percentage"] = *req.WearPercentage
+		updates["wear_percentage"] = req.GetWearPercentage()
 	}
 	// Tire specifications
 	if req.Season != nil {
-		updates["season"] = *req.Season
+		updates["season"] = req.GetSeason()
 	}
 	if req.Diameter != nil {
-		updates["diameter"] = *req.Diameter
+		updates["diameter"] = req.GetDiameter()
 	}
 	if req.Width != nil {
-		updates["width"] = *req.Width
+		updates["width"] = req.GetWidth()
 	}
 	if req.Profile != nil {
-		updates["profile"] = *req.Profile
+		updates["profile"] = req.GetProfile()
 	}
 	if req.TireQuantity != nil {
-		updates["tire_quantity"] = *req.TireQuantity
+		updates["tire_quantity"] = req.GetTireQuantity()
 	}
 	if req.Drilling != nil {
-		updates["drilling"] = *req.Drilling
+		updates["drilling"] = req.GetDrilling()
 	}
 	if req.Offset != nil {
-		updates["offset"] = *req.Offset
+		updates["offset"] = req.GetOffset()
 	}
 	if req.CenterHoleDiameter != nil {
-		updates["center_hole_diameter"] = *req.CenterHoleDiameter
+		updates["center_hole_diameter"] = req.GetCenterHoleDiameter()
 	}
 	if req.TireModel != nil {
-		updates["tire_model"] = *req.TireModel
+		updates["tire_model"] = req.GetTireModel()
 	}
 
 	if len(updates) == 0 {
@@ -395,7 +400,7 @@ func (s *partsGRPCServer) UploadPartPhoto(stream partsv1.PartsService_UploadPart
 			return status.Errorf(codes.Internal, "ошибка чтения stream: %v", err)
 		}
 		partID = chunk.GetPartId()
-		fileData = append(fileData, chunk.Data...)
+		fileData = append(fileData, chunk.GetData()...)
 	}
 
 	if partID == 0 {
@@ -467,74 +472,75 @@ func (s *partsGRPCServer) GetStatistics(ctx context.Context, req *partsv1.GetSta
 
 // UpdateEarnings обновляет заработок
 func (s *partsGRPCServer) UpdateEarnings(ctx context.Context, req *partsv1.UpdateEarningsRequest) (*partsv1.UpdateEarningsResponse, error) {
-	if err := s.service.UpdateEarnings(ctx, req.Amount); err != nil {
+	if err := s.service.UpdateEarnings(ctx, req.GetAmount()); err != nil {
 		return nil, status.Errorf(codes.Internal, "не удалось обновить заработок: %v", err)
 	}
-	return &partsv1.UpdateEarningsResponse{TotalEarnings: req.Amount}, nil
+	return &partsv1.UpdateEarningsResponse{TotalEarnings: req.GetAmount()}, nil
 }
 
 func defectReportRequestFromProto(req *partsv1.CreateDefectReportRequest) catalog.DefectReportRequest {
-	year, _ := strconv.Atoi(req.Year)
-	mileage, _ := strconv.Atoi(req.Mileage)
+	year, _ := strconv.Atoi(req.GetYear())
+	mileage, _ := strconv.Atoi(req.GetMileage())
+	selectedParts := req.GetSelectedParts()
 	report := catalog.DefectReportRequest{
-		Brand:             req.Brand,
-		Model:             req.Model,
+		Brand:             req.GetBrand(),
+		Model:             req.GetModel(),
 		Year:              year,
-		CarReleasePeriod:  req.CarReleasePeriod,
-		VIN:               req.Vin,
+		CarReleasePeriod:  req.GetCarReleasePeriod(),
+		VIN:               req.GetVin(),
 		Mileage:           mileage,
-		Description:       req.Description,
-		EngineBrand:       req.EngineBrand,
-		BodyBrand:         req.BodyBrand,
-		InteriorColor:     req.InteriorColor,
-		BodyColor:         req.BodyColor,
-		Transmission:      req.Transmission,
-		TransmissionModel: req.TransmissionModel,
-		Drive:             req.Drive,
-		CatalogVersion:    req.CatalogVersion,
-		SellerName:        req.Salesman,
+		Description:       req.GetDescription(),
+		EngineBrand:       req.GetEngineBrand(),
+		BodyBrand:         req.GetBodyBrand(),
+		InteriorColor:     req.GetInteriorColor(),
+		BodyColor:         req.GetBodyColor(),
+		Transmission:      req.GetTransmission(),
+		TransmissionModel: req.GetTransmissionModel(),
+		Drive:             req.GetDrive(),
+		CatalogVersion:    req.GetCatalogVersion(),
+		SellerName:        req.GetSalesman(),
 		SellerID:          req.GetSellerId(),
-		SelectedParts:     make([]catalog.DefectReportPart, 0, len(req.SelectedParts)),
+		SelectedParts:     make([]catalog.DefectReportPart, 0, len(selectedParts)),
 	}
 
-	for _, part := range req.SelectedParts {
+	for _, part := range selectedParts {
 		report.SelectedParts = append(report.SelectedParts, catalog.DefectReportPart{
-			Name:               part.Name,
-			Category:           part.Category,
-			Description:        part.Description,
-			Quantity:           int(part.Quantity),
-			Price:              part.Price,
-			Location:           part.Location,
-			Address:            part.Address,
-			BodyBrand:          part.BodyBrand,
-			EngineBrand:        part.EngineBrand,
-			CarReleaseDate:     part.CarReleaseDate,
-			CarReleasePeriod:   part.CarReleasePeriod,
-			FrontRear:          part.FrontRear,
-			LeftRight:          part.LeftRight,
-			TopBottom:          part.TopBottom,
-			Number:             part.Number,
-			Manufacturer:       part.Manufacturer,
-			ManufacturerCode:   part.ManufacturerCode,
-			OEMCode:            part.OemCode,
-			Color:              part.Color,
-			Condition:          part.Condition,
-			SupplierCode:       part.SupplierCode,
-			Defect:             part.Defect,
-			Transmission:       part.Transmission,
-			TransmissionModel:  part.TransmissionModel,
-			Drive:              part.Drive,
-			WearPercentage:     part.WearPercentage,
-			Season:             part.Season,
-			Diameter:           part.Diameter,
-			Width:              part.Width,
-			Profile:            part.Profile,
-			TireQuantity:       part.TireQuantity,
-			Drilling:           part.Drilling,
-			Offset:             part.Offset,
-			CenterHoleDiameter: part.CenterHoleDiameter,
-			TireModel:          part.TireModel,
-			VIN:                part.Vin,
+			Name:               part.GetName(),
+			Category:           part.GetCategory(),
+			Description:        part.GetDescription(),
+			Quantity:           int(part.GetQuantity()),
+			Price:              part.GetPrice(),
+			Location:           part.GetLocation(),
+			Address:            part.GetAddress(),
+			BodyBrand:          part.GetBodyBrand(),
+			EngineBrand:        part.GetEngineBrand(),
+			CarReleaseDate:     part.GetCarReleaseDate(),
+			CarReleasePeriod:   part.GetCarReleasePeriod(),
+			FrontRear:          part.GetFrontRear(),
+			LeftRight:          part.GetLeftRight(),
+			TopBottom:          part.GetTopBottom(),
+			Number:             part.GetNumber(),
+			Manufacturer:       part.GetManufacturer(),
+			ManufacturerCode:   part.GetManufacturerCode(),
+			OEMCode:            part.GetOemCode(),
+			Color:              part.GetColor(),
+			Condition:          part.GetCondition(),
+			SupplierCode:       part.GetSupplierCode(),
+			Defect:             part.GetDefect(),
+			Transmission:       part.GetTransmission(),
+			TransmissionModel:  part.GetTransmissionModel(),
+			Drive:              part.GetDrive(),
+			WearPercentage:     part.GetWearPercentage(),
+			Season:             part.GetSeason(),
+			Diameter:           part.GetDiameter(),
+			Width:              part.GetWidth(),
+			Profile:            part.GetProfile(),
+			TireQuantity:       part.GetTireQuantity(),
+			Drilling:           part.GetDrilling(),
+			Offset:             part.GetOffset(),
+			CenterHoleDiameter: part.GetCenterHoleDiameter(),
+			TireModel:          part.GetTireModel(),
+			VIN:                part.GetVin(),
 		})
 	}
 
@@ -587,22 +593,22 @@ func defectReportPartToProto(part catalog.DefectReportPart) *partsv1.DefectRepor
 // ничего не записывая и не публикуя. Набор строит сервер по каталогу.
 func (s *partsGRPCServer) PreviewDefectReport(ctx context.Context, req *partsv1.PreviewDefectReportRequest) (*partsv1.PreviewDefectReportResponse, error) {
 	report := catalog.DefectReportRequest{
-		Brand:             req.Brand,
-		Model:             req.Model,
-		CarReleasePeriod:  req.CarReleasePeriod,
-		VIN:               req.Vin,
-		Description:       req.Description,
-		EngineBrand:       req.EngineBrand,
-		BodyBrand:         req.BodyBrand,
-		InteriorColor:     req.InteriorColor,
-		BodyColor:         req.BodyColor,
-		Transmission:      req.Transmission,
-		TransmissionModel: req.TransmissionModel,
-		Drive:             req.Drive,
-		CatalogVersion:    req.CatalogVersion,
+		Brand:             req.GetBrand(),
+		Model:             req.GetModel(),
+		CarReleasePeriod:  req.GetCarReleasePeriod(),
+		VIN:               req.GetVin(),
+		Description:       req.GetDescription(),
+		EngineBrand:       req.GetEngineBrand(),
+		BodyBrand:         req.GetBodyBrand(),
+		InteriorColor:     req.GetInteriorColor(),
+		BodyColor:         req.GetBodyColor(),
+		Transmission:      req.GetTransmission(),
+		TransmissionModel: req.GetTransmissionModel(),
+		Drive:             req.GetDrive(),
+		CatalogVersion:    req.GetCatalogVersion(),
 	}
-	report.Year, _ = strconv.Atoi(req.Year)
-	report.Mileage, _ = strconv.Atoi(req.Mileage)
+	report.Year, _ = strconv.Atoi(req.GetYear())
+	report.Mileage, _ = strconv.Atoi(req.GetMileage())
 
 	prepared, err := s.defectReports.Preview(ctx, report)
 	if err != nil {
@@ -670,7 +676,7 @@ func (s *partsGRPCServer) GetSupplierCodes(ctx context.Context, req *partsv1.Get
 
 // DeleteZeroQuantityParts удаляет запчасти с нулевым количеством
 func (s *partsGRPCServer) DeleteZeroQuantityParts(ctx context.Context, req *partsv1.DeleteZeroQuantityPartsRequest) (*partsv1.DeleteZeroQuantityPartsResponse, error) {
-	count, err := s.service.DeleteZeroQuantityPartsBySupplier(ctx, req.SupplierCode)
+	count, err := s.service.DeleteZeroQuantityPartsBySupplier(ctx, req.GetSupplierCode())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "не удалось удалить запчасти: %v", err)
 	}
@@ -714,7 +720,6 @@ func (s *partsGRPCServer) DeleteShelf(ctx context.Context, req *partsv1.DeleteSh
 	}
 	return &partsv1.DeleteShelfResponse{Success: true}, nil
 }
-
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 

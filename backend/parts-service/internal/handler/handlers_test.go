@@ -27,15 +27,19 @@ func (m *MockInventoryService) GetInventory(ctx context.Context, params domain.I
 	return args.Get(0).([]domain.Part), args.Error(1)
 }
 
-func (m *MockInventoryService) GetInventoryWithCount(ctx context.Context, params domain.InventoryQueryParams) ([]domain.Part, int64, error) {
+func (m *MockInventoryService) GetInventoryWithCount(ctx context.Context, params domain.InventoryQueryParams) (domain.InventoryPage, error) {
 	for _, call := range m.ExpectedCalls {
 		if call.Method == "GetInventoryWithCount" {
 			args := m.Called(ctx, params)
-			return args.Get(0).([]domain.Part), args.Get(1).(int64), args.Error(2)
+			return args.Get(0).(domain.InventoryPage), args.Error(1)
 		}
 	}
 	parts, err := m.GetInventory(ctx, params)
-	return parts, int64(len(parts)), err
+	return domain.InventoryPage{
+		Parts: parts,
+		Total: int64(len(parts)),
+		Limit: params.Limit,
+	}, err
 }
 
 func (m *MockInventoryService) AddPart(ctx context.Context, part *domain.Part) (*domain.Part, error) {
@@ -58,9 +62,9 @@ func (m *MockInventoryService) MarkPartForDeletion(ctx context.Context, id int64
 	return args.Error(0)
 }
 
-func (m *MockInventoryService) GetStatistics(ctx context.Context) (domain.StatisticsResponse, error) {
+func (m *MockInventoryService) GetStatistics(ctx context.Context) (domain.InventoryStatistics, error) {
 	args := m.Called(ctx)
-	return args.Get(0).(domain.StatisticsResponse), args.Error(1)
+	return args.Get(0).(domain.InventoryStatistics), args.Error(1)
 }
 
 func (m *MockInventoryService) InventoryVersion(context.Context) (string, error) {
@@ -128,7 +132,6 @@ func (m *MockInventoryService) DeleteShelf(ctx context.Context, id int64) error 
 	args := m.Called(ctx, id)
 	return args.Error(0)
 }
-
 
 func (m *MockInventoryService) UploadPartPhoto(ctx context.Context, id int64, c *gin.Context) (string, error) {
 	args := m.Called(ctx, id, c)
@@ -231,9 +234,9 @@ func (suite *HandlersTestSuite) TestGetInventoryHandler() {
 		{PartCore: domain.PartCore{ID: 1, Name: "Test Part", Quantity: 10}},
 	}
 
-	suite.mockService.On("GetInventoryWithCount", mock.Anything, mock.AnythingOfType("domain.InventoryQueryParams")).Return(expectedParts, int64(1), nil)
+	suite.mockService.On("GetInventoryWithCount", mock.Anything, mock.AnythingOfType("domain.InventoryQueryParams")).Return(domain.InventoryPage{Parts: expectedParts, Total: 1, Limit: 10}, nil)
 
-	req, _ := http.NewRequest("GET", "/api/inventory?page=1&limit=10", nil)
+	req, _ := http.NewRequest("GET", "/api/inventory?limit=10", nil)
 	w := httptest.NewRecorder()
 
 	suite.router.ServeHTTP(w, req)
@@ -253,9 +256,17 @@ func (suite *HandlersTestSuite) TestGetInventoryV1Handler() {
 		{PartCore: domain.PartCore{ID: 1, Name: "Test Part", Quantity: 10}},
 	}
 
-	suite.mockService.On("GetInventoryWithCount", mock.Anything, mock.AnythingOfType("domain.InventoryQueryParams")).Return(expectedParts, int64(1), nil).Once()
+	suite.mockService.On("GetInventoryWithCount", mock.Anything, mock.MatchedBy(func(p domain.InventoryQueryParams) bool {
+		return p.Cursor == "cur-1" && p.Limit == 10
+	})).Return(domain.InventoryPage{
+		Parts:      expectedParts,
+		Total:      2,
+		Limit:      10,
+		NextCursor: "cur-2",
+		HasMore:    true,
+	}, nil).Once()
 
-	req, _ := http.NewRequest("GET", "/api/v1/inventory?page=1&limit=10", nil)
+	req, _ := http.NewRequest("GET", "/api/v1/inventory?cursor=cur-1&limit=10", nil)
 	w := httptest.NewRecorder()
 
 	suite.router.ServeHTTP(w, req)
@@ -263,16 +274,32 @@ func (suite *HandlersTestSuite) TestGetInventoryV1Handler() {
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
 	var response struct {
-		Parts []domain.Part `json:"parts"`
-		Total int           `json:"total"`
-		Page  int           `json:"page"`
-		Limit int           `json:"limit"`
+		Parts      []domain.Part `json:"parts"`
+		Total      int           `json:"total"`
+		Limit      int           `json:"limit"`
+		NextCursor string        `json:"next_cursor"`
+		HasMore    bool          `json:"has_more"`
 	}
 	err := json.Unmarshal(w.Body.Bytes(), &response)
 	assert.NoError(suite.T(), err)
 	assert.Len(suite.T(), response.Parts, 1)
 	assert.Equal(suite.T(), "Test Part", response.Parts[0].Name)
-	assert.Equal(suite.T(), 1, response.Total)
+	assert.Equal(suite.T(), 2, response.Total)
+	assert.Equal(suite.T(), "cur-2", response.NextCursor)
+	assert.True(suite.T(), response.HasMore)
+}
+
+func (suite *HandlersTestSuite) TestGetInventoryV1Handler_InvalidCursorReturnsBadRequest() {
+	suite.mockService.On("GetInventoryWithCount", mock.Anything, mock.MatchedBy(func(p domain.InventoryQueryParams) bool {
+		return p.Cursor == "invalid!"
+	})).Return(domain.InventoryPage{}, domain.NewDomainError(domain.ErrValidation, "некорректный курсор пагинации")).Once()
+
+	req, _ := http.NewRequest("GET", "/api/v1/inventory?cursor=invalid!", nil)
+	w := httptest.NewRecorder()
+
+	suite.router.ServeHTTP(w, req)
+
+	assert.Equal(suite.T(), http.StatusBadRequest, w.Code)
 }
 
 // TestAddPartHandler - тест добавления запчасти
@@ -381,7 +408,7 @@ func (suite *HandlersTestSuite) TestDeletePartHandler() {
 
 // TestGetStatisticsHandler - тест получения статистики
 func (suite *HandlersTestSuite) TestGetStatisticsHandler() {
-	expectedStats := domain.StatisticsResponse{
+	expectedStats := domain.InventoryStatistics{
 		TotalParts:    10,
 		TotalQuantity: 50,
 		TotalValue:    1000.0,
@@ -400,7 +427,7 @@ func (suite *HandlersTestSuite) TestGetStatisticsHandler() {
 
 	assert.Equal(suite.T(), http.StatusOK, w.Code)
 
-	var response domain.StatisticsResponse
+	var response StatisticsResponse
 	err := json.Unmarshal(w.Body.Bytes(), &response)
 	assert.NoError(suite.T(), err)
 	assert.Equal(suite.T(), 10, response.TotalParts)
@@ -650,4 +677,57 @@ func TestSetupRoutes(t *testing.T) {
 	w2 := httptest.NewRecorder()
 	r.ServeHTTP(w2, req2)
 	assert.Equal(t, http.StatusOK, w2.Code)
+}
+
+func TestSetupRoutes_RBAC(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	mockService := new(MockInventoryService)
+	handler := &Handler{inventoryService: mockService}
+	SetupRoutes(r, handler)
+
+	t.Run("Unauthenticated mutation returns 401", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/parts", bytes.NewBufferString(`{"name":"X"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("Unauthenticated admin endpoint returns 401", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodDelete, "/api/v1/admin/shelves/1", nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("Unknown role returns 403 on mutation", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/parts", bytes.NewBufferString(`{"name":"X"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-User-ID", "1")
+		req.Header.Set("X-User-Role", "guest")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+
+	t.Run("Operator forbidden on admin endpoint", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodDelete, "/api/v1/admin/shelves/1", nil)
+		req.Header.Set("X-User-ID", "1")
+		req.Header.Set("X-User-Role", "operator")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+
+	t.Run("Admin allowed on admin endpoint", func(t *testing.T) {
+		mockService.On("DeleteShelf", mock.Anything, int64(1)).Return(nil).Once()
+		req, _ := http.NewRequest(http.MethodDelete, "/api/v1/admin/shelves/1", nil)
+		req.Header.Set("X-User-ID", "1")
+		req.Header.Set("X-User-Role", "admin")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusOK, w.Code)
+		mockService.AssertExpectations(t)
+	})
 }

@@ -17,8 +17,8 @@ type Config struct {
 
 func LoadConfig() *Config {
 	cfg := &Config{
-		Port:          env.String("PORT", "8090"),
-		GRPCPort:      env.String("GRPC_PORT", "9095"),
+		Port:          env.String("PORT", "8086"),
+		GRPCPort:      env.String("GRPC_PORT", "9086"),
 		DatabaseURL:   env.String("DATABASE_URL", "postgres://postgres:postgres@localhost:5432/template_db?sslmode=disable"),
 		RedisURL:      env.String("REDIS_URL", "localhost:6379"),
 		RedisPassword: env.String("REDIS_PASSWORD", ""),

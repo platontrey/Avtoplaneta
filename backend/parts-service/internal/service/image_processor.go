@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -32,8 +33,12 @@ var imageProcessingSem = make(chan struct{}, 2)
 // OptimizeAndSaveImage декодирует изображение из src, применяет авто-ориентацию по EXIF,
 // пропорционально масштабирует до MaxImageDimension (если исходник крупнее), накладывает
 // на белый фон (при наличии прозрачности) и сохраняет как качественный Progressive JPEG.
-func OptimizeAndSaveImage(src io.Reader, destinationPath string) error {
-	imageProcessingSem <- struct{}{}
+func OptimizeAndSaveImage(ctx context.Context, src io.Reader, destinationPath string) error {
+	select {
+	case imageProcessingSem <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	defer func() { <-imageProcessingSem }()
 
 	// 1. Декодируем изображение с авто-ориентацией по EXIF
@@ -93,8 +98,8 @@ func OptimizeAndSaveImage(src io.Reader, destinationPath string) error {
 }
 
 // OptimizeAndSaveImageBytes обрабатывает срез байтов (для gRPC streaming upload)
-func OptimizeAndSaveImageBytes(data []byte, destinationPath string) error {
-	return OptimizeAndSaveImage(bytes.NewReader(data), destinationPath)
+func OptimizeAndSaveImageBytes(ctx context.Context, data []byte, destinationPath string) error {
+	return OptimizeAndSaveImage(ctx, bytes.NewReader(data), destinationPath)
 }
 
 // compositeOverWhite накладывает изображение на белый холст с альфа-блендингом для сохранения в JPEG без черных артефактов

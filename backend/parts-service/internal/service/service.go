@@ -11,7 +11,6 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	partsv1 "avtoplaneta/gen/parts/v1"
-	"avtoplaneta/pkg/constants"
 	"avtoplaneta/pkg/logger"
 	"avtoplaneta/pkg/redisclient"
 	"avtoplaneta/pkg/userdirectory"
@@ -33,17 +32,17 @@ const (
 // Содержит всю логику валидации, обработки и координации между репозиторием и внешними сервисами
 type InventoryService interface {
 	// GetInventory Основные операции с запчастями
-	GetInventory(ctx context.Context, params domain.InventoryQueryParams) ([]domain.Part, error)                  // Получает список запчастей с фильтрами
-	GetInventoryWithCount(ctx context.Context, params domain.InventoryQueryParams) ([]domain.Part, int64, error) // Получает запчасти и общее количество
-	AddPart(ctx context.Context, part *domain.Part) (*domain.Part, error)                                         // Добавляет новую запчасть
-	DuplicatePart(ctx context.Context, id int64) (*domain.Part, error)                                           // Дублирует существующую запчасть без фото
-	UpdatePart(ctx context.Context, id int64, updates map[string]interface{}) error                              // Обновляет существующую запчасть
-	DeletePart(ctx context.Context, id int64) error                                                                 // Удаляет запчасть
-	MarkPartForDeletion(ctx context.Context, id int64) error                                                        // Отмечает запчасть для отложенного удаления
-	GetStatistics(ctx context.Context) (domain.StatisticsResponse, error)                                          // Получает статистику по инвентарю
-	InventoryVersion(ctx context.Context) (string, error)                                                           // Отпечаток состояния склада для условных запросов
-	RenameSeller(ctx context.Context, sellerID int64, name string) ([]domain.Part, error)                          // Приводит копию имени продавца в строках к справочнику
-	PartsForExport(ctx context.Context) ([]domain.Part, error)                                                     // Запчасти для выгрузки прайс-листа
+	GetInventory(ctx context.Context, params domain.InventoryQueryParams) ([]domain.Part, error)           // Получает список запчастей с фильтрами
+	GetInventoryWithCount(ctx context.Context, params domain.InventoryQueryParams) (domain.InventoryPage, error) // Получает страницу запчастей с курсором и общим количеством
+	AddPart(ctx context.Context, part *domain.Part) (*domain.Part, error)                                  // Добавляет новую запчасть
+	DuplicatePart(ctx context.Context, id int64) (*domain.Part, error)                                    // Дублирует существующую запчасть без фото
+	UpdatePart(ctx context.Context, id int64, updates map[string]interface{}) error                       // Обновляет существующую запчасть
+	DeletePart(ctx context.Context, id int64) error                                                          // Удаляет запчасть
+	MarkPartForDeletion(ctx context.Context, id int64) error                                                 // Отмечает запчасть для отложенного удаления
+	GetStatistics(ctx context.Context) (domain.InventoryStatistics, error)                                   // Получает статистику по инвентарю
+	InventoryVersion(ctx context.Context) (string, error)                                                    // Отпечаток состояния склада для условных запросов
+	RenameSeller(ctx context.Context, sellerID int64, name string) ([]domain.Part, error)                   // Приводит копию имени продавца в строках к справочнику
+	PartsForExport(ctx context.Context) ([]domain.Part, error)                                              // Запчасти для выгрузки прайс-листа
 
 	// BulkDeleteParts Админ операции
 	BulkDeleteParts(ctx context.Context, ids []int64) error                                         // Массовое удаление запчастей
@@ -83,6 +82,7 @@ type inventoryService struct {
 	es                   search.ElasticsearchClient
 	redis                *redis.Client
 	users                *userdirectory.Directory
+	earningsMu           sync.RWMutex
 	totalEarnings        float64
 	queryPool            sync.Pool // Pool для повторного использования map для Elasticsearch queries
 	monthlySalesProvider func(ctx context.Context) ([]domain.MonthlySales, error)
@@ -113,7 +113,8 @@ func NewInventoryService(repo repository.PartRepository, es search.Elasticsearch
 	}
 
 	// Инициализируем totalEarnings из базы данных
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	if earnings, err := repo.GetTotalEarnings(ctx); err == nil {
 		service.totalEarnings = earnings
 	} else {
@@ -124,64 +125,29 @@ func NewInventoryService(repo repository.PartRepository, es search.Elasticsearch
 	return service
 }
 
-// syncPartIndex переиндексирует запчасть в Elasticsearch, отправляет событие в Redis и сбрасывает кэш
-func (s *inventoryService) syncPartIndex(ctx context.Context, id int64) {
-	updatedPart, err := s.repo.FindByID(ctx, id)
-	if err != nil || updatedPart == nil {
-		slog.WarnContext(ctx, "syncPartIndex: failed to find part for reindexing", logger.Err(err), slog.Int64("part_id", id))
-		return
-	}
-
-	// Синхронная прямая индексация в Elasticsearch (Refresh: "true") для мгновенной видимости в фильтрах "с фото"
-	if err := search.IndexPart(updatedPart); err != nil {
-		slog.WarnContext(ctx, "syncPartIndex: failed to index part in Elasticsearch", logger.Err(err), slog.Int64("part_id", id))
-	}
-
-	// Отправка события в Redis Stream events:orders
-	if s.redis != nil {
-		err := s.redis.XAdd(ctx, &redis.XAddArgs{
-			Stream: constants.StreamOrdersEvents,
-			Values: map[string]interface{}{
-				"type":    "part_index_requested",
-				"part_id": fmt.Sprintf("%d", id),
-			},
-		}).Err()
-		if err != nil {
-			slog.WarnContext(ctx, "syncPartIndex: failed to publish part_index_requested to Redis", logger.Err(err))
-		}
-
-		s.redis.Del(ctx, inventoryCacheKey)
-		s.redis.Del(ctx, inventoryCacheKeyWithoutPhotos)
-		s.invalidateStatisticsCache(ctx)
-	}
-}
-
-// UploadPartPhoto загружает фото и синхронизирует поисковый индекс
+// UploadPartPhoto загружает фото (Outbox-событие part_photos_updated создаётся в транзакции UpdatePartPhotos)
 func (s *inventoryService) UploadPartPhoto(ctx context.Context, id int64, c *gin.Context) (string, error) {
 	photoPath, err := HandlePhotoUpload(ctx, c, id, s.repo)
 	if err != nil {
 		return "", err
 	}
-	s.syncPartIndex(ctx, id)
 	return photoPath, nil
 }
 
-// DeletePartPhoto удаляет фото и синхронизирует поисковый индекс
+// DeletePartPhoto удаляет фото (Outbox-событие part_photos_updated создаётся в транзакции UpdatePartPhotos)
 func (s *inventoryService) DeletePartPhoto(ctx context.Context, id int64, photoPath string) error {
 	if err := DeletePhoto(ctx, id, photoPath, s.repo); err != nil {
 		return err
 	}
-	s.syncPartIndex(ctx, id)
 	return nil
 }
 
-// SavePhotoFromBytes сохраняет фото из байтов (для gRPC streaming upload) и синхронизирует поисковый индекс
+// SavePhotoFromBytes сохраняет фото из байтов (Outbox-событие part_photos_updated создаётся в транзакции UpdatePartPhotos)
 func (s *inventoryService) SavePhotoFromBytes(ctx context.Context, id int64, data []byte) (string, error) {
 	photoPath, err := SavePhotoFromBytes(ctx, id, data, s.repo)
 	if err != nil {
 		return "", err
 	}
-	s.syncPartIndex(ctx, id)
 	return photoPath, nil
 }
 
@@ -212,5 +178,5 @@ func (s *inventoryService) ReindexAllParts(ctx context.Context) error {
 	if s.es == nil {
 		return nil
 	}
-	return search.BulkIndexParts(ctx, parts)
+	return s.es.BulkIndexParts(ctx, parts)
 }

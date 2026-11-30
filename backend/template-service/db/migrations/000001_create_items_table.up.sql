@@ -8,11 +8,12 @@ CREATE TABLE IF NOT EXISTS items (
     name        VARCHAR(255) NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     metadata    JSONB NOT NULL DEFAULT '{}'::jsonb
-) WITH (fillfactor = 90);
+) WITH (fillfactor = 85);
 
 -- Индексы (всегда именовать idx_<table>_<column>):
 CREATE INDEX IF NOT EXISTS idx_items_status ON items(status);
 CREATE INDEX IF NOT EXISTS idx_items_created_at ON items(created_at DESC);
 
--- Частичный индекс для активных (не удаленных) записей
+-- Частичный индекс для активных (не удаленных) записей и keyset-пагинации
 CREATE INDEX IF NOT EXISTS idx_items_active ON items(id) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_items_active_created_id ON items(created_at DESC, id DESC) WHERE deleted_at IS NULL;

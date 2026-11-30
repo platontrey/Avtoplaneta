@@ -26,7 +26,7 @@ func GenerateXMLPriceList(parts []domain.Part, sellerINNs map[int64]string, base
 	offers := make([]domain.YMLOffer, 0, len(parts))
 
 	for _, part := range parts {
-		// Проверяем соответствие критериям выгрузки (наличие фото, quantity >= 1, активность, отсутствие метки удаления)
+		// Проверяем соответствие критериям выгрузки (наличие фото, quantity >= 0, активность, отсутствие метки удаления)
 		if !domain.IsEligibleForExport(part) {
 			continue
 		}

@@ -173,11 +173,8 @@ type Part struct {
 	Offset             string `protobuf:"bytes,46,opt,name=offset,proto3" json:"offset,omitempty"`
 	CenterHoleDiameter string `protobuf:"bytes,47,opt,name=center_hole_diameter,json=centerHoleDiameter,proto3" json:"center_hole_diameter,omitempty"`
 	TireModel          string `protobuf:"bytes,48,opt,name=tire_model,json=tireModel,proto3" json:"tire_model,omitempty"`
-	// Display fields
-	ToDeleteAtFormatted string `protobuf:"bytes,50,opt,name=to_delete_at_formatted,json=toDeleteAtFormatted,proto3" json:"to_delete_at_formatted,omitempty"`
-	TimeUntilDeletion   string `protobuf:"bytes,51,opt,name=time_until_deletion,json=timeUntilDeletion,proto3" json:"time_until_deletion,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *Part) Reset() {
@@ -518,20 +515,6 @@ func (x *Part) GetTireModel() string {
 	return ""
 }
 
-func (x *Part) GetToDeleteAtFormatted() string {
-	if x != nil {
-		return x.ToDeleteAtFormatted
-	}
-	return ""
-}
-
-func (x *Part) GetTimeUntilDeletion() string {
-	if x != nil {
-		return x.TimeUntilDeletion
-	}
-	return ""
-}
-
 type GetInventoryRequest struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	Search             string                 `protobuf:"bytes,1,opt,name=search,proto3" json:"search,omitempty"`
@@ -542,7 +525,6 @@ type GetInventoryRequest struct {
 	Salesman           string                 `protobuf:"bytes,6,opt,name=salesman,proto3" json:"salesman,omitempty"`
 	Status             string                 `protobuf:"bytes,7,opt,name=status,proto3" json:"status,omitempty"`
 	HasPhoto           string                 `protobuf:"bytes,8,opt,name=has_photo,json=hasPhoto,proto3" json:"has_photo,omitempty"`
-	Page               int32                  `protobuf:"varint,9,opt,name=page,proto3" json:"page,omitempty"`
 	Limit              int32                  `protobuf:"varint,10,opt,name=limit,proto3" json:"limit,omitempty"`
 	Address            string                 `protobuf:"bytes,11,opt,name=address,proto3" json:"address,omitempty"`
 	Number             string                 `protobuf:"bytes,12,opt,name=number,proto3" json:"number,omitempty"`
@@ -578,6 +560,7 @@ type GetInventoryRequest struct {
 	Offset             string                 `protobuf:"bytes,42,opt,name=offset,proto3" json:"offset,omitempty"`
 	CenterHoleDiameter string                 `protobuf:"bytes,43,opt,name=center_hole_diameter,json=centerHoleDiameter,proto3" json:"center_hole_diameter,omitempty"`
 	TireModel          string                 `protobuf:"bytes,44,opt,name=tire_model,json=tireModel,proto3" json:"tire_model,omitempty"`
+	Cursor             string                 `protobuf:"bytes,45,opt,name=cursor,proto3" json:"cursor,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -666,13 +649,6 @@ func (x *GetInventoryRequest) GetHasPhoto() string {
 		return x.HasPhoto
 	}
 	return ""
-}
-
-func (x *GetInventoryRequest) GetPage() int32 {
-	if x != nil {
-		return x.Page
-	}
-	return 0
 }
 
 func (x *GetInventoryRequest) GetLimit() int32 {
@@ -920,12 +896,20 @@ func (x *GetInventoryRequest) GetTireModel() string {
 	return ""
 }
 
+func (x *GetInventoryRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
 type GetInventoryResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Parts         []*Part                `protobuf:"bytes,1,rep,name=parts,proto3" json:"parts,omitempty"`
 	Total         int32                  `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
-	Page          int32                  `protobuf:"varint,3,opt,name=page,proto3" json:"page,omitempty"`
 	Limit         int32                  `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	NextCursor    string                 `protobuf:"bytes,5,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
+	HasMore       bool                   `protobuf:"varint,6,opt,name=has_more,json=hasMore,proto3" json:"has_more,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -974,18 +958,25 @@ func (x *GetInventoryResponse) GetTotal() int32 {
 	return 0
 }
 
-func (x *GetInventoryResponse) GetPage() int32 {
-	if x != nil {
-		return x.Page
-	}
-	return 0
-}
-
 func (x *GetInventoryResponse) GetLimit() int32 {
 	if x != nil {
 		return x.Limit
 	}
 	return 0
+}
+
+func (x *GetInventoryResponse) GetNextCursor() string {
+	if x != nil {
+		return x.NextCursor
+	}
+	return ""
+}
+
+func (x *GetInventoryResponse) GetHasMore() bool {
+	if x != nil {
+		return x.HasMore
+	}
+	return false
 }
 
 type GetPartRequest struct {
@@ -5119,7 +5110,8 @@ var File_parts_v1_parts_proto protoreflect.FileDescriptor
 
 const file_parts_v1_parts_proto_rawDesc = "" +
 	"\n" +
-	"\x14parts/v1/parts.proto\x12\bparts.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa6\v\n" +
+	"\x14parts/v1/parts.proto\x12\bparts.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xfa\n" +
+	"\n" +
 	"\x04Part\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
@@ -5171,9 +5163,7 @@ const file_parts_v1_parts_proto_rawDesc = "" +
 	"\x06offset\x18. \x01(\tR\x06offset\x120\n" +
 	"\x14center_hole_diameter\x18/ \x01(\tR\x12centerHoleDiameter\x12\x1d\n" +
 	"\n" +
-	"tire_model\x180 \x01(\tR\ttireModel\x123\n" +
-	"\x16to_delete_at_formatted\x182 \x01(\tR\x13toDeleteAtFormatted\x12.\n" +
-	"\x13time_until_deletion\x183 \x01(\tR\x11timeUntilDeletion\"\xc4\n" +
+	"tire_model\x180 \x01(\tR\ttireModelJ\x04\b2\x103J\x04\b3\x104R\x16to_delete_at_formattedR\x13time_until_deletion\"\xd4\n" +
 	"\n" +
 	"\x13GetInventoryRequest\x12\x16\n" +
 	"\x06search\x18\x01 \x01(\tR\x06search\x12\x1a\n" +
@@ -5183,8 +5173,7 @@ const file_parts_v1_parts_proto_rawDesc = "" +
 	"\blocation\x18\x05 \x01(\tR\blocation\x12\x1a\n" +
 	"\bsalesman\x18\x06 \x01(\tR\bsalesman\x12\x16\n" +
 	"\x06status\x18\a \x01(\tR\x06status\x12\x1b\n" +
-	"\thas_photo\x18\b \x01(\tR\bhasPhoto\x12\x12\n" +
-	"\x04page\x18\t \x01(\x05R\x04page\x12\x14\n" +
+	"\thas_photo\x18\b \x01(\tR\bhasPhoto\x12\x14\n" +
 	"\x05limit\x18\n" +
 	" \x01(\x05R\x05limit\x12\x18\n" +
 	"\aaddress\x18\v \x01(\tR\aaddress\x12\x16\n" +
@@ -5225,12 +5214,16 @@ const file_parts_v1_parts_proto_rawDesc = "" +
 	"\x06offset\x18* \x01(\tR\x06offset\x120\n" +
 	"\x14center_hole_diameter\x18+ \x01(\tR\x12centerHoleDiameter\x12\x1d\n" +
 	"\n" +
-	"tire_model\x18, \x01(\tR\ttireModel\"|\n" +
+	"tire_model\x18, \x01(\tR\ttireModel\x12\x16\n" +
+	"\x06cursor\x18- \x01(\tR\x06cursorJ\x04\b\t\x10\n" +
+	"R\x04page\"\xb0\x01\n" +
 	"\x14GetInventoryResponse\x12$\n" +
 	"\x05parts\x18\x01 \x03(\v2\x0e.parts.v1.PartR\x05parts\x12\x14\n" +
-	"\x05total\x18\x02 \x01(\x05R\x05total\x12\x12\n" +
-	"\x04page\x18\x03 \x01(\x05R\x04page\x12\x14\n" +
-	"\x05limit\x18\x04 \x01(\x05R\x05limit\")\n" +
+	"\x05total\x18\x02 \x01(\x05R\x05total\x12\x14\n" +
+	"\x05limit\x18\x04 \x01(\x05R\x05limit\x12\x1f\n" +
+	"\vnext_cursor\x18\x05 \x01(\tR\n" +
+	"nextCursor\x12\x19\n" +
+	"\bhas_more\x18\x06 \x01(\bR\ahasMoreJ\x04\b\x03\x10\x04R\x04page\")\n" +
 	"\x0eGetPartRequest\x12\x17\n" +
 	"\x02id\x18\x01 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\x02id\"5\n" +
 	"\x0fGetPartResponse\x12\"\n" +

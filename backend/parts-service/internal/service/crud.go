@@ -4,15 +4,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"time"
 
-	"github.com/redis/go-redis/v9"
-
-	"avtoplaneta/pkg/constants"
 	"avtoplaneta/pkg/logger"
 	"parts-service/internal/domain"
-	"parts-service/internal/search"
 )
 
 // AddPart добавляет новую запчасть
@@ -25,26 +20,11 @@ func (s *inventoryService) AddPart(ctx context.Context, part *domain.Part) (*dom
 		return nil, err
 	}
 
-	// Получаем созданную запчасть
+	// Получаем созданную запчасть; ES, Redis-кэш и events:orders синхронизируются через Outbox пост-коммит.
 	createdPart, err := s.repo.FindByID(ctx, part.ID)
 	if err != nil {
 		return nil, err
 	}
-
-	// Отправляем событие индексации в Redis Stream
-	err = s.redis.XAdd(ctx, &redis.XAddArgs{
-		Stream: constants.StreamOrdersEvents,
-		Values: map[string]interface{}{
-			"type":    "part_index_requested",
-			"part_id": strconv.FormatInt(createdPart.ID, 10),
-		},
-	}).Err()
-	if err != nil {
-		slog.WarnContext(ctx, "Failed to publish part_index_requested to Redis", logger.Err(err))
-	}
-
-	// Инвалидируем кэш статистики
-	s.invalidateStatisticsCache(ctx)
 
 	return createdPart, nil
 }
@@ -75,22 +55,10 @@ func (s *inventoryService) DuplicatePart(ctx context.Context, id int64) (*domain
 		return &clone, nil
 	}
 
-	// Индексируем в ES
-	if err := search.IndexPart(created); err != nil {
-		slog.WarnContext(ctx, "DuplicatePart: failed to index duplicated part in Elasticsearch", logger.Err(err))
-	}
-
-	// Сброс кэша
-	if s.redis != nil {
-		s.redis.Del(ctx, inventoryCacheKey)
-		s.redis.Del(ctx, inventoryCacheKeyWithoutPhotos)
-		s.invalidateStatisticsCache(ctx)
-	}
-
 	return created, nil
 }
 
-// AddPartsBatch пакетно валидирует, создает и индексирует запчасти (для дефектных ведомостей)
+// AddPartsBatch пакетно валидирует и создает запчасти в транзакции с Outbox
 func (s *inventoryService) AddPartsBatch(ctx context.Context, parts []domain.Part) ([]domain.Part, error) {
 	if len(parts) == 0 {
 		return nil, nil
@@ -107,22 +75,11 @@ func (s *inventoryService) AddPartsBatch(ctx context.Context, parts []domain.Par
 		return nil, fmt.Errorf("ошибка пакетной вставки запчастей: %w", err)
 	}
 
-	// Пакетная индексация всех созданных деталей в Elasticsearch
-	if err := search.BulkIndexParts(ctx, createdParts); err != nil {
-		slog.WarnContext(ctx, "Не удалось пакетно проиндексировать созданные запчасти в Elasticsearch", logger.Err(err))
-	}
-
-	// Сброс кэша один раз на весь батч
-	s.redis.Del(ctx, inventoryCacheKey)
-	s.redis.Del(ctx, inventoryCacheKeyWithoutPhotos)
-	s.invalidateStatisticsCache(ctx)
-
 	return createdParts, nil
 }
 
 // UpdatePart обновляет запчасть
 func (s *inventoryService) UpdatePart(ctx context.Context, id int64, updates map[string]interface{}) error {
-	// Получаем существующую часть для обработки обновлений
 	existingPart, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return err
@@ -133,36 +90,20 @@ func (s *inventoryService) UpdatePart(ctx context.Context, id int64, updates map
 		return err
 	}
 
-	if err := s.repo.Update(ctx, id, processedUpdates); err != nil {
-		return err
-	}
-
-	// Отправляем событие индексации в Redis Stream
-	err = s.redis.XAdd(ctx, &redis.XAddArgs{
-		Stream: constants.StreamOrdersEvents,
-		Values: map[string]interface{}{
-			"type":    "part_index_requested",
-			"part_id": strconv.FormatInt(id, 10),
-		},
-	}).Err()
-	if err != nil {
-		slog.WarnContext(ctx, "Failed to publish part_index_requested (update) to Redis", logger.Err(err))
-	}
-
-	// Инвалидируем кэш статистики
-	s.invalidateStatisticsCache(ctx)
-
-	return nil
+	return s.repo.Update(ctx, id, processedUpdates)
 }
 
-// DeletePart удаляет запчасть
+// DeletePart удаляет запчасть и после успешного коммита удаляет её фотофайлы
 func (s *inventoryService) DeletePart(ctx context.Context, id int64) error {
 	part, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return err
 	}
 
-	// Удаляем все фото если есть
+	if err := s.repo.Delete(ctx, id); err != nil {
+		return err
+	}
+
 	for _, photoPath := range part.Photos {
 		if photoPath != "" {
 			if err := DeletePhotoFile(photoPath); err != nil {
@@ -170,25 +111,6 @@ func (s *inventoryService) DeletePart(ctx context.Context, id int64) error {
 			}
 		}
 	}
-
-	if err := s.repo.Delete(ctx, id); err != nil {
-		return err
-	}
-
-	// Отправляем событие удаления из индекса в Redis Stream
-	err = s.redis.XAdd(ctx, &redis.XAddArgs{
-		Stream: constants.StreamOrdersEvents,
-		Values: map[string]interface{}{
-			"type":    "part_delete_requested",
-			"part_id": strconv.FormatInt(id, 10),
-		},
-	}).Err()
-	if err != nil {
-		slog.WarnContext(ctx, "Failed to publish part_delete_requested to Redis", logger.Err(err))
-	}
-
-	// Инвалидируем кэш статистики
-	s.invalidateStatisticsCache(ctx)
 
 	return nil
 }
@@ -209,40 +131,12 @@ func (s *inventoryService) GetPartByID(ctx context.Context, id int64) (*domain.P
 	return part, nil
 }
 
+// DecreasePartQuantity атомарно уменьшает остаток; ES и кэш синхронизируются пост-коммит через Outbox.
 func (s *inventoryService) DecreasePartQuantity(ctx context.Context, id int64, amount int, operationID string) error {
-	// Сброс кэша
-	s.redis.Del(ctx, inventoryCacheKey)
-	s.redis.Del(ctx, inventoryCacheKeyWithoutPhotos)
-	s.invalidateStatisticsCache(ctx)
-
-	err := s.repo.DecreaseQuantity(ctx, id, amount, operationID)
-	if err != nil {
-		return err
-	}
-
-	part, err := s.GetPartByID(ctx, id)
-	if err == nil && s.es != nil {
-		s.es.IndexPart(part)
-	}
-
-	return nil
+	return s.repo.DecreaseQuantity(ctx, id, amount, operationID)
 }
 
+// IncreasePartQuantity атомарно увеличивает остаток; ES и кэш синхронизируются пост-коммит через Outbox.
 func (s *inventoryService) IncreasePartQuantity(ctx context.Context, id int64, amount int, operationID string) error {
-	// Сброс кэша
-	s.redis.Del(ctx, inventoryCacheKey)
-	s.redis.Del(ctx, inventoryCacheKeyWithoutPhotos)
-	s.invalidateStatisticsCache(ctx)
-
-	err := s.repo.IncreaseQuantity(ctx, id, amount, operationID)
-	if err != nil {
-		return err
-	}
-
-	part, err := s.GetPartByID(ctx, id)
-	if err == nil && s.es != nil {
-		s.es.IndexPart(part)
-	}
-
-	return nil
+	return s.repo.IncreaseQuantity(ctx, id, amount, operationID)
 }

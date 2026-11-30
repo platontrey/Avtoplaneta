@@ -2,7 +2,7 @@
  * Copyright (c) 2025 Avtoplaneta. All rights reserved.
  */
 
-import type { Part, Shelf } from '../types';
+import type { InventoryPageResponse, Part, Shelf } from '../types';
 import type { PartFilters } from '@/hooks/useParts';
 import { getAuthHeaders } from '@/lib/csrf';
 import { safeFetchJson } from '@/lib/api';
@@ -10,30 +10,55 @@ import { logUserActivity } from '../../admin/api/adminApi';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 
-export const partsApi = {
-  // Get all parts with optional filters
-  getAll: async (filters?: PartFilters): Promise<Part[]> => {
-    const params = new URLSearchParams();
-    if (filters) {
-      for (const [key, value] of Object.entries(filters)) {
-        if (value === undefined || value === null || value === '' || (key === 'hasPhoto' && value === 'all')) {
-          continue;
-        }
-        if ((key === 'limit' || key === 'page') && typeof value === 'number' && value <= 0) {
-          continue;
-        }
-        params.append(key, String(value));
+function buildInventoryUrl(filters?: PartFilters): string {
+  const params = new URLSearchParams();
+  if (filters) {
+    for (const [key, value] of Object.entries(filters)) {
+      if (value === undefined || value === null || value === '' || (key === 'hasPhoto' && value === 'all')) {
+        continue;
       }
+      if (key === 'limit' && typeof value === 'number' && value <= 0) {
+        continue;
+      }
+      params.append(key, String(value));
     }
+  }
 
-    const queryString = params.toString();
-    const url = `${API_BASE_URL}/api/v1/inventory${queryString ? '?' + queryString : ''}`;
+  const queryString = params.toString();
+  return `${API_BASE_URL}/api/v1/inventory${queryString ? '?' + queryString : ''}`;
+}
 
-    const data = await safeFetchJson<{ parts?: Part[] } | Part[]>(url, {
+export const partsApi = {
+  // Get inventory page with cursor metadata
+  getPage: async (filters?: PartFilters): Promise<InventoryPageResponse> => {
+    const url = buildInventoryUrl(filters);
+    const data = await safeFetchJson<Partial<InventoryPageResponse> | Part[]>(url, {
       credentials: 'include',
     });
 
-    return Array.isArray(data) ? data : data.parts || [];
+    if (Array.isArray(data)) {
+      return {
+        parts: data,
+        total: data.length,
+        limit: filters?.limit ?? 20,
+        has_more: false,
+      };
+    }
+
+    const parts = data.parts || [];
+    return {
+      parts,
+      total: data.total ?? parts.length,
+      limit: data.limit ?? filters?.limit ?? 20,
+      next_cursor: data.next_cursor || undefined,
+      has_more: Boolean(data.has_more),
+    };
+  },
+
+  // Get all parts with optional filters
+  getAll: async (filters?: PartFilters): Promise<Part[]> => {
+    const page = await partsApi.getPage(filters);
+    return page.parts;
   },
 
   // Get single part by ID
@@ -182,4 +207,3 @@ export const partsApi = {
     });
   },
 };
-

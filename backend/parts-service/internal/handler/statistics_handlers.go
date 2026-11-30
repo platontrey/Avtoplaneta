@@ -25,7 +25,7 @@ func (h *Handler) GetStatisticsHandler(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, stats)
+	c.JSON(http.StatusOK, toStatisticsResponse(stats))
 }
 
 // UpdateEarningsHandler обновляет общий заработок

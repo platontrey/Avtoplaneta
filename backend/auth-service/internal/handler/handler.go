@@ -1,12 +1,16 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
+
+	"github.com/gin-gonic/gin"
 
 	partsv1 "avtoplaneta/gen/parts/v1"
 	"avtoplaneta/pkg/health"
 
 	"auth-service/internal/config"
+	"auth-service/internal/domain"
 	"auth-service/internal/repository"
 	"auth-service/internal/security"
 	"auth-service/internal/service"
@@ -52,6 +56,32 @@ func (h *Handler) HealthChecker() *health.Checker {
 // SetPartsClient устанавливает gRPC клиент parts-service
 func (h *Handler) SetPartsClient(client partsv1.PartsServiceClient) {
 	h.partsClient = client
+}
+
+func respondDomainError(c *gin.Context, err error, fallbackMsg string) {
+	var domErr *domain.DomainError
+	if !errors.As(err, &domErr) {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fallbackMsg})
+		return
+	}
+
+	statusCode := http.StatusBadRequest
+	switch {
+	case errors.Is(err, domain.ErrValidation):
+		statusCode = http.StatusBadRequest
+	case errors.Is(err, domain.ErrUnauthorized):
+		statusCode = http.StatusUnauthorized
+	case errors.Is(err, domain.ErrForbidden):
+		statusCode = http.StatusForbidden
+	case errors.Is(err, domain.ErrNotFound):
+		statusCode = http.StatusNotFound
+	case errors.Is(err, domain.ErrConflict):
+		statusCode = http.StatusConflict
+	case errors.Is(err, domain.ErrRateLimited):
+		statusCode = http.StatusTooManyRequests
+	}
+
+	c.JSON(statusCode, gin.H{"error": domErr.Message})
 }
 
 // getSessionAuthInfo извлекает userID и csrfToken из сессии auth-session

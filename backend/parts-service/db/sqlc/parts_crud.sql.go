@@ -28,7 +28,7 @@ INSERT INTO parts (
     $29, $30, $31, $32, $33, $34,
     $35, $36, $37, $38, $39, $40, $41,
     $42, $43, NOW(), NOW()
-) RETURNING id, seller_id, price, created_at, updated_at, deleted_at, to_delete_at, quantity, status, name, description, category, salesman, location, address, brand, model, photos, vin, body_brand, engine_brand, car_release_date, front_rear, left_right, top_bottom, number, manufacturer, manufacturer_code, oem_code, color, condition, supplier_code, defect, transmission, transmission_model, drive, wear_percentage, season, diameter, width, profile, tire_quantity, drilling, "offset", center_hole_diameter, tire_model, car_release_period
+) RETURNING id, created_at, updated_at
 `
 
 type CreatePartParams struct {
@@ -77,7 +77,13 @@ type CreatePartParams struct {
 	TireModel          string             `json:"tire_model"`
 }
 
-func (q *Queries) CreatePart(ctx context.Context, arg CreatePartParams) (Part, error) {
+type CreatePartRow struct {
+	ID        int64              `json:"id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) CreatePart(ctx context.Context, arg CreatePartParams) (CreatePartRow, error) {
 	row := q.db.QueryRow(ctx, CreatePart,
 		arg.Name,
 		arg.Quantity,
@@ -123,56 +129,8 @@ func (q *Queries) CreatePart(ctx context.Context, arg CreatePartParams) (Part, e
 		arg.CenterHoleDiameter,
 		arg.TireModel,
 	)
-	var i Part
-	err := row.Scan(
-		&i.ID,
-		&i.SellerID,
-		&i.Price,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DeletedAt,
-		&i.ToDeleteAt,
-		&i.Quantity,
-		&i.Status,
-		&i.Name,
-		&i.Description,
-		&i.Category,
-		&i.Salesman,
-		&i.Location,
-		&i.Address,
-		&i.Brand,
-		&i.Model,
-		&i.Photos,
-		&i.Vin,
-		&i.BodyBrand,
-		&i.EngineBrand,
-		&i.CarReleaseDate,
-		&i.FrontRear,
-		&i.LeftRight,
-		&i.TopBottom,
-		&i.Number,
-		&i.Manufacturer,
-		&i.ManufacturerCode,
-		&i.OemCode,
-		&i.Color,
-		&i.Condition,
-		&i.SupplierCode,
-		&i.Defect,
-		&i.Transmission,
-		&i.TransmissionModel,
-		&i.Drive,
-		&i.WearPercentage,
-		&i.Season,
-		&i.Diameter,
-		&i.Width,
-		&i.Profile,
-		&i.TireQuantity,
-		&i.Drilling,
-		&i.Offset,
-		&i.CenterHoleDiameter,
-		&i.TireModel,
-		&i.CarReleasePeriod,
-	)
+	var i CreatePartRow
+	err := row.Scan(&i.ID, &i.CreatedAt, &i.UpdatedAt)
 	return i, err
 }
 

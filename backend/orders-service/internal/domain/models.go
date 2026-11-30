@@ -35,10 +35,7 @@ type Order struct {
 	TotalAmount          float64     `json:"total_amount"`
 	AutoDeleted          bool        `json:"auto_deleted"` // Завершённый заказ (в архиве)
 	CreatedAt            time.Time   `json:"created_at"`
-	CreatedAtFormatted   string      `json:"created_at_formatted"` // Форматированная дата для фронтенда
-	TimeAgo              string      `json:"time_ago"`             // Относительное время (например, "3 дня назад")
 	CompletedAt          *time.Time  `json:"completed_at,omitempty"`
-	CompletedAtFormatted string      `json:"completed_at_formatted,omitempty"`
 	UpdatedAt            time.Time   `json:"updated_at"`
 	Items                []OrderItem `json:"items"`
 }
@@ -110,78 +107,78 @@ type CustomerDetails struct {
 
 // CreateOrderItemInput входные данные позиции заказа
 type CreateOrderItemInput struct {
-	PartID   int64    `json:"part_id"`
-	Quantity int      `json:"quantity"`
-	Price    *float64 `json:"price,omitempty"`
+	PartID   int64
+	Quantity int
+	Price    *float64
 }
 
-// CreateOrderRequest запрос на создание заказа
-type CreateOrderRequest struct {
-	CustomerID       int64                  `json:"customer_id"`
-	OrderNumber      string                 `json:"order_number"`
-	Source           string                 `json:"source"`
-	Part             string                 `json:"part"`
-	PartID           int64                  `json:"part_id"`
-	BuyerNumber      string                 `json:"buyer_number"`
-	PaymentStatus    string                 `json:"payment_status"`
-	WarehouseStatus  string                 `json:"warehouse_status"`
-	DeliveryMethod   string                 `json:"delivery_method"`
-	TransportCompany string                 `json:"transport_company"`
-	TrackingNumber   string                 `json:"tracking_number"`
-	Notes            string                 `json:"notes"`
-	Discount         float64                `json:"discount"`
-	QuickSale        bool                   `json:"quick_sale"`
-	Items            []CreateOrderItemInput `json:"items"`
+// CreateOrderInput параметры домена для создания заказа
+type CreateOrderInput struct {
+	CustomerID       int64
+	OrderNumber      string
+	Source           string
+	Part             string
+	PartID           int64
+	BuyerNumber      string
+	PaymentStatus    string
+	WarehouseStatus  string
+	DeliveryMethod   string
+	TransportCompany string
+	TrackingNumber   string
+	Notes            string
+	Discount         float64
+	QuickSale        bool
+	Items            []CreateOrderItemInput
 }
 
-// UpdateOrderDetailsRequest запрос на частичное обновление деталей заказа
-type UpdateOrderDetailsRequest struct {
-	BuyerNumber      *string  `json:"buyer_number,omitempty"`
-	OrderNumber      *string  `json:"order_number,omitempty"`
-	Source           *string  `json:"source,omitempty"`
-	Status           *string  `json:"status,omitempty"`
-	PaymentStatus    *string  `json:"payment_status,omitempty"`
-	WarehouseStatus  *string  `json:"warehouse_status,omitempty"`
-	DeliveryMethod   *string  `json:"delivery_method,omitempty"`
-	TransportCompany *string  `json:"transport_company,omitempty"`
-	TrackingNumber   *string  `json:"tracking_number,omitempty"`
-	Notes            *string  `json:"notes,omitempty"`
-	Discount         *float64 `json:"discount,omitempty"`
+// UpdateOrderDetailsInput параметры домена для частичного обновления деталей заказа
+type UpdateOrderDetailsInput struct {
+	BuyerNumber      *string
+	OrderNumber      *string
+	Source           *string
+	Status           *string
+	PaymentStatus    *string
+	WarehouseStatus  *string
+	DeliveryMethod   *string
+	TransportCompany *string
+	TrackingNumber   *string
+	Notes            *string
+	Discount         *float64
 }
 
-// AddOrderItemRequest запрос на добавление позиции в заказ
-type AddOrderItemRequest struct {
-	PartID   int64    `json:"part_id"`
-	Quantity int      `json:"quantity"`
-	Price    *float64 `json:"price,omitempty"`
+// AddOrderItemInput параметры домена для добавления позиции в заказ
+type AddOrderItemInput struct {
+	PartID   int64
+	Quantity int
+	Price    *float64
 }
 
-// UpdateOrderItemRequest запрос на редактирование позиции в заказе
-type UpdateOrderItemRequest struct {
-	Quantity *int     `json:"quantity,omitempty"`
-	Price    *float64 `json:"price,omitempty"`
+// UpdateOrderItemInput параметры домена для редактирования позиции в заказе
+type UpdateOrderItemInput struct {
+	Quantity *int
+	Price    *float64
 }
 
-// CreateCustomerRequest запрос на создание клиента
-type CreateCustomerRequest struct {
-	Name            string  `json:"name"`
-	Phone           string  `json:"phone"`
-	City            string  `json:"city"`
-	PreferredTk     string  `json:"preferred_tk"`
-	PassportOrInn   string  `json:"passport_or_inn"`
-	Category        string  `json:"category"`
-	DiscountPercent float64 `json:"discount_percent"`
-	Notes           string  `json:"notes"`
+// CreateCustomerInput параметры домена для создания клиента
+type CreateCustomerInput struct {
+	Name            string
+	Phone           string
+	City            string
+	PreferredTk     string
+	PassportOrInn   string
+	Category        string
+	DiscountPercent float64
+	Notes           string
 }
 
-// UpdateCustomerRequest запрос на обновление клиента
-type UpdateCustomerRequest struct {
-	Name            string  `json:"name"`
-	Phone           string  `json:"phone"`
-	City            string  `json:"city"`
-	PreferredTk     string  `json:"preferred_tk"`
-	PassportOrInn   string  `json:"passport_or_inn"`
-	Category        string  `json:"category"`
-	DiscountPercent float64 `json:"discount_percent"`
-	Notes           string  `json:"notes"`
+// UpdateCustomerInput параметры домена для обновления клиента
+type UpdateCustomerInput struct {
+	Name            string
+	Phone           string
+	City            string
+	PreferredTk     string
+	PassportOrInn   string
+	Category        string
+	DiscountPercent float64
+	Notes           string
 }

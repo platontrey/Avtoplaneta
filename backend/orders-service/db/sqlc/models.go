@@ -68,6 +68,8 @@ type OutboxEvent struct {
 	EventType     string             `json:"event_type"`
 	Payload       []byte             `json:"payload"`
 	LastError     pgtype.Text        `json:"last_error"`
+	LockedUntil   pgtype.Timestamptz `json:"locked_until"`
+	NextRetryAt   pgtype.Timestamptz `json:"next_retry_at"`
 }
 
 type SalesHistory struct {

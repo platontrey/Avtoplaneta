@@ -44,16 +44,16 @@ func (s *GRPCServerTestSuite) TestValidateSession_ValidJWT() {
 	}
 	token, _, err := security.GenerateJWTTokens(expectedUser, s.config.JWTSecret)
 	s.NoError(err)
-	s.mockAuthService.On("GetCurrentUser", int64(10)).Return(expectedUser, nil)
+	s.mockAuthService.On("GetCurrentUser", mock.Anything, int64(10)).Return(expectedUser, nil)
 
 	resp, err := s.grpcServer.ValidateSession(context.Background(), &authv1.ValidateSessionRequest{
 		Authorization: "Bearer " + token,
 	})
 
 	s.NoError(err)
-	s.True(resp.Valid)
-	s.Equal(int64(10), resp.User.Id)
-	s.Equal("admin@example.com", resp.User.Email)
+	s.True(resp.GetValid())
+	s.Equal(int64(10), resp.GetUser().GetId())
+	s.Equal("admin@example.com", resp.GetUser().GetEmail())
 }
 
 func (s *GRPCServerTestSuite) TestValidateSession_InvalidJWT() {
@@ -62,16 +62,16 @@ func (s *GRPCServerTestSuite) TestValidateSession_InvalidJWT() {
 	})
 
 	s.NoError(err)
-	s.False(resp.Valid)
-	s.Nil(resp.User)
+	s.False(resp.GetValid())
+	s.Nil(resp.GetUser())
 }
 
 func (s *GRPCServerTestSuite) TestValidateSession_Empty() {
 	resp, err := s.grpcServer.ValidateSession(context.Background(), &authv1.ValidateSessionRequest{})
 
 	s.NoError(err)
-	s.False(resp.Valid)
-	s.Nil(resp.User)
+	s.False(resp.GetValid())
+	s.Nil(resp.GetUser())
 }
 
 func (s *GRPCServerTestSuite) TestGetUser_Success() {
@@ -81,7 +81,7 @@ func (s *GRPCServerTestSuite) TestGetUser_Success() {
 		Name:  "User",
 		Role:  "operator",
 	}
-	s.mockAuthService.On("GetCurrentUser", int64(1)).Return(expectedUser, nil)
+	s.mockAuthService.On("GetCurrentUser", mock.Anything, int64(1)).Return(expectedUser, nil)
 
 	resp, err := s.grpcServer.GetUser(context.Background(), &authv1.GetUserRequest{Id: 1})
 	s.NoError(err)
@@ -90,7 +90,7 @@ func (s *GRPCServerTestSuite) TestGetUser_Success() {
 }
 
 func (s *GRPCServerTestSuite) TestGetUser_NotFound() {
-	s.mockAuthService.On("GetCurrentUser", int64(999)).Return(nil, assert.AnError)
+	s.mockAuthService.On("GetCurrentUser", mock.Anything, int64(999)).Return(nil, assert.AnError)
 
 	_, err := s.grpcServer.GetUser(context.Background(), &authv1.GetUserRequest{Id: 999})
 	s.Error(err)
@@ -101,11 +101,11 @@ func (s *GRPCServerTestSuite) TestGetUsers_Success() {
 		{ID: 1, Email: "u1@example.com", Name: "U1", Role: "operator"},
 		{ID: 2, Email: "u2@example.com", Name: "U2", Role: "admin"},
 	}
-	s.mockAuthService.On("GetUsers").Return(users, nil)
+	s.mockAuthService.On("GetUsers", mock.Anything).Return(users, nil)
 
 	resp, err := s.grpcServer.GetUsers(context.Background(), &authv1.GetUsersRequest{})
 	s.NoError(err)
-	s.Len(resp.Users, 2)
+	s.Len(resp.GetUsers(), 2)
 }
 
 func (s *GRPCServerTestSuite) TestCreateUser_Success() {
@@ -115,7 +115,7 @@ func (s *GRPCServerTestSuite) TestCreateUser_Success() {
 		Name:  "New",
 		Role:  "operator",
 	}
-	s.mockAuthService.On("CreateUser", mock.MatchedBy(func(req domain.CreateUserRequest) bool {
+	s.mockAuthService.On("CreateUser", mock.Anything, mock.MatchedBy(func(req domain.CreateUserInput) bool {
 		return req.Email == "new@example.com"
 	})).Return(createdUser, nil)
 
@@ -135,7 +135,7 @@ func (s *GRPCServerTestSuite) TestUpdateUser_Success() {
 		Name:  "Updated",
 		Role:  "admin",
 	}
-	s.mockAuthService.On("UpdateUser", int64(5), mock.MatchedBy(func(req domain.UpdateUserRequest) bool {
+	s.mockAuthService.On("UpdateUser", mock.Anything, int64(5), mock.MatchedBy(func(req domain.UpdateUserInput) bool {
 		return req.Name == "Updated"
 	})).Return(updatedUser, nil)
 
@@ -148,25 +148,25 @@ func (s *GRPCServerTestSuite) TestUpdateUser_Success() {
 }
 
 func (s *GRPCServerTestSuite) TestDeleteUser_Success() {
-	s.mockAuthService.On("DeleteUser", int64(5)).Return(nil)
+	s.mockAuthService.On("DeleteUser", mock.Anything, int64(5)).Return(nil)
 
 	_, err := s.grpcServer.DeleteUser(context.Background(), &authv1.DeleteUserRequest{Id: 5})
 	s.NoError(err)
 }
 
 func (s *GRPCServerTestSuite) TestGetServerStatus() {
-	s.mockAuthService.On("GetTotalUsersCount").Return(42, nil)
+	s.mockAuthService.On("GetTotalUsersCount", mock.Anything).Return(42, nil)
 
 	status, err := s.grpcServer.GetServerStatus(context.Background(), &authv1.GetServerStatusRequest{})
 	s.NoError(err)
-	s.Equal("ok", status.Status)
-	s.Equal(int32(42), status.TotalUsers)
+	s.Equal("ok", status.GetStatus())
+	s.Equal(int32(42), status.GetTotalUsers())
 }
 
 func (s *GRPCServerTestSuite) TestGetServerLogs() {
 	logs, err := s.grpcServer.GetServerLogs(context.Background(), &authv1.GetServerLogsRequest{})
 	s.NoError(err)
-	s.NotEmpty(logs.Logs)
+	s.NotEmpty(logs.GetLogs())
 }
 
 func TestGRPCServerTestSuite(t *testing.T) {

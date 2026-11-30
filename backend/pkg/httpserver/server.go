@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -65,26 +67,28 @@ func New(handler http.Handler, port string, opts ...Option) *Server {
 func (s *Server) Run(ctx context.Context) error {
 	certFile, keyFile, useTLS := s.resolveTLS()
 
-	errChan := make(chan error, 1)
-	go func() {
+	g, gCtx := errgroup.WithContext(ctx)
+
+	g.Go(func() error {
 		if useTLS {
 			slog.Info("Starting HTTP server with TLS",
 				slog.String("addr", s.httpServer.Addr),
 				slog.String("cert", certFile),
 			)
 			if err := s.httpServer.ListenAndServeTLS(certFile, keyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				errChan <- fmt.Errorf("HTTP server (TLS) error: %w", err)
+				return fmt.Errorf("HTTP server (TLS) error: %w", err)
 			}
 		} else {
 			slog.Info("Starting HTTP server (without TLS)", slog.String("addr", s.httpServer.Addr))
 			if err := s.httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				errChan <- fmt.Errorf("HTTP server error: %w", err)
+				return fmt.Errorf("HTTP server error: %w", err)
 			}
 		}
-	}()
+		return nil
+	})
 
-	select {
-	case <-ctx.Done():
+	g.Go(func() error {
+		<-gCtx.Done()
 		slog.Info("Gracefully shutting down HTTP server...")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), s.shutdownTimeout)
 		defer cancel()
@@ -94,10 +98,9 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 		slog.Info("HTTP server stopped gracefully")
 		return nil
+	})
 
-	case err := <-errChan:
-		return err
-	}
+	return g.Wait()
 }
 
 // Run удобный хелпер запуска одной строкой

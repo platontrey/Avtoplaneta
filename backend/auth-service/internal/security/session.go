@@ -3,7 +3,7 @@ package security
 import (
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
@@ -118,6 +118,6 @@ func InitGoogleOAuth(callbackURL string) {
 			google.New(clientID, clientSecret, callbackURL),
 		)
 	} else {
-		log.Println("ПРЕДУПРЕЖДЕНИЕ: Google OAuth не настроен (отсутствует GOOGLE_CLIENT_ID или GOOGLE_CLIENT_SECRET)")
+		slog.Warn("Google OAuth is not configured: GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET is missing")
 	}
 }

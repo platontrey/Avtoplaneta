@@ -5,10 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 
 	"github.com/elastic/go-elasticsearch/v8/esapi"
 
+	"avtoplaneta/pkg/logger"
 	"parts-service/internal/domain"
 )
 
@@ -59,8 +60,8 @@ func partToESPart(part *domain.Part) ElasticsearchPart {
 	}
 }
 
-func IndexPart(part *domain.Part) error {
-	if esClient == nil {
+func (c *Client) IndexPart(ctx context.Context, part *domain.Part) error {
+	if c == nil || c.es == nil {
 		return nil
 	}
 
@@ -77,7 +78,7 @@ func IndexPart(part *domain.Part) error {
 		Refresh:    "true",
 	}
 
-	res, err := req.Do(context.Background(), esClient)
+	res, err := req.Do(ctx, c.es)
 	if err != nil {
 		RecordESError()
 		return fmt.Errorf("error indexing part: %w", err)
@@ -92,8 +93,8 @@ func IndexPart(part *domain.Part) error {
 	return nil
 }
 
-func BulkIndexParts(ctx context.Context, parts []domain.Part) error {
-	if esClient == nil || len(parts) == 0 {
+func (c *Client) BulkIndexParts(ctx context.Context, parts []domain.Part) error {
+	if c == nil || c.es == nil || len(parts) == 0 {
 		return nil
 	}
 
@@ -107,17 +108,17 @@ func BulkIndexParts(ctx context.Context, parts []domain.Part) error {
 		}
 
 		batch := parts[i:end]
-		if err := indexPartsBatch(ctx, batch, i+1, end); err != nil {
+		if err := c.indexPartsBatch(ctx, batch, i+1, end); err != nil {
 			return err
 		}
 
-		log.Printf("Bulk-индексация: успешно обработано %d из %d запчастей", end, total)
+		slog.InfoContext(ctx, "Elasticsearch bulk indexing progress", slog.Int("processed", end), slog.Int("total", total))
 	}
 
-	return RefreshPartsIndex(ctx)
+	return c.RefreshPartsIndex(ctx)
 }
 
-func buildBulkPayload(parts []domain.Part) bytes.Buffer {
+func buildBulkPayload(ctx context.Context, parts []domain.Part) bytes.Buffer {
 	var buf bytes.Buffer
 	for i := range parts {
 		part := &parts[i]
@@ -127,7 +128,7 @@ func buildBulkPayload(parts []domain.Part) bytes.Buffer {
 		esPart := partToESPart(part)
 		docBytes, err := json.Marshal(esPart)
 		if err != nil {
-			log.Printf("Предупреждение: ошибка сериализации запчасти %d: %v", part.ID, err)
+			slog.WarnContext(ctx, "Failed to serialize part for Elasticsearch bulk payload", slog.Int64("part_id", part.ID), logger.Err(err))
 			continue
 		}
 		buf.Write(docBytes)
@@ -149,14 +150,14 @@ type bulkResponseBody struct {
 	Items  []map[string]bulkItemOp `json:"items"`
 }
 
-func indexPartsBatch(ctx context.Context, batch []domain.Part, startIdx, endIdx int) error {
-	buf := buildBulkPayload(batch)
+func (c *Client) indexPartsBatch(ctx context.Context, batch []domain.Part, startIdx, endIdx int) error {
+	buf := buildBulkPayload(ctx, batch)
 	req := esapi.BulkRequest{
 		Index: "parts",
 		Body:  &buf,
 	}
 
-	res, err := req.Do(ctx, esClient)
+	res, err := req.Do(ctx, c.es)
 	if err != nil {
 		RecordESError()
 		return fmt.Errorf("ошибка отправки bulk-запроса (%d-%d): %w", startIdx, endIdx, err)
@@ -170,17 +171,17 @@ func indexPartsBatch(ctx context.Context, batch []domain.Part, startIdx, endIdx 
 
 	var bulkRes bulkResponseBody
 	if err := json.NewDecoder(res.Body).Decode(&bulkRes); err != nil {
-		log.Printf("Предупреждение: не удалось декодировать ответ bulk: %v", err)
+		slog.WarnContext(ctx, "Failed to decode Elasticsearch bulk response", logger.Err(err))
 		return nil
 	}
 
 	if bulkRes.Errors {
-		logBulkErrors(bulkRes.Items)
+		logBulkErrors(ctx, bulkRes.Items)
 	}
 	return nil
 }
 
-func logBulkErrors(items []map[string]bulkItemOp) {
+func logBulkErrors(ctx context.Context, items []map[string]bulkItemOp) {
 	errCount := 0
 	for _, item := range items {
 		for _, op := range item {
@@ -190,17 +191,20 @@ func logBulkErrors(items []map[string]bulkItemOp) {
 			errCount++
 			if errCount <= 5 {
 				RecordESError()
-				log.Printf("Предупреждение: ошибка индексации документа (%d): %s: %s", op.Status, op.Error.Type, op.Error.Reason)
+				slog.WarnContext(ctx, "Elasticsearch document indexing error",
+					slog.Int("status", op.Status),
+					slog.String("error_type", op.Error.Type),
+					slog.String("reason", op.Error.Reason))
 			}
 		}
 	}
 	if errCount > 5 {
-		log.Printf("Предупреждение: всего ошибок в пакете: %d", errCount)
+		slog.WarnContext(ctx, "Elasticsearch bulk batch had additional indexing errors", slog.Int("total_errors", errCount))
 	}
 }
 
-func DeletePartFromIndex(partID int64) error {
-	if esClient == nil {
+func (c *Client) DeletePartFromIndex(ctx context.Context, partID int64) error {
+	if c == nil || c.es == nil {
 		return nil
 	}
 
@@ -210,7 +214,7 @@ func DeletePartFromIndex(partID int64) error {
 		Refresh:    "true",
 	}
 
-	res, err := req.Do(context.Background(), esClient)
+	res, err := req.Do(ctx, c.es)
 	if err != nil {
 		RecordESError()
 		return fmt.Errorf("error deleting part: %w", err)
@@ -225,8 +229,8 @@ func DeletePartFromIndex(partID int64) error {
 	return nil
 }
 
-func BulkDeletePartsFromIndex(ctx context.Context, ids []int64) error {
-	if esClient == nil || len(ids) == 0 {
+func (c *Client) BulkDeletePartsFromIndex(ctx context.Context, ids []int64) error {
+	if c == nil || c.es == nil || len(ids) == 0 {
 		return nil
 	}
 
@@ -249,7 +253,7 @@ func BulkDeletePartsFromIndex(ctx context.Context, ids []int64) error {
 			Body:  &buf,
 		}
 
-		res, err := req.Do(ctx, esClient)
+		res, err := req.Do(ctx, c.es)
 		if err != nil {
 			RecordESError()
 			return fmt.Errorf("ошибка отправки bulk-delete запроса (%d-%d): %w", i+1, end, err)
@@ -257,5 +261,5 @@ func BulkDeletePartsFromIndex(ctx context.Context, ids []int64) error {
 		_ = res.Body.Close()
 	}
 
-	return RefreshPartsIndex(ctx)
+	return c.RefreshPartsIndex(ctx)
 }

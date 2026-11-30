@@ -12,6 +12,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
+	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
+	"golang.org/x/sync/errgroup"
 
 	"avtoplaneta/pkg/httpserver"
 	"avtoplaneta/pkg/logger"
@@ -98,37 +100,45 @@ func main() {
 		})
 	}
 
-	// Запуск потребителя событий Redis Streams в фоне
-	eventConsumer := events.NewRedisEventConsumer(redisClient, orderRepo, cacheService)
-	go func() {
-		if err := eventConsumer.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			slog.Error("Redis event consumer failed in orders-service", logger.Err(err))
-		}
-	}()
-
-	// Запуск Transactional Outbox диспетчера с LISTEN/NOTIFY
-	outboxDispatcher := outbox.NewDispatcher(dbPool, orderRepo, partRepo, redisClient, cacheService)
-	go func() {
-		if err := outboxDispatcher.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			slog.Error("Orders outbox dispatcher failed", logger.Err(err))
-		}
-	}()
-
-	// Запуск gRPC-сервера в фоне
-	go func() {
-		if err := grpc.StartGRPCServer(ctx, ordersService, eventPublisher, cfg.GRPCPort); err != nil && !errors.Is(err, context.Canceled) {
-			slog.Error("orders-service gRPC server failed", logger.Err(err))
-		}
-	}()
-
 	// Настройка HTTP роутера Gin
 	r := gin.Default()
+	r.Use(otelgin.Middleware("orders-service"))
 	r.Use(handler.CORSMiddleware())
 	handler.SetupRoutes(r, h)
 
-	// Запуск HTTP-сервера с поддержкой TLS и graceful shutdown
-	if err := httpserver.Run(ctx, cfg.Port, r); err != nil {
-		slog.Error("orders-service HTTP server failed", logger.Err(err))
+	eventConsumer := events.NewRedisEventConsumer(redisClient, orderRepo, cacheService)
+	outboxDispatcher := outbox.NewDispatcher(dbPool, orderRepo, partRepo, redisClient, cacheService)
+
+	// Координированный запуск всех воркеров и серверов с graceful shutdown через errgroup
+	g, gCtx := errgroup.WithContext(ctx)
+
+	g.Go(func() error {
+		if err := eventConsumer.Start(gCtx); err != nil && !errors.Is(err, context.Canceled) {
+			return fmt.Errorf("redis event consumer failed: %w", err)
+		}
+		return nil
+	})
+
+	g.Go(func() error {
+		if err := outboxDispatcher.Start(gCtx); err != nil && !errors.Is(err, context.Canceled) {
+			return fmt.Errorf("orders outbox dispatcher failed: %w", err)
+		}
+		return nil
+	})
+
+	g.Go(func() error {
+		if err := grpc.StartGRPCServer(gCtx, ordersService, eventPublisher, cfg.GRPCPort); err != nil && !errors.Is(err, context.Canceled) {
+			return fmt.Errorf("orders-service gRPC server failed: %w", err)
+		}
+		return nil
+	})
+
+	g.Go(func() error {
+		return httpserver.Run(gCtx, cfg.Port, r)
+	})
+
+	if err := g.Wait(); err != nil && !errors.Is(err, context.Canceled) {
+		slog.Error("orders-service stopped with error", logger.Err(err))
 		os.Exit(1)
 	}
 }

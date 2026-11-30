@@ -190,9 +190,8 @@ message Part {
   string center_hole_diameter = 47;
   string tire_model = 48;
 
-  // Display fields
-  string to_delete_at_formatted = 50;
-  string time_until_deletion = 51;
+  reserved 50, 51;
+  reserved "to_delete_at_formatted", "time_until_deletion";
 }
 
 // ─── Inventory ──────────────────────────────────────────────────────────────
@@ -206,7 +205,8 @@ message GetInventoryRequest {
   string salesman = 6;
   string status = 7;
   string has_photo = 8;
-  int32 page = 9;
+  reserved 9;
+  reserved "page";
   int32 limit = 10;
   string address = 11;
   string number = 12;
@@ -242,13 +242,17 @@ message GetInventoryRequest {
   string offset = 42;
   string center_hole_diameter = 43;
   string tire_model = 44;
+  string cursor = 45;
 }
 
 message GetInventoryResponse {
   repeated Part parts = 1;
   int32 total = 2;
-  int32 page = 3;
+  reserved 3;
+  reserved "page";
   int32 limit = 4;
+  string next_cursor = 5;
+  bool has_more = 6;
 }
 
 message GetPartRequest {

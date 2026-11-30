@@ -25,7 +25,7 @@ RETURNING id, username, email, name, initials, inn, provider, role, password, av
 -- Возвращает пользователя по его первичному 64-битному идентификатору.
 SELECT id, username, email, name, initials, inn, provider, role, password, avatar_url
 FROM users
-WHERE id = $1;
+WHERE id = sqlc.arg(id)::bigint;
 
 -- name: GetUserByLoginOrEmail :one
 -- Выполняет поиск пользователя для формы входа по логину, email, ФИО или инициалам
@@ -85,7 +85,7 @@ WHERE id = sqlc.arg(id);
 
 -- name: DeleteUser :exec
 -- Физически удаляет пользователя по ID (для мягкого удаления см. deleted_at).
-DELETE FROM users WHERE id = $1;
+DELETE FROM users WHERE id = sqlc.arg(id)::bigint;
 
 -- name: FindAllUsers :many
 -- Возвращает список всех пользователей системы, отсортированный по ID.

@@ -9,5 +9,6 @@ use (
 	./backend/parts-service
 	./backend/pkg
 	./backend/template-service
+	./backend/tools/avtolint
 	./backend/tools/vehicle-catalog-sync
 )

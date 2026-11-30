@@ -1,14 +1,15 @@
 package repository
 
 import (
-	"parts-service/db/sqlc"
-	"fmt"
 	"context"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
 
+	"avtoplaneta/pkg/constants"
 	"avtoplaneta/pkg/logger"
+	"parts-service/db/sqlc"
 	"parts-service/internal/domain"
 )
 
@@ -18,10 +19,14 @@ func (r *partRepository) DeleteZeroQuantityPartsWithIDs(ctx context.Context, sup
 	supplierCode = strings.TrimSpace(supplierCode)
 	slog.InfoContext(ctx, "Repository: DeleteZeroQuantityPartsWithIDs", slog.String("supplier_code", supplierCode))
 
-	var (
-		deletedIDs []int64
-		err        error
-	)
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin tx for delete zero-quantity parts: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	qtx := r.queries.WithTx(tx)
+	var deletedIDs []int64
 
 	if strings.HasPrefix(supplierCode, "car:") {
 		raw := strings.TrimPrefix(supplierCode, "car:")
@@ -29,17 +34,25 @@ func (r *partRepository) DeleteZeroQuantityPartsWithIDs(ctx context.Context, sup
 		for len(parts) < 4 {
 			parts = append(parts, "")
 		}
-		deletedIDs, err = r.queries.DeleteZeroQuantityPartsByCar(ctx, sqlc.DeleteZeroQuantityPartsByCarParams{
+		deletedIDs, err = qtx.DeleteZeroQuantityPartsByCar(ctx, sqlc.DeleteZeroQuantityPartsByCarParams{
 			Brand:          parts[0],
 			Model:          parts[1],
 			CarReleaseDate: parts[2],
 			Vin:            parts[3],
 		})
 	} else {
-		deletedIDs, err = r.queries.DeleteZeroQuantityPartsBySupplierCode(ctx, supplierCode)
+		deletedIDs, err = qtx.DeleteZeroQuantityPartsBySupplierCode(ctx, supplierCode)
 	}
 	if err != nil {
 		return nil, err
+	}
+
+	if err := emitPartOutboxBatch(ctx, qtx, deletedIDs, constants.EventPartDeleted); err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("failed to commit delete zero-quantity parts: %w", err)
 	}
 
 	slog.InfoContext(ctx, "Repository: Successfully deleted zero-quantity parts", slog.Int("deleted", len(deletedIDs)))

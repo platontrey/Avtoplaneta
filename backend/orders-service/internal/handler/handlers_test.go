@@ -36,7 +36,7 @@ func (m *MockOrdersService) GetCompletedOrders(ctx context.Context) ([]domain.Or
 	return args.Get(0).([]domain.Order), args.Error(1)
 }
 
-func (m *MockOrdersService) CreateOrder(ctx context.Context, req domain.CreateOrderRequest, userID int64, userName string) (*domain.Order, error) {
+func (m *MockOrdersService) CreateOrder(ctx context.Context, req domain.CreateOrderInput, userID int64, userName string) (*domain.Order, error) {
 	args := m.Called(ctx, req, userID, userName)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
@@ -49,7 +49,7 @@ func (m *MockOrdersService) UpdateOrderStatus(ctx context.Context, orderID int64
 	return args.Error(0)
 }
 
-func (m *MockOrdersService) UpdateOrderDetails(ctx context.Context, orderID int64, req domain.UpdateOrderDetailsRequest) (*domain.Order, error) {
+func (m *MockOrdersService) UpdateOrderDetails(ctx context.Context, orderID int64, req domain.UpdateOrderDetailsInput) (*domain.Order, error) {
 	args := m.Called(ctx, orderID, req)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
@@ -67,12 +67,12 @@ func (m *MockOrdersService) DeleteOrder(ctx context.Context, orderID int64) erro
 	return args.Error(0)
 }
 
-func (m *MockOrdersService) AddOrderItem(ctx context.Context, orderID int64, req domain.AddOrderItemRequest) error {
+func (m *MockOrdersService) AddOrderItem(ctx context.Context, orderID int64, req domain.AddOrderItemInput) error {
 	args := m.Called(ctx, orderID, req)
 	return args.Error(0)
 }
 
-func (m *MockOrdersService) UpdateOrderItem(ctx context.Context, orderID, itemID int64, req domain.UpdateOrderItemRequest) error {
+func (m *MockOrdersService) UpdateOrderItem(ctx context.Context, orderID, itemID int64, req domain.UpdateOrderItemInput) error {
 	args := m.Called(ctx, orderID, itemID, req)
 	return args.Error(0)
 }
@@ -106,7 +106,7 @@ func (m *MockOrdersService) GetCustomer(ctx context.Context, id int64) (*domain.
 	return args.Get(0).(*domain.CustomerDetails), args.Error(1)
 }
 
-func (m *MockOrdersService) CreateCustomer(ctx context.Context, req domain.CreateCustomerRequest) (*domain.Customer, error) {
+func (m *MockOrdersService) CreateCustomer(ctx context.Context, req domain.CreateCustomerInput) (*domain.Customer, error) {
 	args := m.Called(ctx, req)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
@@ -114,7 +114,7 @@ func (m *MockOrdersService) CreateCustomer(ctx context.Context, req domain.Creat
 	return args.Get(0).(*domain.Customer), args.Error(1)
 }
 
-func (m *MockOrdersService) UpdateCustomer(ctx context.Context, id int64, req domain.UpdateCustomerRequest) (*domain.Customer, error) {
+func (m *MockOrdersService) UpdateCustomer(ctx context.Context, id int64, req domain.UpdateCustomerInput) (*domain.Customer, error) {
 	args := m.Called(ctx, id, req)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
@@ -190,7 +190,7 @@ func TestHandler_CreateOrder(t *testing.T) {
 		TotalAmount: 15000,
 	}
 
-	createReq := domain.CreateOrderRequest{
+	createInput := domain.CreateOrderInput{
 		PartID:      50,
 		BuyerNumber: "+79991234567",
 		Items: []domain.CreateOrderItemInput{
@@ -198,7 +198,15 @@ func TestHandler_CreateOrder(t *testing.T) {
 		},
 	}
 
-	mockSvc.On("CreateOrder", mock.Anything, createReq, int64(1), "Admin").Return(expectedOrder, nil)
+	createReq := CreateOrderRequest{
+		PartID:      50,
+		BuyerNumber: "+79991234567",
+		Items: []CreateOrderItemRequest{
+			{PartID: 50, Quantity: 1},
+		},
+	}
+
+	mockSvc.On("CreateOrder", mock.Anything, createInput, int64(1), "Admin").Return(expectedOrder, nil)
 	mockPub.On("PublishUserAction", mock.Anything, "1", "create_order", mock.Anything).Return(nil)
 
 	body, _ := json.Marshal(createReq)
@@ -250,10 +258,10 @@ func TestHandler_AddOrderItem_ValidationError(t *testing.T) {
 	mockPub := new(MockEventPublisher)
 	router := setupTestRouter(mockSvc, mockPub)
 
-	mockSvc.On("AddOrderItem", mock.Anything, int64(10), domain.AddOrderItemRequest{PartID: 20, Quantity: 1}).
+	mockSvc.On("AddOrderItem", mock.Anything, int64(10), domain.AddOrderItemInput{PartID: 20, Quantity: 1}).
 		Return(domain.ValidationError{Field: "quantity", Message: "деталь 'Фара' (ID 20) не может быть добавлена в заказ: количество на складе 0 (нет в наличии)"}).Once()
 
-	body, _ := json.Marshal(domain.AddOrderItemRequest{PartID: 20, Quantity: 1})
+	body, _ := json.Marshal(AddOrderItemRequest{PartID: 20, Quantity: 1})
 	req, _ := http.NewRequest(http.MethodPost, "/orders/10/items", bytes.NewBuffer(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-User-ID", "1")
@@ -264,4 +272,68 @@ func TestHandler_AddOrderItem_ValidationError(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, resp.Code)
 	assert.Contains(t, resp.Body.String(), "нет в наличии")
 	mockSvc.AssertExpectations(t)
+}
+
+func TestHandler_DeleteRBAC(t *testing.T) {
+	mockSvc := new(MockOrdersService)
+	mockPub := new(MockEventPublisher)
+	router := setupTestRouter(mockSvc, mockPub)
+
+	for _, tc := range []struct {
+		name   string
+		role   string
+		status int
+	}{
+		{name: "empty role forbidden", role: "", status: http.StatusForbidden},
+		{name: "manager forbidden", role: "manager", status: http.StatusForbidden},
+		{name: "operator forbidden", role: "operator", status: http.StatusForbidden},
+	} {
+		t.Run("DeleteOrder "+tc.name, func(t *testing.T) {
+			req, _ := http.NewRequest(http.MethodDelete, "/orders/10", nil)
+			req.Header.Set("X-User-ID", "1")
+			if tc.role != "" {
+				req.Header.Set("X-User-Role", tc.role)
+			}
+			resp := httptest.NewRecorder()
+			router.ServeHTTP(resp, req)
+			assert.Equal(t, tc.status, resp.Code)
+		})
+
+		t.Run("DeleteCustomer "+tc.name, func(t *testing.T) {
+			req, _ := http.NewRequest(http.MethodDelete, "/customers/10", nil)
+			req.Header.Set("X-User-ID", "1")
+			if tc.role != "" {
+				req.Header.Set("X-User-Role", tc.role)
+			}
+			resp := httptest.NewRecorder()
+			router.ServeHTTP(resp, req)
+			assert.Equal(t, tc.status, resp.Code)
+		})
+	}
+
+	t.Run("DeleteOrder admin allowed", func(t *testing.T) {
+		mockSvc.On("DeleteOrder", mock.Anything, int64(10)).Return(nil).Once()
+		mockPub.On("PublishUserAction", mock.Anything, "1", "delete_order", mock.Anything).Return(nil).Once()
+
+		req, _ := http.NewRequest(http.MethodDelete, "/orders/10", nil)
+		req.Header.Set("X-User-ID", "1")
+		req.Header.Set("X-User-Role", "admin")
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+		assert.Equal(t, http.StatusOK, resp.Code)
+	})
+
+	t.Run("DeleteCustomer admin allowed", func(t *testing.T) {
+		mockSvc.On("DeleteCustomer", mock.Anything, int64(10)).Return(nil).Once()
+
+		req, _ := http.NewRequest(http.MethodDelete, "/customers/10", nil)
+		req.Header.Set("X-User-ID", "1")
+		req.Header.Set("X-User-Role", "admin")
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+		assert.Equal(t, http.StatusOK, resp.Code)
+	})
+
+	mockSvc.AssertExpectations(t)
+	mockPub.AssertExpectations(t)
 }

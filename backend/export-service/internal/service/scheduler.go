@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"avtoplaneta/pkg/logger"
 )
 
@@ -12,21 +14,23 @@ const priceListCheckInterval = time.Hour
 
 // StartPriceListScheduler периодически проверяет актуальность XML прайс-листа и пересобирает его при изменениях.
 // Вызов блокирует текущую горутину до отмены контекста.
-func StartPriceListScheduler(ctx context.Context, svc *PriceListService, readyChan chan struct{}) {
+func StartPriceListScheduler(ctx context.Context, svc *PriceListService, readyChan chan struct{}) error {
 	slog.InfoContext(ctx, "Планировщик прайс-листа запущен")
 
+	g, gCtx := errgroup.WithContext(ctx)
+
 	// Асинхронно добиваемся первичной сборки слепка, если parts-service был временно недоступен
-	go func() {
+	g.Go(func() error {
 		for {
 			select {
-			case <-ctx.Done():
-				return
+			case <-gCtx.Done():
+				return nil
 			default:
 			}
-			meta, rebuilt, err := svc.Build(ctx)
+			meta, rebuilt, err := svc.Build(gCtx)
 			if err == nil {
 				if rebuilt {
-					slog.InfoContext(ctx, "XML прайс-лист успешно инициализирован при старте", slog.Int("parts_count", meta.PartsCount))
+					slog.InfoContext(gCtx, "XML прайс-лист успешно инициализирован при старте", slog.Int("parts_count", meta.PartsCount))
 				}
 				if readyChan != nil {
 					select {
@@ -35,29 +39,33 @@ func StartPriceListScheduler(ctx context.Context, svc *PriceListService, readyCh
 						close(readyChan)
 					}
 				}
-				return
+				return nil
 			}
-			slog.WarnContext(ctx, "parts-service еще не готов для первичной сборки слепка, повтор через 5 секунд...", logger.Err(err))
+			slog.WarnContext(gCtx, "parts-service еще не готов для первичной сборки слепка, повтор через 5 секунд...", logger.Err(err))
 			select {
-			case <-ctx.Done():
-				return
+			case <-gCtx.Done():
+				return nil
 			case <-time.After(5 * time.Second):
 			}
 		}
-	}()
+	})
 
-	ticker := time.NewTicker(priceListCheckInterval)
-	defer ticker.Stop()
+	g.Go(func() error {
+		ticker := time.NewTicker(priceListCheckInterval)
+		defer ticker.Stop()
 
-	for {
-		select {
-		case <-ctx.Done():
-			slog.InfoContext(ctx, "Планировщик прайс-листа остановлен")
-			return
-		case <-ticker.C:
-			rebuildIfStale(ctx, svc)
+		for {
+			select {
+			case <-gCtx.Done():
+				slog.InfoContext(gCtx, "Планировщик прайс-листа остановлен")
+				return nil
+			case <-ticker.C:
+				rebuildIfStale(gCtx, svc)
+			}
 		}
-	}
+	})
+
+	return g.Wait()
 }
 
 func rebuildIfStale(ctx context.Context, svc *PriceListService) {

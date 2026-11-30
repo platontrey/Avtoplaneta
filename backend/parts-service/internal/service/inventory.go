@@ -4,73 +4,66 @@ import (
 	"context"
 	"log/slog"
 	"strconv"
-	"time"
+	"strings"
 
+	"avtoplaneta/pkg/cursor"
 	"avtoplaneta/pkg/logger"
 	"parts-service/internal/catalog"
 	"parts-service/internal/domain"
 	"parts-service/internal/search"
 )
 
-// GetInventory получает инвентарь запчастей с учетом фильтров и пагинации
+type inventoryCursor struct {
+	ID     int64 `json:"id,omitempty"`
+	ESSort []any `json:"es_sort,omitempty"`
+}
+
+func decodeInventoryCursor(token string) (inventoryCursor, error) {
+	trimmed := strings.TrimSpace(token)
+	if trimmed == "" {
+		return inventoryCursor{}, nil
+	}
+	var cur inventoryCursor
+	if err := cursor.DecodeJSON(trimmed, &cur); err != nil {
+		return inventoryCursor{}, domain.NewDomainError(domain.ErrValidation, "некорректный курсор пагинации")
+	}
+	if cur.ID <= 0 && len(cur.ESSort) == 0 {
+		return inventoryCursor{}, domain.NewDomainError(domain.ErrValidation, "некорректный курсор пагинации")
+	}
+	return cur, nil
+}
+
+func encodeInventoryCursor(id int64, esSort []any) string {
+	if id <= 0 && len(esSort) == 0 {
+		return ""
+	}
+	encoded, err := cursor.EncodeJSON(inventoryCursor{
+		ID:     id,
+		ESSort: esSort,
+	})
+	if err != nil {
+		return ""
+	}
+	return encoded
+}
+
+// GetInventory получает инвентарь запчастей с учетом фильтров и курсорной пагинации.
 func (s *inventoryService) GetInventory(ctx context.Context, params domain.InventoryQueryParams) ([]domain.Part, error) {
-	parts, _, err := s.GetInventoryWithCount(ctx, params)
-	return parts, err
+	page, err := s.GetInventoryWithCount(ctx, params)
+	return page.Parts, err
 }
 
-// GetInventoryWithCount получает инвентарь запчастей и общее количество с учетом фильтров
-func (s *inventoryService) GetInventoryWithCount(ctx context.Context, params domain.InventoryQueryParams) ([]domain.Part, int64, error) {
-	// Очищаем просроченные запчасти перед поиском
-	if err := s.cleanupExpiredParts(ctx); err != nil {
-		// Логируем ошибку, но продолжаем выполнение
-		slog.WarnContext(ctx, "Failed to cleanup expired parts during inventory fetch", logger.Err(err))
-	}
-
-	// Выбираем источник данных на основе параметров поиска
-	parts, total, err := s.fetchPartsWithCount(ctx, params)
+// GetInventoryWithCount получает страницу инвентаря запчастей с курсором и общим количеством.
+func (s *inventoryService) GetInventoryWithCount(ctx context.Context, params domain.InventoryQueryParams) (domain.InventoryPage, error) {
+	cur, err := decodeInventoryCursor(params.Cursor)
 	if err != nil {
-		return nil, 0, err
+		return domain.InventoryPage{}, err
 	}
 
-	// Форматируем дополнительные поля для фронтенда
-	s.formatPartsForDisplay(parts)
-
-	return parts, total, nil
-}
-
-// cleanupExpiredParts удаляет запчасти, отмеченные для удаления более 14 дней назад
-func (s *inventoryService) cleanupExpiredParts(ctx context.Context) error {
-	fourteenDaysAgo := time.Now().AddDate(0, 0, -14)
-	err := s.repo.DeleteExpiredParts(ctx, fourteenDaysAgo)
-	if err != nil {
-		slog.WarnContext(ctx, "Failed to cleanup expired parts", logger.Err(err))
-	}
-	return err
-}
-
-// fetchParts выбирает оптимальный источник данных для поиска
-func (s *inventoryService) fetchParts(ctx context.Context, params domain.InventoryQueryParams) ([]domain.Part, error) {
-	parts, _, err := s.fetchPartsWithCount(ctx, params)
-	return parts, err
-}
-
-// fetchPartsWithCount выбирает оптимальный источник данных для поиска и возвращает общее количество
-func (s *inventoryService) fetchPartsWithCount(ctx context.Context, params domain.InventoryQueryParams) ([]domain.Part, int64, error) {
 	if s.shouldUseElasticsearch(params) && s.es != nil {
-		return s.getInventoryFromElasticsearchWithCount(ctx, params)
+		return s.getInventoryFromElasticsearchPage(ctx, params, cur)
 	}
-	return s.getInventoryFromDatabaseWithCount(ctx, params)
-}
-
-// formatPartsForDisplay добавляет форматированные поля для отображения
-func (s *inventoryService) formatPartsForDisplay(parts []domain.Part) {
-	now := time.Now()
-	for i := range parts {
-		if parts[i].ToDeleteAt != nil {
-			parts[i].ToDeleteAtFormatted = parts[i].ToDeleteAt.Format("2006-01-02 15:04:05")
-			parts[i].TimeUntilDeletion = domain.FormatTimeUntil(*parts[i].ToDeleteAt, now)
-		}
-	}
+	return s.getInventoryFromDatabasePage(ctx, params, cur)
 }
 
 // shouldUseElasticsearch определяет, использовать ли Elasticsearch
@@ -89,41 +82,41 @@ func (s *inventoryService) shouldUseElasticsearch(params domain.InventoryQueryPa
 		params.Drilling != "" || params.Offset != "" || params.CenterHoleDiameter != "" || params.TireModel != ""
 }
 
-// getInventoryFromElasticsearch получает данные из Elasticsearch
-func (s *inventoryService) getInventoryFromElasticsearch(ctx context.Context, params domain.InventoryQueryParams) ([]domain.Part, error) {
-	parts, _, err := s.getInventoryFromElasticsearchWithCount(ctx, params)
-	return parts, err
-}
-
-// getInventoryFromElasticsearchWithCount получает данные из Elasticsearch и общее количество
-func (s *inventoryService) getInventoryFromElasticsearchWithCount(ctx context.Context, params domain.InventoryQueryParams) ([]domain.Part, int64, error) {
+// getInventoryFromElasticsearchPage получает страницу из Elasticsearch с использованием search_after.
+// Fallback на PostgreSQL выполняется ТОЛЬКО при реальной ошибке/недоступности Elasticsearch.
+func (s *inventoryService) getInventoryFromElasticsearchPage(ctx context.Context, params domain.InventoryQueryParams, cur inventoryCursor) (domain.InventoryPage, error) {
 	esQuery := s.buildElasticsearchQuery(params)
-	from := (params.Page - 1) * params.Limit
+	searchSize := params.Limit
+	if searchSize > 0 {
+		searchSize = params.Limit + 1
+	}
 
-	esParts, totalES, err := s.es.SearchParts(esQuery, from, params.Limit)
+	hits, totalES, err := s.es.SearchParts(ctx, esQuery, cur.ESSort, searchSize)
 	if err != nil {
 		slog.WarnContext(ctx, "Error searching with Elasticsearch, falling back to database", logger.Err(err))
-		// Fallback to database
-		return s.getInventoryFromDatabaseWithCount(ctx, params)
+		return s.getInventoryFromDatabasePage(ctx, params, cur)
 	}
 
-	// Преобразуем и фильтруем
-	if len(esParts) == 0 {
-		// Fallback to database to ensure we don't return 0 if DB actually has matching parts
-		dbParts, dbCount, dbErr := s.getInventoryFromDatabaseWithCount(ctx, params)
-		if dbErr == nil && len(dbParts) > 0 {
-			return dbParts, dbCount, nil
-		}
-		return []domain.Part{}, totalES, nil
+	if len(hits) == 0 {
+		return domain.InventoryPage{
+			Parts: []domain.Part{},
+			Total: totalES,
+			Limit: params.Limit,
+		}, nil
 	}
 
-	parts := make([]domain.Part, 0, len(esParts))
-	partIDs := make([]int64, len(esParts))
-	for i, esPart := range esParts {
-		partIDs[i] = esPart.ID
+	hasMore := false
+	if params.Limit > 0 && len(hits) > params.Limit {
+		hasMore = true
+		hits = hits[:params.Limit]
 	}
 
-	// Получаем валидные части из БД
+	partIDs := make([]int64, len(hits))
+	for i, hit := range hits {
+		partIDs[i] = hit.Part.ID
+	}
+
+	// Получаем актуальные строки из PostgreSQL (Source of Truth)
 	filters := map[string]interface{}{
 		"ids_in":               partIDs,
 		"to_delete_at_is_null": true,
@@ -131,7 +124,7 @@ func (s *inventoryService) getInventoryFromElasticsearchWithCount(ctx context.Co
 	}
 	validParts, err := s.repo.FindWithFilters(ctx, filters, 0, 0)
 	if err != nil {
-		return nil, 0, err
+		return domain.InventoryPage{}, err
 	}
 
 	validPartsMap := make(map[int64]domain.Part, len(validParts))
@@ -139,14 +132,30 @@ func (s *inventoryService) getInventoryFromElasticsearchWithCount(ctx context.Co
 		validPartsMap[part.ID] = part
 	}
 
-	parts = make([]domain.Part, 0, len(esParts))
-	for _, esPart := range esParts {
-		if part, ok := validPartsMap[esPart.ID]; ok {
+	parts := make([]domain.Part, 0, len(hits))
+	for _, hit := range hits {
+		if part, ok := validPartsMap[hit.Part.ID]; ok {
 			parts = append(parts, part)
 		}
 	}
 
-	return parts, totalES, nil
+	var nextCursor string
+	if hasMore && len(hits) > 0 {
+		lastHit := hits[len(hits)-1]
+		lastID := lastHit.Part.ID
+		if len(parts) > 0 {
+			lastID = parts[len(parts)-1].ID
+		}
+		nextCursor = encodeInventoryCursor(lastID, lastHit.Sort)
+	}
+
+	return domain.InventoryPage{
+		Parts:      parts,
+		Total:      totalES,
+		Limit:      params.Limit,
+		NextCursor: nextCursor,
+		HasMore:    hasMore,
+	}, nil
 }
 
 // buildElasticsearchQuery строит запрос для Elasticsearch (делегирует в search.BuildElasticsearchQuery)
@@ -154,30 +163,32 @@ func (s *inventoryService) buildElasticsearchQuery(params domain.InventoryQueryP
 	return search.BuildElasticsearchQuery(params)
 }
 
-// getInventoryFromDatabase получает данные из базы данных
-func (s *inventoryService) getInventoryFromDatabase(ctx context.Context, params domain.InventoryQueryParams) ([]domain.Part, error) {
-	parts, _, err := s.getInventoryFromDatabaseWithCount(ctx, params)
-	return parts, err
-}
-
-// getInventoryFromDatabaseWithCount получает данные из базы данных и общее количество
-func (s *inventoryService) getInventoryFromDatabaseWithCount(ctx context.Context, params domain.InventoryQueryParams) ([]domain.Part, int64, error) {
+// getInventoryFromDatabasePage получает страницу данных из PostgreSQL через keyset-пагинацию (id < cursorID).
+func (s *inventoryService) getInventoryFromDatabasePage(ctx context.Context, params domain.InventoryQueryParams, cur inventoryCursor) (domain.InventoryPage, error) {
 	filters := s.buildDatabaseFilters(params)
 	// Add default filters
 	filters["to_delete_at_is_null"] = true
 	filters["quantity_gte"] = 0
 
-	// Calculate offset for pagination
-	offset := 0
-	limit := 0
+	queryLimit := 0
 	if params.Limit > 0 {
-		offset = (params.Page - 1) * params.Limit
-		limit = params.Limit
+		queryLimit = params.Limit + 1
 	}
 
-	parts, err := s.repo.FindWithFilters(ctx, filters, offset, limit)
+	parts, err := s.repo.FindWithFilters(ctx, filters, cur.ID, queryLimit)
 	if err != nil {
-		return nil, 0, err
+		return domain.InventoryPage{}, err
+	}
+
+	hasMore := false
+	if params.Limit > 0 && len(parts) > params.Limit {
+		hasMore = true
+		parts = parts[:params.Limit]
+	}
+
+	var nextCursor string
+	if hasMore && len(parts) > 0 {
+		nextCursor = encodeInventoryCursor(parts[len(parts)-1].ID, nil)
 	}
 
 	count, err := s.repo.CountWithFilters(ctx, filters)
@@ -186,7 +197,17 @@ func (s *inventoryService) getInventoryFromDatabaseWithCount(ctx context.Context
 		count = int64(len(parts))
 	}
 
-	return parts, count, nil
+	if parts == nil {
+		parts = []domain.Part{}
+	}
+
+	return domain.InventoryPage{
+		Parts:      parts,
+		Total:      count,
+		Limit:      params.Limit,
+		NextCursor: nextCursor,
+		HasMore:    hasMore,
+	}, nil
 }
 
 // buildDatabaseFilters строит фильтры для базы данных

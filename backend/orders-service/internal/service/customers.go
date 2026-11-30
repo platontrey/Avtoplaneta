@@ -97,7 +97,7 @@ func parseBuyerInfo(raw string) (phone string, name string) {
 	return phone, name
 }
 
-func (s *ordersService) resolveCustomerForOrder(ctx context.Context, req domain.CreateOrderRequest, buyerNumber string) int64 {
+func (s *ordersService) resolveCustomerForOrder(ctx context.Context, req domain.CreateOrderInput, buyerNumber string) int64 {
 	customerID := req.CustomerID
 	if customerID > 0 {
 		return customerID
@@ -204,7 +204,7 @@ func (s *ordersService) GetCustomer(ctx context.Context, id int64) (*domain.Cust
 }
 
 // CreateCustomer создаёт нового клиента вручную
-func (s *ordersService) CreateCustomer(ctx context.Context, req domain.CreateCustomerRequest) (*domain.Customer, error) {
+func (s *ordersService) CreateCustomer(ctx context.Context, req domain.CreateCustomerInput) (*domain.Customer, error) {
 	phone := strings.TrimSpace(req.Phone)
 	name := strings.TrimSpace(req.Name)
 	if phone == "" && name == "" {
@@ -258,7 +258,7 @@ func (s *ordersService) CreateCustomer(ctx context.Context, req domain.CreateCus
 }
 
 // UpdateCustomer обновляет данные клиента
-func (s *ordersService) UpdateCustomer(ctx context.Context, id int64, req domain.UpdateCustomerRequest) (*domain.Customer, error) {
+func (s *ordersService) UpdateCustomer(ctx context.Context, id int64, req domain.UpdateCustomerInput) (*domain.Customer, error) {
 	customer, err := s.orderRepo.GetCustomerByID(ctx, id)
 	if err != nil {
 		return nil, domain.NotFoundError{Resource: "customer", ID: id}

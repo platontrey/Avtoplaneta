@@ -29,7 +29,7 @@ func NewOrdersGRPCServer(service service.OrdersService, publisher domain.EventPu
 
 // CreateOrder создаёт новый заказ
 func (s *ordersGRPCServer) CreateOrder(ctx context.Context, req *ordersv1.CreateOrderRequest) (*ordersv1.CreateOrderResponse, error) {
-	createReq := domain.CreateOrderRequest{
+	createReq := domain.CreateOrderInput{
 		CustomerID:  req.GetCustomerId(),
 		Part:        req.GetPart(),
 		PartID:      req.GetPartId(),
@@ -48,7 +48,7 @@ func (s *ordersGRPCServer) CreateOrder(ctx context.Context, req *ordersv1.Create
 		if domain.IsValidationError(err) {
 			return nil, status.Errorf(codes.InvalidArgument, "%v", err)
 		}
-		return nil, status.Errorf(codes.Internal, "не удалось создать заказ: %v", err)
+		return nil, status.Error(codes.Internal, "не удалось создать заказ")
 	}
 
 	return &ordersv1.CreateOrderResponse{Order: order.ToProto()}, nil
@@ -58,7 +58,7 @@ func (s *ordersGRPCServer) CreateOrder(ctx context.Context, req *ordersv1.Create
 func (s *ordersGRPCServer) GetOrders(ctx context.Context, req *ordersv1.GetOrdersRequest) (*ordersv1.GetOrdersResponse, error) {
 	orders, err := s.service.GetOrders(ctx)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "не удалось получить заказы: %v", err)
+		return nil, status.Error(codes.Internal, "не удалось получить заказы")
 	}
 
 	protoOrders := make([]*ordersv1.Order, len(orders))
@@ -78,7 +78,7 @@ func (s *ordersGRPCServer) UpdateOrderStatus(ctx context.Context, req *ordersv1.
 		if domain.IsValidationError(err) {
 			return nil, status.Errorf(codes.InvalidArgument, "%v", err)
 		}
-		return nil, status.Errorf(codes.Internal, "не удалось обновить статус заказа: %v", err)
+		return nil, status.Error(codes.Internal, "не удалось обновить статус заказа")
 	}
 
 	return &ordersv1.UpdateOrderStatusResponse{
@@ -92,7 +92,7 @@ func (s *ordersGRPCServer) CompleteOrder(ctx context.Context, req *ordersv1.Comp
 		if domain.IsNotFoundError(err) {
 			return nil, status.Errorf(codes.NotFound, "%v", err)
 		}
-		return nil, status.Errorf(codes.Internal, "не удалось завершить заказ: %v", err)
+		return nil, status.Error(codes.Internal, "не удалось завершить заказ")
 	}
 
 	return &ordersv1.CompleteOrderResponse{
@@ -106,7 +106,7 @@ func (s *ordersGRPCServer) DeleteOrder(ctx context.Context, req *ordersv1.Delete
 		if domain.IsNotFoundError(err) {
 			return nil, status.Errorf(codes.NotFound, "%v", err)
 		}
-		return nil, status.Errorf(codes.Internal, "не удалось удалить заказ: %v", err)
+		return nil, status.Error(codes.Internal, "не удалось удалить заказ")
 	}
 
 	return &ordersv1.DeleteOrderResponse{}, nil
@@ -114,7 +114,7 @@ func (s *ordersGRPCServer) DeleteOrder(ctx context.Context, req *ordersv1.Delete
 
 // AddOrderItem добавляет позицию в заказ
 func (s *ordersGRPCServer) AddOrderItem(ctx context.Context, req *ordersv1.AddOrderItemRequest) (*ordersv1.AddOrderItemResponse, error) {
-	addReq := domain.AddOrderItemRequest{
+	addReq := domain.AddOrderItemInput{
 		PartID:   req.GetPartId(),
 		Quantity: int(req.GetQuantity()),
 	}
@@ -123,7 +123,10 @@ func (s *ordersGRPCServer) AddOrderItem(ctx context.Context, req *ordersv1.AddOr
 		if domain.IsNotFoundError(err) {
 			return nil, status.Errorf(codes.NotFound, "%v", err)
 		}
-		return nil, status.Errorf(codes.Internal, "не удалось добавить позицию: %v", err)
+		if domain.IsValidationError(err) {
+			return nil, status.Errorf(codes.InvalidArgument, "%v", err)
+		}
+		return nil, status.Error(codes.Internal, "не удалось добавить позицию")
 	}
 
 	return &ordersv1.AddOrderItemResponse{
@@ -135,7 +138,7 @@ func (s *ordersGRPCServer) AddOrderItem(ctx context.Context, req *ordersv1.AddOr
 func (s *ordersGRPCServer) GetMonthlySales(ctx context.Context, req *ordersv1.GetMonthlySalesRequest) (*ordersv1.GetMonthlySalesResponse, error) {
 	sales, err := s.service.GetMonthlySales(ctx)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "не удалось получить продажи: %v", err)
+		return nil, status.Error(codes.Internal, "не удалось получить продажи")
 	}
 
 	entries := make([]*ordersv1.MonthlySalesEntry, len(sales))

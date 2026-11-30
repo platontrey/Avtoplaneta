@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"time"
@@ -11,19 +10,40 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	partsv1 "avtoplaneta/gen/parts/v1"
+	"avtoplaneta/pkg/constants"
 	"avtoplaneta/pkg/logger"
 	"parts-service/db/sqlc"
 	"parts-service/internal/domain"
 )
+
+func emitPartOutboxBatch(ctx context.Context, qtx *sqlc.Queries, ids []int64, eventType string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	params := make([]sqlc.CreateOutboxEventsBatchParams, len(ids))
+	for i, id := range ids {
+		params[i] = sqlc.CreateOutboxEventsBatchParams{
+			AggregateType: "part",
+			AggregateID:   id,
+			EventType:     eventType,
+			Payload:       []byte("{}"),
+		}
+	}
+	var batchErr error
+	qtx.CreateOutboxEventsBatch(ctx, params).Exec(func(i int, err error) {
+		if err != nil && batchErr == nil {
+			batchErr = fmt.Errorf("failed to create %s outbox event for part %d: %w", eventType, ids[i], err)
+		}
+	})
+	return batchErr
+}
 
 func (r *partRepository) bulkUpdateByIDs(ctx context.Context, req *partsv1.BulkUpdatePartsRequest) ([]domain.Part, error) {
 	if len(req.Scope.Ids) == 0 {
 		return []domain.Part{}, nil
 	}
 	ids := make([]int64, len(req.Scope.Ids))
-	for i, id := range req.Scope.Ids {
-		ids[i] = int64(id)
-	}
+	copy(ids, req.Scope.Ids)
 
 	priceMode := "set"
 	hasPrice := false
@@ -41,8 +61,15 @@ func (r *partRepository) bulkUpdateByIDs(ctx context.Context, req *partsv1.BulkU
 		}
 	}
 
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin tx for bulk update by IDs: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	qtx := r.queries.WithTx(tx)
 	ops := req.GetOperations()
-	sqlcParts, err := r.queries.BulkUpdateFieldsByIDs(ctx, sqlc.BulkUpdateFieldsByIDsParams{
+	sqlcParts, err := qtx.BulkUpdateFieldsByIDs(ctx, sqlc.BulkUpdateFieldsByIDsParams{
 		HasPrice:              hasPrice,
 		PriceMode:             priceMode,
 		PriceVal:              priceVal,
@@ -133,8 +160,18 @@ func (r *partRepository) bulkUpdateByIDs(ctx context.Context, req *partsv1.BulkU
 	}
 
 	result := make([]domain.Part, len(sqlcParts))
+	updatedIDs := make([]int64, len(sqlcParts))
 	for i, p := range sqlcParts {
 		result[i] = *sqlcPartToDomain(p)
+		updatedIDs[i] = p.ID
+	}
+
+	if err := emitPartOutboxBatch(ctx, qtx, updatedIDs, constants.EventPartUpdated); err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("failed to commit bulk update by IDs: %w", err)
 	}
 	return result, nil
 }
@@ -296,13 +333,35 @@ func (r *partRepository) bulkUpdateByFilter(ctx context.Context, req *partsv1.Bu
 		return nil, fmt.Errorf("failed to build bulk update query: %w", err)
 	}
 
-	rows, err := r.pool.Query(ctx, sqlStr, args...)
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin tx for bulk update by filter: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	rows, err := tx.Query(ctx, sqlStr, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute bulk update by filter: %w", err)
 	}
-	defer rows.Close()
+	parts, err := scanParts(rows)
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
 
-	return scanParts(rows)
+	updatedIDs := make([]int64, len(parts))
+	for i := range parts {
+		updatedIDs[i] = parts[i].ID
+	}
+	if err := emitPartOutboxBatch(ctx, r.queries.WithTx(tx), updatedIDs, constants.EventPartUpdated); err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("failed to commit bulk update by filter: %w", err)
+	}
+
+	return parts, nil
 }
 
 // BulkUpdateWithProto выполняет массовое обновление по спецификации Protobuf
@@ -325,13 +384,32 @@ func (r *partRepository) BulkUpdateWithProto(ctx context.Context, req *partsv1.B
 }
 
 func (r *partRepository) BulkDelete(ctx context.Context, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+
 	slog.InfoContext(ctx, "PartRepository.BulkDelete: Starting bulk delete",
 		slog.Any("ids", ids),
 		slog.Int("count", len(ids)))
 
-	if err := r.queries.BulkDeleteByIDs(ctx, ids); err != nil {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to begin tx for bulk delete: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	qtx := r.queries.WithTx(tx)
+	if err := qtx.BulkDeleteByIDs(ctx, ids); err != nil {
 		slog.ErrorContext(ctx, "PartRepository.BulkDelete: Failed to execute delete query", logger.Err(err))
 		return err
+	}
+
+	if err := emitPartOutboxBatch(ctx, qtx, ids, constants.EventPartDeleted); err != nil {
+		return err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("failed to commit bulk delete transaction: %w", err)
 	}
 
 	slog.InfoContext(ctx, "PartRepository.BulkDelete: Successfully completed bulk delete")
@@ -354,6 +432,7 @@ func (r *partRepository) BulkUpdate(ctx context.Context, updates []map[string]in
 	defer tx.Rollback(ctx)
 
 	batch := &pgx.Batch{}
+	queuedIDs := make([]int64, 0, len(updates))
 	now := time.Now()
 
 	for i, update := range updates {
@@ -382,17 +461,10 @@ func (r *partRepository) BulkUpdate(ctx context.Context, updates []map[string]in
 			if key == "id" {
 				continue
 			}
-			if key == "photos" {
-				if arr, ok := value.(domain.StringArray); ok {
-					jsonVal, _ := json.Marshal(arr)
-					builder = builder.Set(key, jsonVal)
-				} else {
-					builder = builder.Set(key, value)
-				}
-			} else if key == "offset" {
-				builder = builder.Set(`"offset"`, value)
-			} else {
-				builder = builder.Set(key, value)
+			var setErr error
+			builder, setErr = setWhitelistedPartColumn(builder, key, value)
+			if setErr != nil {
+				return 0, fmt.Errorf("update at index %d: %w", i, setErr)
 			}
 			fieldCount++
 		}
@@ -408,6 +480,7 @@ func (r *partRepository) BulkUpdate(ctx context.Context, updates []map[string]in
 		}
 
 		batch.Queue(sqlStr, args...)
+		queuedIDs = append(queuedIDs, id)
 	}
 
 	if batch.Len() == 0 {
@@ -416,6 +489,7 @@ func (r *partRepository) BulkUpdate(ctx context.Context, updates []map[string]in
 
 	br := tx.SendBatch(ctx, batch)
 	var updatedCount int
+	updatedIDs := make([]int64, 0, len(queuedIDs))
 
 	for i := 0; i < batch.Len(); i++ {
 		cmdTag, err := br.Exec()
@@ -424,11 +498,18 @@ func (r *partRepository) BulkUpdate(ctx context.Context, updates []map[string]in
 			slog.ErrorContext(ctx, "PartRepository.BulkUpdate: Failed to execute batch item", logger.Err(err), slog.Int("index", i))
 			return 0, fmt.Errorf("failed to execute batch update at index %d: %w", i, err)
 		}
-		updatedCount += int(cmdTag.RowsAffected())
+		if cmdTag.RowsAffected() > 0 {
+			updatedCount += int(cmdTag.RowsAffected())
+			updatedIDs = append(updatedIDs, queuedIDs[i])
+		}
 	}
 
 	if err := br.Close(); err != nil {
 		return 0, fmt.Errorf("failed to close batch: %w", err)
+	}
+
+	if err := emitPartOutboxBatch(ctx, r.queries.WithTx(tx), updatedIDs, constants.EventPartUpdated); err != nil {
+		return 0, err
 	}
 
 	if err := tx.Commit(ctx); err != nil {

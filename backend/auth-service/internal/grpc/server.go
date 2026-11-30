@@ -2,13 +2,12 @@ package grpc
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"runtime"
 	"strings"
 	"time"
 
-	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -43,9 +42,25 @@ func NewAuthGRPCServer(
 	}
 }
 
+func mapServiceErrorToGRPC(err error) error {
+	var domErr *domain.DomainError
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return status.Error(codes.NotFound, "пользователь не найден")
+	case errors.Is(err, domain.ErrConflict) && errors.As(err, &domErr):
+		return status.Error(codes.AlreadyExists, domErr.Message)
+	case errors.Is(err, domain.ErrValidation) && errors.As(err, &domErr):
+		return status.Error(codes.InvalidArgument, domErr.Message)
+	case errors.As(err, &domErr):
+		return status.Error(codes.InvalidArgument, domErr.Message)
+	default:
+		return status.Error(codes.Internal, "внутренняя ошибка сервера")
+	}
+}
+
 func (s *AuthGRPCServer) ValidateSession(ctx context.Context, req *authv1.ValidateSessionRequest) (*authv1.ValidateSessionResponse, error) {
-	if req.Authorization != "" {
-		tokenString := req.Authorization
+	if req.GetAuthorization() != "" {
+		tokenString := req.GetAuthorization()
 		if strings.HasPrefix(tokenString, "Bearer ") {
 			tokenString = strings.TrimPrefix(tokenString, "Bearer ")
 		}
@@ -53,7 +68,7 @@ func (s *AuthGRPCServer) ValidateSession(ctx context.Context, req *authv1.Valida
 		if err != nil {
 			return &authv1.ValidateSessionResponse{Valid: false}, nil
 		}
-		user, err := s.authService.GetCurrentUser(claims.UserID)
+		user, err := s.authService.GetCurrentUser(ctx, claims.UserID)
 		if err != nil {
 			return &authv1.ValidateSessionResponse{Valid: false}, nil
 		}
@@ -63,12 +78,12 @@ func (s *AuthGRPCServer) ValidateSession(ctx context.Context, req *authv1.Valida
 		}, nil
 	}
 
-	if req.SessionCookie != "" && s.sessionStore != nil {
-		userID, err := security.ValidateSessionCookie(s.sessionStore, req.SessionCookie)
+	if req.GetSessionCookie() != "" && s.sessionStore != nil {
+		userID, err := security.ValidateSessionCookie(s.sessionStore, req.GetSessionCookie())
 		if err != nil {
 			return &authv1.ValidateSessionResponse{Valid: false}, nil
 		}
-		user, err := s.authService.GetCurrentUser(userID)
+		user, err := s.authService.GetCurrentUser(ctx, userID)
 		if err != nil {
 			return &authv1.ValidateSessionResponse{Valid: false}, nil
 		}
@@ -82,17 +97,17 @@ func (s *AuthGRPCServer) ValidateSession(ctx context.Context, req *authv1.Valida
 }
 
 func (s *AuthGRPCServer) GetUser(ctx context.Context, req *authv1.GetUserRequest) (*authv1.GetUserResponse, error) {
-	user, err := s.authService.GetCurrentUser(req.GetId())
+	user, err := s.authService.GetCurrentUser(ctx, req.GetId())
 	if err != nil {
-		return nil, status.Errorf(codes.NotFound, "пользователь не найден: %v", err)
+		return nil, mapServiceErrorToGRPC(err)
 	}
 	return &authv1.GetUserResponse{User: user.ToProto()}, nil
 }
 
 func (s *AuthGRPCServer) GetUsers(ctx context.Context, req *authv1.GetUsersRequest) (*authv1.GetUsersResponse, error) {
-	users, err := s.authService.GetUsers()
+	users, err := s.authService.GetUsers(ctx)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "не удалось получить пользователей: %v", err)
+		return nil, status.Error(codes.Internal, "не удалось получить пользователей")
 	}
 
 	protoUsers := make([]*authv1.User, len(users))
@@ -104,30 +119,30 @@ func (s *AuthGRPCServer) GetUsers(ctx context.Context, req *authv1.GetUsersReque
 }
 
 func (s *AuthGRPCServer) CreateUser(ctx context.Context, req *authv1.CreateUserRequest) (*authv1.CreateUserResponse, error) {
-	user, err := s.authService.CreateUser(domain.UserFromCreateProto(req))
+	user, err := s.authService.CreateUser(ctx, domain.UserFromCreateProto(req))
 	if err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "%v", err)
+		return nil, mapServiceErrorToGRPC(err)
 	}
 	return &authv1.CreateUserResponse{User: user.ToProto()}, nil
 }
 
 func (s *AuthGRPCServer) UpdateUser(ctx context.Context, req *authv1.UpdateUserRequest) (*authv1.UpdateUserResponse, error) {
-	user, err := s.authService.UpdateUser(req.GetId(), domain.UserFromUpdateProto(req))
+	user, err := s.authService.UpdateUser(ctx, req.GetId(), domain.UserFromUpdateProto(req))
 	if err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "%v", err)
+		return nil, mapServiceErrorToGRPC(err)
 	}
 	return &authv1.UpdateUserResponse{User: user.ToProto()}, nil
 }
 
 func (s *AuthGRPCServer) DeleteUser(ctx context.Context, req *authv1.DeleteUserRequest) (*authv1.DeleteUserResponse, error) {
-	if err := s.authService.DeleteUser(req.GetId()); err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "%v", err)
+	if err := s.authService.DeleteUser(ctx, req.GetId()); err != nil {
+		return nil, mapServiceErrorToGRPC(err)
 	}
 	return &authv1.DeleteUserResponse{}, nil
 }
 
 func (s *AuthGRPCServer) LogActivity(ctx context.Context, req *authv1.LogActivityRequest) (*authv1.LogActivityResponse, error) {
-	user, err := s.authService.GetCurrentUser(req.GetUserId())
+	user, err := s.authService.GetCurrentUser(ctx, req.GetUserId())
 	if err != nil {
 		user = &domain.User{
 			ID:    req.GetUserId(),
@@ -142,7 +157,7 @@ func (s *AuthGRPCServer) LogActivity(ctx context.Context, req *authv1.LogActivit
 		resourceID = &rid
 	}
 
-	if err := s.authService.LogUserActivity(user, req.GetAction(), req.GetResourceType(), resourceID, req.GetDetails(), req.GetIpAddress(), req.GetUserAgent()); err != nil {
+	if err := s.authService.LogUserActivity(ctx, user, req.GetAction(), req.GetResourceType(), resourceID, req.GetDetails(), req.GetIpAddress(), req.GetUserAgent()); err != nil {
 		slog.WarnContext(ctx, "Failed to log activity via gRPC", logger.Err(err))
 	}
 
@@ -154,7 +169,7 @@ func (s *AuthGRPCServer) GetActivityLogs(ctx context.Context, req *authv1.GetAct
 		Action:       req.GetAction(),
 		ResourceType: req.GetResourceType(),
 		Limit:        int(req.GetLimit()),
-		Offset:       int(req.GetOffset()),
+		Cursor:       req.GetCursor(),
 	}
 
 	if req.GetUserId() != 0 {
@@ -174,24 +189,29 @@ func (s *AuthGRPCServer) GetActivityLogs(ctx context.Context, req *authv1.GetAct
 		filters.Limit = 100
 	}
 
-	logs, err := s.authService.GetUserActivityLogs(filters)
+	page, err := s.authService.GetUserActivityLogs(ctx, filters)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "не удалось получить логи: %v", err)
+		if errors.Is(err, domain.ErrValidation) {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+		return nil, status.Error(codes.Internal, "не удалось получить логи")
 	}
 
-	protoLogs := make([]*authv1.ActivityLog, len(logs))
-	for i, l := range logs {
+	protoLogs := make([]*authv1.ActivityLog, len(page.Logs))
+	for i, l := range page.Logs {
 		protoLogs[i] = l.ToProto()
 	}
 
 	return &authv1.GetActivityLogsResponse{
-		Logs:  protoLogs,
-		Total: int32(len(protoLogs)),
+		Logs:       protoLogs,
+		Total:      int32(len(protoLogs)),
+		NextCursor: page.NextCursor,
+		HasMore:    page.HasMore,
 	}, nil
 }
 
 func (s *AuthGRPCServer) GetServerStatus(ctx context.Context, req *authv1.GetServerStatusRequest) (*authv1.GetServerStatusResponse, error) {
-	totalUsers, err := s.authService.GetTotalUsersCount()
+	totalUsers, err := s.authService.GetTotalUsersCount(ctx)
 	if err != nil {
 		totalUsers = 0
 	}
@@ -234,11 +254,7 @@ func StartGRPCServer(
 	cfg *config.Config,
 	port string,
 ) error {
-	srv := grpcserver.New(
-		"auth.v1.AuthService",
-		port,
-		grpc.StatsHandler(otelgrpc.NewServerHandler()),
-	)
+	srv := grpcserver.New("auth.v1.AuthService", port)
 	authv1.RegisterAuthServiceServer(srv.RawServer(), NewAuthGRPCServer(authService, sessionStore, cfg))
 	return srv.Run(ctx)
 }

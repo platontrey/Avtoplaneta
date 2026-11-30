@@ -18,26 +18,11 @@ type User struct {
 	AvatarURL string `json:"avatar_url,omitempty"`
 }
 
-// UpdateProfileRequest запрос на редактирование собственного профиля
-type UpdateProfileRequest struct {
-	Name     string `json:"name" binding:"required"`
-	Username string `json:"username"`
-	INN      string `json:"inn"`
-}
-
-// ChangePasswordRequest запрос на смену собственного пароля
-type ChangePasswordRequest struct {
-	OldPassword string `json:"old_password" binding:"required"`
-	NewPassword string `json:"new_password" binding:"required,min=8"`
-}
-
-// LoginResponse ответ при успешной аутентификации
-type LoginResponse struct {
-	User         User   `json:"user"`
-	Message      string `json:"message"`
-	Token        string `json:"token,omitempty"`
-	RefreshToken string `json:"refresh_token,omitempty"`
-	CSRFToken    string `json:"csrf_token,omitempty"`
+// UpdateProfileInput параметры домена для редактирования собственного профиля
+type UpdateProfileInput struct {
+	Name     string
+	Username string
+	INN      string
 }
 
 // UserActivityLog запись в журнале активности пользователей
@@ -55,27 +40,27 @@ type UserActivityLog struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
-// CreateUserRequest запрос на создание пользователя
-type CreateUserRequest struct {
-	Username  string `json:"username"`
-	Email     string `json:"email"`
-	Name      string `json:"name"`
-	Initials  string `json:"initials"`
-	INN       string `json:"inn"`
-	Password  string `json:"password"`
-	Role      string `json:"role"`
-	AvatarURL string `json:"avatar_url,omitempty"`
+// CreateUserInput параметры домена для создания пользователя
+type CreateUserInput struct {
+	Username  string
+	Email     string
+	Name      string
+	Initials  string
+	INN       string
+	Password  string
+	Role      string
+	AvatarURL string
 }
 
-// UpdateUserRequest запрос на обновление пользователя
-type UpdateUserRequest struct {
-	Username  string `json:"username"`
-	Name      string `json:"name"`
-	Email     string `json:"email"`
-	Initials  string `json:"initials"`
-	INN       string `json:"inn"`
-	Role      string `json:"role"`
-	AvatarURL string `json:"avatar_url,omitempty"`
+// UpdateUserInput параметры домена для обновления пользователя
+type UpdateUserInput struct {
+	Username  string
+	Name      string
+	Email     string
+	Initials  string
+	INN       string
+	Role      string
+	AvatarURL string
 }
 
 // UpdateUserParams параметры для репозитория обновления пользователя
@@ -91,14 +76,23 @@ type UpdateUserParams struct {
 
 // ActivityLogFilters фильтры для выборки логов активности
 type ActivityLogFilters struct {
-	UserID       *int64
-	Action       string
-	ResourceType string
-	UsefulOnly   bool
-	StartDate    *time.Time
-	EndDate      *time.Time
-	Limit        int
-	Offset       int
+	UserID          *int64
+	Action          string
+	ResourceType    string
+	UsefulOnly      bool
+	StartDate       *time.Time
+	EndDate         *time.Time
+	Limit           int
+	Cursor          string
+	CursorCreatedAt *time.Time
+	CursorID        int64
+}
+
+// ActivityLogPage страница логов активности с keyset-курсором.
+type ActivityLogPage struct {
+	Logs       []UserActivityLog `json:"logs"`
+	NextCursor string            `json:"next_cursor,omitempty"`
+	HasMore    bool              `json:"has_more"`
 }
 
 // NonUsefulActions действия, отфильтровываемые при UsefulOnly

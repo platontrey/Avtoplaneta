@@ -15,9 +15,9 @@ import (
 
 // CacheService определяет интерфейс для кеширования активных заказов
 type CacheService interface {
-	GetOrders() ([]domain.Order, error)
-	SetOrders(orders []domain.Order) error
-	InvalidateOrders() error
+	GetOrders(ctx context.Context) ([]domain.Order, error)
+	SetOrders(ctx context.Context, orders []domain.Order) error
+	InvalidateOrders(ctx context.Context) error
 }
 
 // redisCacheService реализует CacheService с Redis
@@ -33,33 +33,33 @@ func NewCacheService(client *redis.Client) CacheService {
 }
 
 // GetOrders получает заказы из кеша
-func (c *redisCacheService) GetOrders() ([]domain.Order, error) {
+func (c *redisCacheService) GetOrders(ctx context.Context) ([]domain.Order, error) {
 	if c.client == nil {
 		return nil, nil
 	}
 	key := "orders:active"
 
-	val, err := c.client.Get(context.Background(), key).Result()
+	val, err := c.client.Get(ctx, key).Result()
 	if errors.Is(err, redis.Nil) {
 		return nil, nil
 	}
 	if err != nil {
-		slog.Error("Failed to get orders from cache", logger.Err(err))
+		slog.ErrorContext(ctx, "Failed to get orders from cache", logger.Err(err))
 		return nil, err
 	}
 
 	var orders []domain.Order
 	if err := json.Unmarshal([]byte(val), &orders); err != nil {
-		slog.Error("Failed to unmarshal orders from cache", logger.Err(err))
+		slog.ErrorContext(ctx, "Failed to unmarshal orders from cache", logger.Err(err))
 		return nil, err
 	}
 
-	slog.Info("Orders retrieved from cache")
+	slog.InfoContext(ctx, "Orders retrieved from cache")
 	return orders, nil
 }
 
 // SetOrders сохраняет заказы в кеш на 10 минут
-func (c *redisCacheService) SetOrders(orders []domain.Order) error {
+func (c *redisCacheService) SetOrders(ctx context.Context, orders []domain.Order) error {
 	if c.client == nil {
 		return nil
 	}
@@ -68,31 +68,31 @@ func (c *redisCacheService) SetOrders(orders []domain.Order) error {
 
 	data, err := json.Marshal(orders)
 	if err != nil {
-		slog.Error("Failed to marshal orders for cache", logger.Err(err))
+		slog.ErrorContext(ctx, "Failed to marshal orders for cache", logger.Err(err))
 		return err
 	}
 
-	if err := c.client.Set(context.Background(), key, data, ttl).Err(); err != nil {
-		slog.Error("Failed to set orders in cache", logger.Err(err))
+	if err := c.client.Set(ctx, key, data, ttl).Err(); err != nil {
+		slog.ErrorContext(ctx, "Failed to set orders in cache", logger.Err(err))
 		return err
 	}
 
-	slog.Info("Orders cached successfully")
+	slog.InfoContext(ctx, "Orders cached successfully")
 	return nil
 }
 
 // InvalidateOrders удаляет заказы из кеша
-func (c *redisCacheService) InvalidateOrders() error {
+func (c *redisCacheService) InvalidateOrders(ctx context.Context) error {
 	if c.client == nil {
 		return nil
 	}
 	key := "orders:active"
 
-	if err := c.client.Del(context.Background(), key).Err(); err != nil {
-		slog.Error("Failed to invalidate orders cache", logger.Err(err))
+	if err := c.client.Del(ctx, key).Err(); err != nil {
+		slog.ErrorContext(ctx, "Failed to invalidate orders cache", logger.Err(err))
 		return err
 	}
 
-	slog.Info("Orders cache invalidated")
+	slog.InfoContext(ctx, "Orders cache invalidated")
 	return nil
 }

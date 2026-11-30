@@ -6,15 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"time"
-
-	"github.com/redis/go-redis/v9"
 
 	partsv1 "avtoplaneta/gen/parts/v1"
-	"avtoplaneta/pkg/constants"
 	"avtoplaneta/pkg/logger"
 	"parts-service/internal/domain"
-	"parts-service/internal/search"
 )
 
 // ErrEntireCatalogConfirmationRequired возвращается, когда массовая операция по пустому фильтру
@@ -25,20 +20,20 @@ func isFilterEmpty(f *partsv1.GetInventoryRequest) bool {
 	if f == nil {
 		return true
 	}
-	hasPhotoFilter := f.HasPhoto != "" && f.HasPhoto != "all"
+	hasPhotoFilter := f.GetHasPhoto() != "" && f.GetHasPhoto() != "all"
 	return !hasPhotoFilter &&
-		f.Search == "" && f.Category == "" && f.Brand == "" && f.Model == "" &&
-		f.Location == "" && f.Salesman == "" && f.Status == "" && f.Address == "" &&
-		f.Number == "" && f.OemCode == "" && f.Vin == "" && f.BodyBrand == "" &&
-		f.EngineBrand == "" && f.CarReleaseDate == "" && f.CarReleasePeriod == "" &&
-		f.Transmission == "" && f.Drive == "" && f.Condition == "" &&
-		f.Manufacturer == "" && f.Defect == "" && f.Color == "" &&
-		f.MinPrice == "" && f.MaxPrice == "" && f.MinQuantity == "" && f.MaxQuantity == "" &&
-		f.FrontRear == "" && f.LeftRight == "" && f.TopBottom == "" &&
-		f.ManufacturerCode == "" && f.SupplierCode == "" && f.TransmissionModel == "" &&
-		f.WearPercentage == "" && f.Season == "" && f.Diameter == "" &&
-		f.Width == "" && f.Profile == "" && f.TireQuantity == "" && f.Drilling == "" &&
-		f.Offset == "" && f.CenterHoleDiameter == "" && f.TireModel == ""
+		f.GetSearch() == "" && f.GetCategory() == "" && f.GetBrand() == "" && f.GetModel() == "" &&
+		f.GetLocation() == "" && f.GetSalesman() == "" && f.GetStatus() == "" && f.GetAddress() == "" &&
+		f.GetNumber() == "" && f.GetOemCode() == "" && f.GetVin() == "" && f.GetBodyBrand() == "" &&
+		f.GetEngineBrand() == "" && f.GetCarReleaseDate() == "" && f.GetCarReleasePeriod() == "" &&
+		f.GetTransmission() == "" && f.GetDrive() == "" && f.GetCondition() == "" &&
+		f.GetManufacturer() == "" && f.GetDefect() == "" && f.GetColor() == "" &&
+		f.GetMinPrice() == "" && f.GetMaxPrice() == "" && f.GetMinQuantity() == "" && f.GetMaxQuantity() == "" &&
+		f.GetFrontRear() == "" && f.GetLeftRight() == "" && f.GetTopBottom() == "" &&
+		f.GetManufacturerCode() == "" && f.GetSupplierCode() == "" && f.GetTransmissionModel() == "" &&
+		f.GetWearPercentage() == "" && f.GetSeason() == "" && f.GetDiameter() == "" &&
+		f.GetWidth() == "" && f.GetProfile() == "" && f.GetTireQuantity() == "" && f.GetDrilling() == "" &&
+		f.GetOffset() == "" && f.GetCenterHoleDiameter() == "" && f.GetTireModel() == ""
 }
 
 func inventoryQueryParamsFromProtoFilter(f *partsv1.GetInventoryRequest) domain.InventoryQueryParams {
@@ -46,50 +41,49 @@ func inventoryQueryParamsFromProtoFilter(f *partsv1.GetInventoryRequest) domain.
 		return domain.InventoryQueryParams{}
 	}
 	return domain.InventoryQueryParams{
-		Search:             f.Search,
-		Category:           f.Category,
-		Brand:              f.Brand,
-		Model:              f.Model,
-		Location:           f.Location,
-		Address:            f.Address,
-		Salesman:           f.Salesman,
-		Status:             f.Status,
-		HasPhoto:           f.HasPhoto,
-		Number:             f.Number,
-		OEMCode:            f.OemCode,
-		VIN:                f.Vin,
-		BodyBrand:          f.BodyBrand,
-		EngineBrand:        f.EngineBrand,
-		CarReleaseDate:     f.CarReleaseDate,
-		CarReleasePeriod:   f.CarReleasePeriod,
-		Transmission:       f.Transmission,
-		Drive:              f.Drive,
-		Condition:          f.Condition,
-		Manufacturer:       f.Manufacturer,
-		Defect:             f.Defect,
-		Color:              f.Color,
-		MinPrice:           f.MinPrice,
-		MaxPrice:           f.MaxPrice,
-		MinQuantity:        f.MinQuantity,
-		MaxQuantity:        f.MaxQuantity,
-		FrontRear:          f.FrontRear,
-		LeftRight:          f.LeftRight,
-		TopBottom:          f.TopBottom,
-		ManufacturerCode:   f.ManufacturerCode,
-		SupplierCode:       f.SupplierCode,
-		TransmissionModel:  f.TransmissionModel,
-		WearPercentage:     f.WearPercentage,
-		Season:             f.Season,
-		Diameter:           f.Diameter,
-		Width:              f.Width,
-		Profile:            f.Profile,
-		TireQuantity:       f.TireQuantity,
-		Drilling:           f.Drilling,
-		Offset:             f.Offset,
-		CenterHoleDiameter: f.CenterHoleDiameter,
-		TireModel:          f.TireModel,
+		Search:             f.GetSearch(),
+		Category:           f.GetCategory(),
+		Brand:              f.GetBrand(),
+		Model:              f.GetModel(),
+		Location:           f.GetLocation(),
+		Address:            f.GetAddress(),
+		Salesman:           f.GetSalesman(),
+		Status:             f.GetStatus(),
+		HasPhoto:           f.GetHasPhoto(),
+		Number:             f.GetNumber(),
+		OEMCode:            f.GetOemCode(),
+		VIN:                f.GetVin(),
+		BodyBrand:          f.GetBodyBrand(),
+		EngineBrand:        f.GetEngineBrand(),
+		CarReleaseDate:     f.GetCarReleaseDate(),
+		CarReleasePeriod:   f.GetCarReleasePeriod(),
+		Transmission:       f.GetTransmission(),
+		Drive:              f.GetDrive(),
+		Condition:          f.GetCondition(),
+		Manufacturer:       f.GetManufacturer(),
+		Defect:             f.GetDefect(),
+		Color:              f.GetColor(),
+		MinPrice:           f.GetMinPrice(),
+		MaxPrice:           f.GetMaxPrice(),
+		MinQuantity:        f.GetMinQuantity(),
+		MaxQuantity:        f.GetMaxQuantity(),
+		FrontRear:          f.GetFrontRear(),
+		LeftRight:          f.GetLeftRight(),
+		TopBottom:          f.GetTopBottom(),
+		ManufacturerCode:   f.GetManufacturerCode(),
+		SupplierCode:       f.GetSupplierCode(),
+		TransmissionModel:  f.GetTransmissionModel(),
+		WearPercentage:     f.GetWearPercentage(),
+		Season:             f.GetSeason(),
+		Diameter:           f.GetDiameter(),
+		Width:              f.GetWidth(),
+		Profile:            f.GetProfile(),
+		TireQuantity:       f.GetTireQuantity(),
+		Drilling:           f.GetDrilling(),
+		Offset:             f.GetOffset(),
+		CenterHoleDiameter: f.GetCenterHoleDiameter(),
+		TireModel:          f.GetTireModel(),
 		Limit:              10000,
-		Page:               1,
 	}
 }
 
@@ -98,7 +92,7 @@ func (s *inventoryService) searchPartIDsViaES(ctx context.Context, params domain
 		return nil, false
 	}
 	esQuery := s.buildElasticsearchQuery(params)
-	esParts, total, err := s.es.SearchParts(esQuery, 0, 10000)
+	hits, total, err := s.es.SearchParts(ctx, esQuery, nil, 10000)
 	if err != nil {
 		slog.WarnContext(ctx, "resolvePartIDsFromFilter: Failed to search via Elasticsearch, falling back to database", logger.Err(err))
 		return nil, false
@@ -107,9 +101,9 @@ func (s *inventoryService) searchPartIDsViaES(ctx context.Context, params domain
 		slog.InfoContext(ctx, "resolvePartIDsFromFilter: Search matched >10000 items in Elasticsearch, resolving all IDs via database", slog.Int64("total", total))
 		return nil, false
 	}
-	ids := make([]int64, len(esParts))
-	for i, p := range esParts {
-		ids[i] = p.ID
+	ids := make([]int64, len(hits))
+	for i, hit := range hits {
+		ids[i] = hit.Part.ID
 	}
 	return ids, true
 }
@@ -159,20 +153,21 @@ func collectPhotosToDelete(parts []domain.Part) []string {
 }
 
 func (s *inventoryService) resolveDeleteIDs(ctx context.Context, req *partsv1.BulkDeletePartsRequest) ([]int64, error) {
-	if req.Scope != nil && req.Scope.Type == partsv1.BulkScopeType_BULK_SCOPE_TYPE_FILTER {
-		if isFilterEmpty(req.Scope.Filter) && !req.ConfirmEntireCatalog {
+	scope := req.GetScope()
+	if scope != nil && scope.GetType() == partsv1.BulkScopeType_BULK_SCOPE_TYPE_FILTER {
+		if isFilterEmpty(scope.GetFilter()) && !req.GetConfirmEntireCatalog() {
 			return nil, errors.New("массовое удаление всего каталога требует явного подтверждения (confirm_entire_catalog)")
 		}
-		resolved, err := s.resolvePartIDsFromFilter(ctx, req.Scope.Filter)
+		resolved, err := s.resolvePartIDsFromFilter(ctx, scope.GetFilter())
 		if err != nil {
 			return nil, fmt.Errorf("ошибка выборки запчастей для удаления: %w", err)
 		}
 		return resolved, nil
 	}
-	if req.Scope != nil && (req.Scope.Type == partsv1.BulkScopeType_BULK_SCOPE_TYPE_IDS || len(req.Scope.Ids) > 0) {
-		return req.Scope.Ids, nil
+	if scope != nil && (scope.GetType() == partsv1.BulkScopeType_BULK_SCOPE_TYPE_IDS || len(scope.GetIds()) > 0) {
+		return scope.GetIds(), nil
 	}
-	return req.Ids, nil
+	return req.GetIds(), nil
 }
 
 // BulkDeletePartsWithProto выполняет массовое удаление запчастей по Protobuf спецификации
@@ -191,88 +186,59 @@ func (s *inventoryService) BulkDeletePartsWithProto(ctx context.Context, req *pa
 
 	slog.InfoContext(ctx, "InventoryService.BulkDeletePartsWithProto: Starting bulk delete", slog.Int("count", len(ids)))
 
-	// 1. Считываем фотографии для последующего фонового удаления файлов с диска
+	// 1. Считываем фотографии для удаления файлов с диска после коммита БД
 	partsToDelete, err := s.repo.FindWithFilters(ctx, map[string]interface{}{"ids_in": ids}, 0, len(ids))
 	var photosToDelete []string
 	if err == nil {
 		photosToDelete = collectPhotosToDelete(partsToDelete)
 	}
 
-	// 2. Мгновенное удаление записей в PostgreSQL (транзакция 50-150 мс)
+	// 2. Транзакционное удаление записей и публикация part_deleted в Outbox (ES и Redis синхронизируются пост-коммит)
 	if err := s.repo.BulkDelete(ctx, ids); err != nil {
 		slog.ErrorContext(ctx, "InventoryService.BulkDeletePartsWithProto: Failed to bulk delete in database", logger.Err(err))
 		return 0, err
 	}
 
-	// 3. Пакетное удаление из Elasticsearch
-	if err := search.BulkDeletePartsFromIndex(ctx, ids); err != nil {
-		slog.WarnContext(ctx, "InventoryService.BulkDeletePartsWithProto: Failed to bulk delete from Elasticsearch", logger.Err(err))
-	}
-
-	// 4. Сброс Redis-кэша инвентаря и статистики
-	if s.redis != nil {
-		s.redis.Del(ctx, inventoryCacheKey)
-		s.redis.Del(ctx, inventoryCacheKeyWithoutPhotos)
-		s.invalidateStatisticsCache(ctx)
-	}
-
-	// 5. Фоновая зачистка физических файлов фото с диска и отправка событий в Redis Streams
-	if len(photosToDelete) > 0 || len(ids) > 0 {
-		go func(photos []string, deletedIDs []int64) {
-			bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			defer cancel()
-
-			for _, photo := range photos {
-				if err := DeletePhotoFile(photo); err != nil {
-					slog.WarnContext(bgCtx, "Failed to delete photo file in background", logger.Err(err), slog.String("photo", photo))
-				}
-			}
-
-			if s.redis != nil {
-				for _, id := range deletedIDs {
-					_ = s.redis.XAdd(bgCtx, &redis.XAddArgs{
-						Stream: constants.StreamOrdersEvents,
-						Values: map[string]interface{}{
-							"type":    "part_delete_requested",
-							"part_id": fmt.Sprintf("%d", id),
-						},
-					}).Err()
-				}
-			}
-		}(photosToDelete, ids)
+	// 3. Зачистка физических файлов фото с диска после коммита в PostgreSQL
+	for _, photo := range photosToDelete {
+		if ctx.Err() != nil {
+			slog.WarnContext(ctx, "Context cancelled during bulk photo cleanup", logger.Err(ctx.Err()))
+			break
+		}
+		if err := DeletePhotoFile(photo); err != nil {
+			slog.WarnContext(ctx, "Failed to delete photo file during bulk delete", logger.Err(err), slog.String("photo", photo))
+		}
 	}
 
 	slog.InfoContext(ctx, "InventoryService.BulkDeletePartsWithProto: Successfully deleted parts", slog.Int("deleted_count", len(ids)))
 	return len(ids), nil
 }
 
-func convertLegacyPartsUpdates(parts []*partsv1.BulkUpdatePartData) ([]map[string]interface{}, []int64) {
+func convertLegacyPartsUpdates(parts []*partsv1.BulkUpdatePartData) []map[string]interface{} {
 	updates := make([]map[string]interface{}, len(parts))
-	ids := make([]int64, len(parts))
 	for i, p := range parts {
-		m := make(map[string]interface{}, len(p.Fields)+1)
-		m["id"] = p.Id
-		ids[i] = p.Id
-		for k, v := range p.Fields {
+		m := make(map[string]interface{}, len(p.GetFields())+1)
+		m["id"] = p.GetId()
+		for k, v := range p.GetFields() {
 			m[k] = v
 		}
 		updates[i] = m
 	}
-	return updates, ids
+	return updates
 }
 
 func (s *inventoryService) prepareBulkUpdateFilter(ctx context.Context, req *partsv1.BulkUpdatePartsRequest) (map[string]interface{}, bool, error) {
-	if req.Scope.Type == partsv1.BulkScopeType_BULK_SCOPE_TYPE_FILTER {
-		if isFilterEmpty(req.Scope.Filter) && !req.ConfirmEntireCatalog {
+	if req.GetScope().GetType() == partsv1.BulkScopeType_BULK_SCOPE_TYPE_FILTER {
+		if isFilterEmpty(req.GetScope().GetFilter()) && !req.GetConfirmEntireCatalog() {
 			return nil, false, errors.New("массовая операция над всем каталогом требует явного подтверждения (confirm_entire_catalog)")
 		}
 
-		params := inventoryQueryParamsFromProtoFilter(req.Scope.Filter)
+		params := inventoryQueryParamsFromProtoFilter(req.GetScope().GetFilter())
 		// Резолвим IDs через Elasticsearch ТОЛЬКО если задан свободный текстовый поиск (Search != "").
 		// Для структурных фильтров склада (наличие фото, статус, категория, бренд, склад и т.д.)
 		// запрос выполняется напрямую в PostgreSQL без искусственного лимита Elasticsearch в 10 000.
 		if strings.TrimSpace(params.Search) != "" {
-			resolvedIDs, err := s.resolvePartIDsFromFilter(ctx, req.Scope.Filter)
+			resolvedIDs, err := s.resolvePartIDsFromFilter(ctx, req.GetScope().GetFilter())
 			if err != nil {
 				return nil, false, fmt.Errorf("ошибка разрешения списка запчастей: %w", err)
 			}
@@ -285,8 +251,8 @@ func (s *inventoryService) prepareBulkUpdateFilter(ctx context.Context, req *par
 	}
 
 	var filterMap map[string]interface{}
-	if req.Scope.Type == partsv1.BulkScopeType_BULK_SCOPE_TYPE_FILTER && req.Scope.Filter != nil {
-		params := inventoryQueryParamsFromProtoFilter(req.Scope.Filter)
+	if req.GetScope().GetType() == partsv1.BulkScopeType_BULK_SCOPE_TYPE_FILTER && req.GetScope().GetFilter() != nil {
+		params := inventoryQueryParamsFromProtoFilter(req.GetScope().GetFilter())
 		filterMap = s.buildDatabaseFilters(params)
 		filterMap["to_delete_at_is_null"] = true
 		filterMap["quantity_gte"] = 0
@@ -294,20 +260,14 @@ func (s *inventoryService) prepareBulkUpdateFilter(ctx context.Context, req *par
 	return filterMap, false, nil
 }
 
-func (s *inventoryService) executeLegacyBulkUpdate(ctx context.Context, parts []*partsv1.BulkUpdatePartData) ([]domain.Part, int, error) {
-	updates, ids := convertLegacyPartsUpdates(parts)
+func (s *inventoryService) executeLegacyBulkUpdate(ctx context.Context, parts []*partsv1.BulkUpdatePartData) (int, error) {
+	updates := convertLegacyPartsUpdates(parts)
 	count, err := s.repo.BulkUpdate(ctx, updates)
 	if err != nil {
 		slog.ErrorContext(ctx, "InventoryService.BulkUpdateParts: Failed legacy bulk update", logger.Err(err))
-		return nil, 0, err
+		return 0, err
 	}
-	var updatedParts []domain.Part
-	if len(ids) > 0 {
-		if p, err := s.repo.FindWithFilters(ctx, map[string]interface{}{"ids_in": ids}, 0, 0); err == nil {
-			updatedParts = p
-		}
-	}
-	return updatedParts, count, nil
+	return count, nil
 }
 
 // BulkUpdateParts обновляет запчасти по Protobuf спецификации
@@ -317,14 +277,13 @@ func (s *inventoryService) BulkUpdateParts(ctx context.Context, req *partsv1.Bul
 	}
 
 	slog.InfoContext(ctx, "InventoryService.BulkUpdateParts: Starting bulk update",
-		slog.Bool("has_scope", req.Scope != nil),
-		slog.Int("legacy_parts", len(req.Parts)))
+		slog.Bool("has_scope", req.GetScope() != nil),
+		slog.Int("legacy_parts", len(req.GetParts())))
 
-	var updatedParts []domain.Part
 	var updatedCount int
 
 	// Сценарий 1: Умный Scope (по IDs или по Filter)
-	if req.Scope != nil {
+	if req.GetScope() != nil {
 		filterMap, earlyExit, err := s.prepareBulkUpdateFilter(ctx, req)
 		if err != nil {
 			return 0, err
@@ -338,30 +297,14 @@ func (s *inventoryService) BulkUpdateParts(ctx context.Context, req *partsv1.Bul
 			slog.ErrorContext(ctx, "InventoryService.BulkUpdateParts: Failed to update with proto scope", logger.Err(err))
 			return 0, err
 		}
-		updatedParts = parts
 		updatedCount = len(parts)
-	} else if len(req.Parts) > 0 {
+	} else if len(req.GetParts()) > 0 {
 		// Сценарий 2: Обратная совместимость с массивом parts: [{id, fields}]
-		parts, count, err := s.executeLegacyBulkUpdate(ctx, req.Parts)
+		count, err := s.executeLegacyBulkUpdate(ctx, req.GetParts())
 		if err != nil {
 			return 0, err
 		}
-		updatedParts = parts
 		updatedCount = count
-	}
-
-	// 1. Elasticsearch Bulk Indexing (синхронизация полнотекстового индекса)
-	if len(updatedParts) > 0 {
-		if err := search.BulkIndexParts(ctx, updatedParts); err != nil {
-			slog.WarnContext(ctx, "InventoryService.BulkUpdateParts: Failed to sync parts with Elasticsearch", logger.Err(err))
-		}
-	}
-
-	// 2. Сброс Redis-кэша инвентаря и статистики
-	if s.redis != nil {
-		s.redis.Del(ctx, inventoryCacheKey)
-		s.redis.Del(ctx, inventoryCacheKeyWithoutPhotos)
-		s.invalidateStatisticsCache(ctx)
 	}
 
 	slog.InfoContext(ctx, "InventoryService.BulkUpdateParts: Successfully completed bulk update", slog.Int("updated_count", updatedCount))

@@ -1,19 +1,33 @@
 -- name: GetNotificationsByUserID :many
-SELECT * FROM notifications
-WHERE user_id = $1
-ORDER BY created_at DESC;
+SELECT id, user_id, related_id, created_at, read, type, message
+FROM notifications
+WHERE user_id = sqlc.arg(user_id)
+ORDER BY created_at DESC
+LIMIT 200;
 
 -- name: CreateNotification :one
 INSERT INTO notifications (user_id, type, message, read, created_at, related_id)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING *;
+VALUES (
+    sqlc.arg(user_id),
+    sqlc.arg(type),
+    sqlc.arg(message),
+    sqlc.arg(read),
+    sqlc.arg(created_at),
+    sqlc.arg(related_id)
+)
+RETURNING id, user_id, related_id, created_at, read, type, message;
 
--- name: MarkNotificationRead :exec
+-- name: MarkNotificationRead :execrows
 UPDATE notifications
 SET read = TRUE
-WHERE id = $1;
+WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
+
+-- name: MarkNotificationReadByID :execrows
+UPDATE notifications
+SET read = TRUE
+WHERE id = sqlc.arg(id);
 
 -- name: MarkAllNotificationsRead :exec
 UPDATE notifications
 SET read = TRUE
-WHERE user_id = $1;
+WHERE user_id = sqlc.arg(user_id);

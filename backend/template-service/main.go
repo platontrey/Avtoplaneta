@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 	"golang.org/x/sync/errgroup"
 
 	"avtoplaneta/pkg/httpserver"
@@ -89,6 +91,7 @@ func main() {
 
 	// 8. Настройка HTTP-роутера Gin
 	router := gin.New()
+	router.Use(otelgin.Middleware("template-service"))
 	handler.SetupRoutes(router, h)
 
 	// 9. Конкурентный запуск HTTP и gRPC серверов через errgroup
@@ -105,9 +108,9 @@ func main() {
 		return httpserver.Run(gCtx, cfg.Port, router)
 	})
 
-	if err := g.Wait(); err != nil {
+	if err := g.Wait(); err != nil && !errors.Is(err, context.Canceled) {
 		slog.Error("Завершение работы сервиса с ошибкой", logger.Err(err))
-	} else {
-		slog.Info("Сервис успешно остановлен (Graceful shutdown завершен)")
+		os.Exit(1)
 	}
+	slog.Info("Сервис успешно остановлен (Graceful shutdown завершен)")
 }

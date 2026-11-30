@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"golang.org/x/sync/errgroup"
 
 	"avtoplaneta/pkg/logger"
 	"avtoplaneta/pkg/redisstream"
@@ -52,15 +53,15 @@ func NewExportQueue(redisClient *redis.Client, svc *service.PriceListService, cf
 }
 
 // IsBusy сообщает, выполняется ли экспорт прямо сейчас
-func (q *ExportQueue) IsBusy() bool {
+func (q *ExportQueue) IsBusy(ctx context.Context) bool {
 	if q.running.Load() {
 		return true
 	}
 
 	if q.redisClient != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		status := q.GetStatus(ctx)
+		status := q.GetStatus(checkCtx)
 		if (status.Status == "running" || status.Status == "queued") && status.StartedAt != nil {
 			if time.Since(*status.StartedAt) < 30*time.Minute {
 				return true
@@ -108,7 +109,7 @@ func (q *ExportQueue) setStatus(ctx context.Context, status domain.ExportStatus)
 
 // Enqueue ставит задачу на выгрузку в очередь
 func (q *ExportQueue) Enqueue(ctx context.Context, target string, triggeredBy string) (domain.ExportTask, error) {
-	if q.IsBusy() {
+	if q.IsBusy(ctx) {
 		return domain.ExportTask{}, errors.New("экспорт уже выполняется в данный момент")
 	}
 
@@ -158,8 +159,12 @@ func (q *ExportQueue) Enqueue(ctx context.Context, target string, triggeredBy st
 }
 
 // StartWorker запускает обработку задач
-func (q *ExportQueue) StartWorker(ctx context.Context) {
-	go q.localWorker(ctx)
+func (q *ExportQueue) StartWorker(ctx context.Context) error {
+	g, gCtx := errgroup.WithContext(ctx)
+
+	g.Go(func() error {
+		return q.localWorker(gCtx)
+	})
 
 	if q.redisClient != nil {
 		worker := redisstream.NewConsumerGroupWorker(q.redisClient, q.handleStreamMessage, redisstream.ConsumerConfig{
@@ -168,20 +173,23 @@ func (q *ExportQueue) StartWorker(ctx context.Context) {
 			BatchSize:     1,
 			BlockDuration: 5 * time.Second,
 		})
-		go func() {
-			if err := worker.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
-				slog.ErrorContext(ctx, "Redis streams worker failed in export-service", logger.Err(err))
+		g.Go(func() error {
+			if err := worker.Start(gCtx); err != nil && !errors.Is(err, context.Canceled) {
+				return fmt.Errorf("redis streams worker failed in export-service: %w", err)
 			}
-		}()
+			return nil
+		})
 	}
+
+	return g.Wait()
 }
 
-func (q *ExportQueue) localWorker(ctx context.Context) {
+func (q *ExportQueue) localWorker(ctx context.Context) error {
 	slog.InfoContext(ctx, "Запущен локальный in-process воркер экспорта")
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case task := <-q.localQueue:
 			q.executeTask(ctx, task)
 		}

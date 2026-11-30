@@ -300,10 +300,16 @@ func (w *DefectReportWorkflow) Create(ctx context.Context, report *catalog.Defec
 	w.recent[dedupKey] = entry
 	w.mu.Unlock()
 
+	completed := false
 	defer func() {
-		if entry.err != nil {
+		if !completed || entry.err != nil {
+			if !completed && entry.err == nil {
+				entry.err = errors.New("выполнение прервано паникой")
+			}
 			w.mu.Lock()
-			delete(w.recent, dedupKey)
+			if cur, ok := w.recent[dedupKey]; ok && cur == entry {
+				delete(w.recent, dedupKey)
+			}
 			w.mu.Unlock()
 		}
 		close(entry.done)
@@ -311,6 +317,7 @@ func (w *DefectReportWorkflow) Create(ctx context.Context, report *catalog.Defec
 
 	if err := w.prepare(ctx, report, allowLegacyClientParts, true); err != nil {
 		entry.err = err
+		completed = true
 		return nil, err
 	}
 
@@ -318,6 +325,7 @@ func (w *DefectReportWorkflow) Create(ctx context.Context, report *catalog.Defec
 	created, err := w.service.AddPartsBatch(ctx, parts)
 	entry.parts = created
 	entry.err = err
+	completed = true
 	return created, err
 }
 

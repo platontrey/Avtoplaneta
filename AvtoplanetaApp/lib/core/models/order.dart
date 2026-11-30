@@ -3,6 +3,34 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 part 'order.freezed.dart';
 part 'order.g.dart';
 
+String _formatTwoDigits(int value) => value.toString().padLeft(2, '0');
+
+String _formatOrderDateTime(DateTime? dt) {
+  if (dt == null) return '';
+  final local = dt.toLocal();
+  return '${_formatTwoDigits(local.day)}.${_formatTwoDigits(local.month)}.${local.year} '
+      '${_formatTwoDigits(local.hour)}:${_formatTwoDigits(local.minute)}';
+}
+
+String _formatRuPlural(int count, String one, String few, String many) {
+  final abs = count.abs();
+  final rem100 = abs % 100;
+  final rem10 = abs % 10;
+  if (rem100 >= 11 && rem100 <= 19) {
+    return '$count $many';
+  }
+  switch (rem10) {
+    case 1:
+      return '$count $one';
+    case 2:
+    case 3:
+    case 4:
+      return '$count $few';
+    default:
+      return '$count $many';
+  }
+}
+
 @freezed
 abstract class Order with _$Order {
   const Order._();
@@ -28,16 +56,43 @@ abstract class Order with _$Order {
     @Default(0.0) double discount,
     @Default(0.0) double totalAmount,
     @JsonKey(readValue: _readSellerName) @Default('') String sellerName,
-    @Default('') String timeAgo,
-    @Default('') String createdAtFormatted,
-    @Default('') String completedAtFormatted,
     DateTime? createdAt,
+    DateTime? completedAt,
     @Default(false) bool autoDeleted,
     @Default([]) List<OrderItem> items,
   }) = _Order;
 
   factory Order.fromJson(Map<String, dynamic> json) =>
       _$OrderFromJson(_normalizeOrderJson(json));
+
+  String get createdAtFormatted => _formatOrderDateTime(createdAt);
+
+  String get completedAtFormatted => _formatOrderDateTime(completedAt);
+
+  String get timeAgo => formatTimeAgo();
+
+  String formatTimeAgo({DateTime? now}) {
+    if (createdAt == null) return '';
+    final diff = (now ?? DateTime.now()).difference(createdAt!);
+    if (diff.inSeconds < 60) {
+      return 'только что';
+    }
+    if (diff.inMinutes < 60) {
+      return '${diff.inMinutes} мин. назад';
+    }
+    if (diff.inHours < 24) {
+      return '${diff.inHours} ч. назад';
+    }
+    if (diff.inDays < 30) {
+      return '${_formatRuPlural(diff.inDays, 'день', 'дня', 'дней')} назад';
+    }
+    final months = diff.inDays ~/ 30;
+    if (months < 12) {
+      return '${_formatRuPlural(months, 'месяц', 'месяца', 'месяцев')} назад';
+    }
+    final years = diff.inDays ~/ 365;
+    return '${_formatRuPlural(years, 'год', 'года', 'лет')} назад';
+  }
 
   int get totalQuantity =>
       items.isEmpty ? 1 : items.fold(0, (total, item) => total + item.quantity);

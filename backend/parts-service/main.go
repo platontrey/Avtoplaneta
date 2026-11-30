@@ -8,10 +8,12 @@ import (
 	"os/signal"
 	"runtime"
 	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
+	"golang.org/x/sync/errgroup"
 
 	"avtoplaneta/pkg/httpserver"
 	"avtoplaneta/pkg/logger"
@@ -74,15 +76,12 @@ func main() {
 	grpc.InitGRPCClients()
 	defer grpc.CloseGRPCClients()
 
-	// Инициализация Elasticsearch
+	// Инициализация Elasticsearch без пересоздания существующего индекса при старте
 	var esClient search.ElasticsearchClient
-	if err := search.InitElasticsearch(cfg.ElasticsearchURL); err != nil {
+	if client, err := search.NewClient(ctx, cfg.ElasticsearchURL); err != nil {
 		slog.Warn("Elasticsearch is unavailable, running without full-text search", logger.Err(err))
 	} else {
-		if err := search.CreatePartsIndex(); err != nil {
-			slog.Warn("Failed to create parts index", logger.Err(err))
-		}
-		esClient = search.NewElasticsearchAdapter()
+		esClient = client
 	}
 
 	// Сборка зависимостей (Dependency Injection)
@@ -123,27 +122,6 @@ func main() {
 	if grpcPort == "" {
 		grpcPort = "9081"
 	}
-	go func() {
-		if err := grpc.StartGRPCServer(ctx, svc, defectReports, grpcPort); err != nil && !errors.Is(err, context.Canceled) {
-			slog.Error("gRPC server failed", logger.Err(err))
-		}
-	}()
-
-	// Запуск потребителя событий Redis Streams
-	eventConsumer := events.NewEventConsumer(redisClient, svc)
-	go func() {
-		if err := eventConsumer.Start(ctx); err != nil {
-			slog.Error("Redis event consumer error", logger.Err(err))
-		}
-	}()
-
-	// Запуск Transactional Outbox диспетчера с LISTEN/NOTIFY для суб-миллисекундной синхронизации ES и кэша
-	outboxDispatcher := outbox.NewDispatcher(dbPool, repo, esClient, redisClient)
-	go func() {
-		if err := outboxDispatcher.Start(ctx); err != nil {
-			slog.Error("Outbox dispatcher error", logger.Err(err))
-		}
-	}()
 
 	// Настройка HTTP роутера
 	r := gin.Default()
@@ -151,9 +129,59 @@ func main() {
 	r.Use(handler.CORSMiddleware())
 	handler.SetupRoutes(r, h)
 
+	g, gCtx := errgroup.WithContext(ctx)
+
+	// Фоновая очистка просроченных деталей раз в 15 минут (вместо синхронного DELETE внутри GET /inventory)
+	g.Go(func() error {
+		ticker := time.NewTicker(15 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-gCtx.Done():
+				return nil
+			case <-ticker.C:
+				if err := repo.DeleteExpiredParts(gCtx, time.Now().AddDate(0, 0, -14)); err != nil && !errors.Is(err, context.Canceled) {
+					slog.WarnContext(gCtx, "Background expired parts cleanup failed", logger.Err(err))
+				}
+			}
+		}
+	})
+
+	g.Go(func() error {
+		if err := grpc.StartGRPCServer(gCtx, svc, defectReports, grpcPort); err != nil && !errors.Is(err, context.Canceled) {
+			slog.Error("gRPC server failed", logger.Err(err))
+			return err
+		}
+		return nil
+	})
+
+	// Запуск потребителя событий Redis Streams
+	eventConsumer := events.NewEventConsumer(redisClient, svc, esClient)
+	g.Go(func() error {
+		if err := eventConsumer.Start(gCtx); err != nil && !errors.Is(err, context.Canceled) {
+			slog.Error("Redis event consumer error", logger.Err(err))
+			return err
+		}
+		return nil
+	})
+
+	// Запуск Transactional Outbox диспетчера с LISTEN/NOTIFY для суб-миллисекундной синхронизации ES и кэша
+	outboxDispatcher := outbox.NewDispatcher(dbPool, repo, esClient, redisClient)
+	g.Go(func() error {
+		if err := outboxDispatcher.Start(gCtx); err != nil && !errors.Is(err, context.Canceled) {
+			slog.Error("Outbox dispatcher error", logger.Err(err))
+			return err
+		}
+		return nil
+	})
+
 	// Запуск HTTP-сервера с поддержкой TLS и graceful shutdown
-	if err := httpserver.Run(ctx, cfg.Port, r); err != nil {
-		slog.Error("HTTP server failed", logger.Err(err))
+	g.Go(func() error {
+		return httpserver.Run(gCtx, cfg.Port, r)
+	})
+
+	if err := g.Wait(); err != nil && !errors.Is(err, context.Canceled) {
+		slog.Error("parts-service stopped with error", logger.Err(err))
 		os.Exit(1)
 	}
 }

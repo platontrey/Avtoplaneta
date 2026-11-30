@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"golang.org/x/sync/errgroup"
 )
 
 // Handler функция обработки одного входящего сообщения Redis Streams
@@ -83,8 +84,8 @@ func (w *ConsumerGroupWorker) Start(ctx context.Context) error {
 		return nil
 	}
 
-	// 1. Создаем Consumer Group, если она еще не создана
-	err := w.client.XGroupCreateMkStream(ctx, w.cfg.Stream, w.cfg.Group, "$").Err()
+	// 1. Создаем Consumer Group с начала стрима ("0"), чтобы не терять сообщения, отправленные до инициализации группы
+	err := w.client.XGroupCreateMkStream(ctx, w.cfg.Stream, w.cfg.Group, "0").Err()
 	if err != nil && !strings.Contains(err.Error(), "BUSYGROUP") {
 		w.log.ErrorContext(ctx, "Failed to create consumer group", slog.Any("error", err))
 		return fmt.Errorf("redis stream create group: %w", err)
@@ -103,43 +104,64 @@ func (w *ConsumerGroupWorker) Start(ctx context.Context) error {
 		}
 	}
 
-	// 2. Фоновый цикл восстановления зависших сообщений (PEL)
-	go w.startRecoveryLoop(ctx)
-
-	// 3. Первоначальное восстановление при старте процесса
+	// 2. Первоначальное восстановление зависших сообщений перед запуском основного цикла
 	w.recoverPendingMessages(ctx)
 
+	g, gCtx := errgroup.WithContext(ctx)
+
+	// 3. Фоновый цикл восстановления зависших сообщений (PEL) всех подов через XAUTOCLAIM
+	g.Go(func() error {
+		w.startRecoveryLoop(gCtx)
+		return nil
+	})
+
 	// 4. Основной цикл вычитки новых сообщений (">")
-	for {
-		select {
-		case <-ctx.Done():
-			w.log.InfoContext(ctx, "Stopping Redis Streams consumer")
-			return nil
+	g.Go(func() error {
+		for {
+			select {
+			case <-gCtx.Done():
+				w.log.InfoContext(gCtx, "Stopping Redis Streams consumer")
+				return nil
 
-		default:
-			streams, err := w.client.XReadGroup(ctx, &redis.XReadGroupArgs{
-				Group:    w.cfg.Group,
-				Consumer: w.cfg.Consumer,
-				Streams:  []string{w.cfg.Stream, ">"},
-				Count:    w.cfg.BatchSize,
-				Block:    w.cfg.BlockDuration,
-			}).Result()
+			default:
+				streams, err := w.client.XReadGroup(gCtx, &redis.XReadGroupArgs{
+					Group:    w.cfg.Group,
+					Consumer: w.cfg.Consumer,
+					Streams:  []string{w.cfg.Stream, ">"},
+					Count:    w.cfg.BatchSize,
+					Block:    w.cfg.BlockDuration,
+				}).Result()
 
-			if err != nil && !errors.Is(err, redis.Nil) {
-				w.log.ErrorContext(ctx, "Failed to read from Redis Streams", slog.Any("error", err))
-				time.Sleep(time.Second) // Защита от спама при временном падении Redis
-				continue
-			}
+				if err != nil && !errors.Is(err, redis.Nil) {
+					if gCtx.Err() != nil {
+						return nil
+					}
+					w.log.ErrorContext(gCtx, "Failed to read from Redis Streams", slog.Any("error", err))
+					timer := time.NewTimer(time.Second)
+					select {
+					case <-gCtx.Done():
+						timer.Stop()
+						return nil
+					case <-timer.C:
+					}
+					continue
+				}
 
-			for _, stream := range streams {
-				w.processStreamMessages(ctx, stream.Messages)
+				for _, stream := range streams {
+					w.processStreamMessages(gCtx, stream.Messages)
+				}
 			}
 		}
-	}
+	})
+
+	return g.Wait()
 }
 
 func (w *ConsumerGroupWorker) processStreamMessages(ctx context.Context, messages []redis.XMessage) {
 	for _, msg := range messages {
+		if ctx.Err() != nil {
+			return
+		}
 		w.processSingleStreamMessage(ctx, msg)
 	}
 }
@@ -161,7 +183,7 @@ func (w *ConsumerGroupWorker) processSingleStreamMessage(ctx context.Context, ms
 	}
 }
 
-// startRecoveryLoop периодически запускает обработку зависших сообщений
+// startRecoveryLoop периодически запускает перехват и обработку зависших сообщений
 func (w *ConsumerGroupWorker) startRecoveryLoop(ctx context.Context) {
 	ticker := time.NewTicker(w.cfg.RecoveryPeriod)
 	defer ticker.Stop()
@@ -176,27 +198,45 @@ func (w *ConsumerGroupWorker) startRecoveryLoop(ctx context.Context) {
 	}
 }
 
-// recoverPendingMessages читает зависшие сообщения воркера (ID "0")
+// recoverPendingMessages перехватывает зависшие сообщения любого консьюмера в группе через XAUTOCLAIM
 func (w *ConsumerGroupWorker) recoverPendingMessages(ctx context.Context) {
-	streams, err := w.client.XReadGroup(ctx, &redis.XReadGroupArgs{
-		Group:    w.cfg.Group,
-		Consumer: w.cfg.Consumer,
-		Streams:  []string{w.cfg.Stream, "0"},
-		Count:    w.cfg.BatchSize,
-		Block:    -1,
-	}).Result()
-
-	if err != nil {
-		if !errors.Is(err, redis.Nil) {
-			w.log.ErrorContext(ctx, "Failed to read pending messages from Redis PEL", slog.Any("error", err))
-		}
-		return
+	minIdle := w.cfg.RecoveryPeriod
+	if minIdle < 5*time.Second {
+		minIdle = 5 * time.Second
 	}
 
-	for _, stream := range streams {
-		for _, msg := range stream.Messages {
+	start := "0-0"
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+
+		messages, nextStart, err := w.client.XAutoClaim(ctx, &redis.XAutoClaimArgs{
+			Stream:   w.cfg.Stream,
+			Group:    w.cfg.Group,
+			Consumer: w.cfg.Consumer,
+			MinIdle:  minIdle,
+			Start:    start,
+			Count:    w.cfg.BatchSize,
+		}).Result()
+		if err != nil {
+			if !errors.Is(err, redis.Nil) && ctx.Err() == nil {
+				w.log.ErrorContext(ctx, "Failed to auto-claim pending messages from Redis PEL", slog.Any("error", err))
+			}
+			return
+		}
+
+		for _, msg := range messages {
+			if ctx.Err() != nil {
+				return
+			}
 			w.recoverSingleMessage(ctx, msg)
 		}
+
+		if nextStart == "" || nextStart == "0-0" || len(messages) == 0 {
+			return
+		}
+		start = nextStart
 	}
 }
 
@@ -212,11 +252,18 @@ func (w *ConsumerGroupWorker) recoverSingleMessage(ctx context.Context, msg redi
 		)
 
 		if w.cfg.EnableDLQ {
-			w.sendToDLQ(ctx, msg, fmt.Errorf("exceeded max delivery attempts (%d)", deliveryCount))
+			if err := w.sendToDLQ(ctx, msg, fmt.Errorf("exceeded max delivery attempts (%d)", deliveryCount)); err != nil {
+				// Не подтверждаем сообщение в основном стриме, пока оно надёжно не записано в DLQ
+				return
+			}
 		}
 
-		// Подтверждаем в основном стриме, чтобы убрать из очереди зависших
-		_ = w.client.XAck(ctx, w.cfg.Stream, w.cfg.Group, msg.ID).Err()
+		if err := w.client.XAck(ctx, w.cfg.Stream, w.cfg.Group, msg.ID).Err(); err != nil {
+			w.log.ErrorContext(ctx, "Failed to ACK DLQ message",
+				slog.Any("error", err),
+				slog.String("message_id", msg.ID),
+			)
+		}
 		return
 	}
 
@@ -254,7 +301,7 @@ func (w *ConsumerGroupWorker) getDeliveryCount(ctx context.Context, messageID st
 }
 
 // sendToDLQ отправляет зависшее сообщение в Dead Letter Queue (<stream>:dead)
-func (w *ConsumerGroupWorker) sendToDLQ(ctx context.Context, msg redis.XMessage, procErr error) {
+func (w *ConsumerGroupWorker) sendToDLQ(ctx context.Context, msg redis.XMessage, procErr error) error {
 	dlqValues := make(map[string]interface{}, len(msg.Values)+3)
 	for k, v := range msg.Values {
 		dlqValues[k] = v
@@ -275,10 +322,12 @@ func (w *ConsumerGroupWorker) sendToDLQ(ctx context.Context, msg redis.XMessage,
 			slog.String("original_id", msg.ID),
 			slog.String("dlq_stream", dlqStream),
 		)
-	} else {
-		w.log.InfoContext(ctx, "Message successfully routed to DLQ",
-			slog.String("original_id", msg.ID),
-			slog.String("dlq_stream", dlqStream),
-		)
+		return err
 	}
+
+	w.log.InfoContext(ctx, "Message successfully routed to DLQ",
+		slog.String("original_id", msg.ID),
+		slog.String("dlq_stream", dlqStream),
+	)
+	return nil
 }

@@ -23,8 +23,14 @@ func (q *Queries) CleanupProcessedOutboxEvents(ctx context.Context) error {
 
 const CreateOutboxEvent = `-- name: CreateOutboxEvent :one
 INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload, status)
-VALUES ($1, $2, $3, $4, 'pending')
-RETURNING id, aggregate_id, created_at, processed_at, retry_count, status, aggregate_type, event_type, payload, last_error
+VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    'pending'
+)
+RETURNING id, aggregate_id, created_at, processed_at, retry_count, status, aggregate_type, event_type, payload, last_error, locked_until, next_retry_at
 `
 
 type CreateOutboxEventParams struct {
@@ -53,21 +59,35 @@ func (q *Queries) CreateOutboxEvent(ctx context.Context, arg CreateOutboxEventPa
 		&i.EventType,
 		&i.Payload,
 		&i.LastError,
+		&i.LockedUntil,
+		&i.NextRetryAt,
 	)
 	return i, err
 }
 
 const FetchPendingOutboxEvents = `-- name: FetchPendingOutboxEvents :many
-SELECT id, aggregate_id, created_at, processed_at, retry_count, status, aggregate_type, event_type, payload, last_error FROM outbox_events
-WHERE status = 'pending'
-  AND aggregate_type = 'part'
-ORDER BY id ASC
-LIMIT $1
-FOR UPDATE SKIP LOCKED
+WITH claimed AS (
+    SELECT id
+    FROM outbox_events
+    WHERE aggregate_type = 'part'
+      AND (
+          (status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= NOW()))
+          OR (status = 'processing' AND locked_until IS NOT NULL AND locked_until <= NOW())
+      )
+    ORDER BY id ASC
+    LIMIT $1
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE outbox_events AS o
+SET status = 'processing',
+    locked_until = NOW() + INTERVAL '60 seconds'
+FROM claimed
+WHERE o.id = claimed.id
+RETURNING o.id, o.aggregate_id, o.created_at, o.processed_at, o.retry_count, o.status, o.aggregate_type, o.event_type, o.payload, o.last_error, o.locked_until, o.next_retry_at
 `
 
-func (q *Queries) FetchPendingOutboxEvents(ctx context.Context, limit int32) ([]OutboxEvent, error) {
-	rows, err := q.db.Query(ctx, FetchPendingOutboxEvents, limit)
+func (q *Queries) FetchPendingOutboxEvents(ctx context.Context, limitCount int32) ([]OutboxEvent, error) {
+	rows, err := q.db.Query(ctx, FetchPendingOutboxEvents, limitCount)
 	if err != nil {
 		return nil, err
 	}
@@ -86,6 +106,8 @@ func (q *Queries) FetchPendingOutboxEvents(ctx context.Context, limit int32) ([]
 			&i.EventType,
 			&i.Payload,
 			&i.LastError,
+			&i.LockedUntil,
+			&i.NextRetryAt,
 		); err != nil {
 			return nil, err
 		}
@@ -99,25 +121,34 @@ func (q *Queries) FetchPendingOutboxEvents(ctx context.Context, limit int32) ([]
 
 const MarkOutboxEventFailed = `-- name: MarkOutboxEventFailed :exec
 UPDATE outbox_events
-SET status = CASE WHEN retry_count >= 5 THEN 'failed' ELSE 'pending' END,
-    retry_count = retry_count + 1,
-    last_error = $2
-WHERE id = $1
+SET retry_count = retry_count + 1,
+    status = CASE WHEN retry_count + 1 >= 5 THEN 'failed' ELSE 'pending' END,
+    locked_until = NULL,
+    next_retry_at = CASE
+        WHEN retry_count + 1 >= 5 THEN NULL
+        ELSE NOW() + make_interval(secs => LEAST(300, (2 * POWER(2, LEAST(retry_count, 8)))::int))
+    END,
+    last_error = $1
+WHERE id = $2
 `
 
 type MarkOutboxEventFailedParams struct {
-	ID        int64       `json:"id"`
 	LastError pgtype.Text `json:"last_error"`
+	ID        int64       `json:"id"`
 }
 
 func (q *Queries) MarkOutboxEventFailed(ctx context.Context, arg MarkOutboxEventFailedParams) error {
-	_, err := q.db.Exec(ctx, MarkOutboxEventFailed, arg.ID, arg.LastError)
+	_, err := q.db.Exec(ctx, MarkOutboxEventFailed, arg.LastError, arg.ID)
 	return err
 }
 
 const MarkOutboxEventProcessed = `-- name: MarkOutboxEventProcessed :exec
 UPDATE outbox_events
-SET status = 'processed', processed_at = NOW(), last_error = NULL
+SET status = 'processed',
+    processed_at = NOW(),
+    locked_until = NULL,
+    next_retry_at = NULL,
+    last_error = NULL
 WHERE id = $1
 `
 

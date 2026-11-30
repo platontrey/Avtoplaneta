@@ -34,11 +34,49 @@ const (
 	StreamPartsEvents  = "events:parts"
 )
 
+// OutboxChannel закрытый тип канала PostgreSQL LISTEN / NOTIFY для Transactional Outbox.
+// Неэкспортируемое поле гарантирует на этапе компиляции, что нельзя передать произвольную строку.
+type OutboxChannel struct {
+	value string
+}
+
+// String возвращает строковое имя канала PostgreSQL LISTEN/NOTIFY
+func (c OutboxChannel) String() string {
+	return c.value
+}
+
+// IsSet возвращает true, если канал задан
+func (c OutboxChannel) IsSet() bool {
+	return c.value != ""
+}
+
 // Каналы PostgreSQL LISTEN / NOTIFY для Transactional Outbox
+var (
+	OutboxChannelParts  = OutboxChannel{value: "outbox_events_channel"}
+	OutboxChannelOrders = OutboxChannel{value: "orders_outbox_channel"}
+	OutboxChannelAuth   = OutboxChannel{value: "auth_outbox_channel"}
+)
+
+// Типы событий Transactional Outbox и Redis Streams для запчастей
 const (
-	OutboxChannelParts  = "outbox_events_channel"
-	OutboxChannelOrders = "orders_outbox_channel"
-	OutboxChannelAuth   = "auth_outbox_channel"
+	EventPartCreated         = "part_created"
+	EventPartUpdated         = "part_updated"
+	EventPartPhotosUpdated   = "part_photos_updated"
+	EventPartDeleted         = "part_deleted"
+	EventPartIndexRequested  = "part_index_requested"
+	EventPartDeleteRequested = "part_delete_requested"
+)
+
+// Типы событий Transactional Outbox и Redis Streams для заказов и пользователей
+const (
+	EventOrderCreated     = "order_created"
+	EventOrderDeleted     = "order_deleted"
+	EventOrderCompleted   = "order_completed"
+	EventOrderItemAdded   = "order_item_added"
+	EventOrderItemUpdated = "order_item_updated"
+	EventOrderItemDeleted = "order_item_deleted"
+	EventUserAction       = "user_action"
+	EventSellerRenamed    = "seller_renamed"
 )
 
 // IsVisiblePart возвращает true, если деталь должна отображаться в каталоге/поиске

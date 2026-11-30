@@ -1,32 +1,23 @@
 package search
 
-import "parts-service/internal/domain"
+import (
+	"context"
+
+	"parts-service/internal/domain"
+)
+
+// SearchHit содержит найденную запчасть из Elasticsearch и вектор сортировки для search_after.
+type SearchHit struct {
+	Part ElasticsearchPart
+	Sort []any
+}
 
 // ElasticsearchClient определяет интерфейс для работы с Elasticsearch
 type ElasticsearchClient interface {
-	IndexPart(part *domain.Part) error
-	DeletePartFromIndex(partID int64) error
-	SearchParts(query map[string]interface{}, from, size int) ([]ElasticsearchPart, int64, error)
-}
-
-// elasticsearchAdapter адаптер для Elasticsearch, реализующий ElasticsearchClient
-type elasticsearchAdapter struct{}
-
-// NewElasticsearchAdapter создает новый адаптер для Elasticsearch
-func NewElasticsearchAdapter() ElasticsearchClient {
-	return &elasticsearchAdapter{}
-}
-
-func (e *elasticsearchAdapter) IndexPart(part *domain.Part) error {
-	return IndexPart(part)
-}
-
-func (e *elasticsearchAdapter) DeletePartFromIndex(partID int64) error {
-	return DeletePartFromIndex(partID)
-}
-
-func (e *elasticsearchAdapter) SearchParts(query map[string]interface{}, from, size int) ([]ElasticsearchPart, int64, error) {
-	return SearchParts(query, from, size)
+	IndexPart(ctx context.Context, part *domain.Part) error
+	BulkIndexParts(ctx context.Context, parts []domain.Part) error
+	DeletePartFromIndex(ctx context.Context, partID int64) error
+	SearchParts(ctx context.Context, query map[string]interface{}, searchAfter []any, size int) ([]SearchHit, int64, error)
 }
 
 type ElasticsearchPart struct {

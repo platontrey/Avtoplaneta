@@ -128,12 +128,12 @@ void main() {
       expect(filter.activeFilterCount, 7);
     });
 
-    test('copyWith can clear a filter and reset pagination', () {
-      const filter = InventoryFilter(brand: 'BMW', page: 4);
-      final cleared = filter.copyWith(brand: '', page: 1);
+    test('copyWith can clear a filter and reset cursor', () {
+      const filter = InventoryFilter(brand: 'BMW', cursor: 'cur-123');
+      final cleared = filter.copyWith(brand: '', cursor: '');
 
       expect(cleared.brand, isEmpty);
-      expect(cleared.page, 1);
+      expect(cleared.cursor, isEmpty);
       expect(cleared.activeFilterCount, 0);
     });
 
@@ -141,6 +141,7 @@ void main() {
       const filter = InventoryFilter();
       expect(filter.hasPhoto, 'with');
       expect(filter.toQueryParameters()['hasPhoto'], 'with');
+      expect(filter.toQueryParameters().containsKey('cursor'), false);
       expect(filter.activeFilterCount, 0);
     });
 
@@ -154,11 +155,11 @@ void main() {
         salesman: 'Иван',
         status: 'true',
         hasPhoto: 'with',
-        page: 3,
+        cursor: 'cur-xyz',
       );
 
       expect(filter.toQueryParameters(), {
-        'page': 3,
+        'cursor': 'cur-xyz',
         'limit': 20,
         'search': 'рейка',
         'category': 'Рулевое управление',
@@ -169,6 +170,21 @@ void main() {
         'status': 'true',
         'hasPhoto': 'with',
       });
+    });
+
+    test('InventoryResponse parses cursor pagination metadata', () {
+      final res = InventoryResponse.fromJson({
+        'parts': const [],
+        'total': 42,
+        'limit': 20,
+        'next_cursor': 'next-abc',
+        'has_more': true,
+      });
+
+      expect(res.total, 42);
+      expect(res.limit, 20);
+      expect(res.nextCursor, 'next-abc');
+      expect(res.hasMore, true);
     });
   });
 
@@ -274,13 +290,14 @@ void main() {
       expect(order.displayStatusText, 'Нужен транспорт');
     });
 
-    test('orders parse item quantities and formatted dates', () {
+    test('orders parse item quantities and format dates client-side', () {
       final order = Order.fromJson({
         'id': 21,
         'part': 'Комплект подвески',
         'status': 'yellow',
         'status_text': 'Needs delivery',
-        'created_at_formatted': '2026-08-06 12:30:00',
+        'created_at': '2026-08-06T12:30:00Z',
+        'completed_at': '2026-08-07T15:45:00Z',
         'items': [
           {'id': 1, 'part_id': 10, 'quantity': 2, 'price': 5000},
           {'id': 2, 'part_id': 11, 'quantity': 3, 'price': 2500.5},
@@ -288,7 +305,16 @@ void main() {
       });
 
       expect(order.totalQuantity, 5);
-      expect(order.createdAtFormatted, '2026-08-06 12:30:00');
+      expect(order.createdAtFormatted, matches(r'^\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}$'));
+      expect(order.completedAtFormatted, matches(r'^\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}$'));
+      expect(
+        order.formatTimeAgo(now: DateTime.utc(2026, 8, 6, 12, 45)),
+        '15 мин. назад',
+      );
+      expect(
+        order.formatTimeAgo(now: DateTime.utc(2026, 8, 8, 12, 30)),
+        '2 дня назад',
+      );
       expect(order.items.last.price, 2500.5);
       expect(order.displayStatusText, 'Нужна доставка');
     });

@@ -241,17 +241,21 @@ func (r *partRepository) buildFilterPredicates(filters map[string]interface{}) [
 	return preds
 }
 
-func (r *partRepository) FindWithFilters(ctx context.Context, filters map[string]interface{}, offset, limit int) ([]domain.Part, error) {
+func (r *partRepository) FindWithFilters(ctx context.Context, filters map[string]interface{}, cursorID int64, limit int) ([]domain.Part, error) {
 	builder := r.psq.Select(partColumns).From("parts").Where("deleted_at IS NULL")
 
 	for _, pred := range r.buildFilterPredicates(filters) {
 		builder = builder.Where(pred)
 	}
 
+	if cursorID > 0 {
+		builder = builder.Where(squirrel.Lt{"id": cursorID})
+	}
+
 	builder = builder.OrderBy("id DESC")
 
 	if limit > 0 {
-		builder = builder.Limit(uint64(limit)).Offset(uint64(offset))
+		builder = builder.Limit(uint64(limit))
 	}
 
 	sql, args, err := builder.ToSql()

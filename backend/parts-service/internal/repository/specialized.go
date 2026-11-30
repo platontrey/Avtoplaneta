@@ -1,12 +1,14 @@
 package repository
 
 import (
-	"github.com/jackc/pgx/v5"
-	"errors"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
+
+	"avtoplaneta/pkg/constants"
 	"parts-service/db/sqlc"
 	"parts-service/internal/domain"
 )
@@ -21,7 +23,10 @@ func (r *partRepository) UpdatePartPhotos(ctx context.Context, id int64, photos 
 	defer tx.Rollback(ctx)
 
 	qtx := r.queries.WithTx(tx)
-	photosJSON, _ := json.Marshal(photos)
+	photosJSON, err := json.Marshal(photos)
+	if err != nil {
+		return fmt.Errorf("failed to marshal part photos: %w", err)
+	}
 	err = qtx.UpdatePartPhotos(ctx, sqlc.UpdatePartPhotosParams{
 		ID:     id,
 		Photos: photosJSON,
@@ -30,7 +35,10 @@ func (r *partRepository) UpdatePartPhotos(ctx context.Context, id int64, photos 
 		return err
 	}
 
-	payload, _ := json.Marshal(map[string]interface{}{"id": id, "photos": photos})
+	payload, err := json.Marshal(map[string]interface{}{"id": id, "photos": photos})
+	if err != nil {
+		return fmt.Errorf("failed to marshal part_photos_updated payload: %w", err)
+	}
 	_, err = qtx.CreateOutboxEvent(ctx, sqlc.CreateOutboxEventParams{
 		AggregateType: "part",
 		AggregateID:   id,
@@ -96,7 +104,14 @@ func (r *partRepository) RenameSeller(ctx context.Context, sellerID int64, name 
 		return nil, nil
 	}
 
-	ids, err := r.queries.RenameSellerInParts(ctx, sqlc.RenameSellerInPartsParams{
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin tx for rename seller: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	qtx := r.queries.WithTx(tx)
+	ids, err := qtx.RenameSellerInParts(ctx, sqlc.RenameSellerInPartsParams{
 		SellerID: sellerID,
 		Salesman: name,
 	})
@@ -108,13 +123,17 @@ func (r *partRepository) RenameSeller(ctx context.Context, sellerID int64, name 
 		return nil, nil
 	}
 
-	updated := make([]domain.Part, 0, len(ids))
-	for _, id := range ids {
-		part, err := r.FindByID(ctx, id)
-		if err != nil || part == nil {
-			continue
-		}
-		updated = append(updated, *part)
+	if err := emitPartOutboxBatch(ctx, qtx, ids, constants.EventPartUpdated); err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("failed to commit rename seller transaction: %w", err)
+	}
+
+	updated, err := r.FindWithFilters(ctx, map[string]interface{}{"ids_in": ids}, 0, len(ids))
+	if err != nil {
+		return nil, fmt.Errorf("failed to load renamed parts: %w", err)
 	}
 	return updated, nil
 }

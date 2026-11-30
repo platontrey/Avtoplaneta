@@ -11,21 +11,21 @@ import (
 type OrdersService interface {
 	GetOrders(ctx context.Context) ([]domain.Order, error)
 	GetCompletedOrders(ctx context.Context) ([]domain.Order, error)
-	CreateOrder(ctx context.Context, req domain.CreateOrderRequest, userID int64, userName string) (*domain.Order, error)
+	CreateOrder(ctx context.Context, req domain.CreateOrderInput, userID int64, userName string) (*domain.Order, error)
 	UpdateOrderStatus(ctx context.Context, orderID int64, status string) error
-	UpdateOrderDetails(ctx context.Context, orderID int64, req domain.UpdateOrderDetailsRequest) (*domain.Order, error)
+	UpdateOrderDetails(ctx context.Context, orderID int64, req domain.UpdateOrderDetailsInput) (*domain.Order, error)
 	CompleteOrder(ctx context.Context, orderID int64) error
 	DeleteOrder(ctx context.Context, orderID int64) error
-	AddOrderItem(ctx context.Context, orderID int64, req domain.AddOrderItemRequest) error
-	UpdateOrderItem(ctx context.Context, orderID, itemID int64, req domain.UpdateOrderItemRequest) error
+	AddOrderItem(ctx context.Context, orderID int64, req domain.AddOrderItemInput) error
+	UpdateOrderItem(ctx context.Context, orderID, itemID int64, req domain.UpdateOrderItemInput) error
 	DeleteOrderItem(ctx context.Context, orderID, itemID int64) error
 	GetMonthlySales(ctx context.Context) ([]domain.MonthlySales, error)
 
 	// Customer operations
 	ListCustomers(ctx context.Context, category, search string, limit, offset int32) ([]domain.CustomerWithStats, error)
 	GetCustomer(ctx context.Context, id int64) (*domain.CustomerDetails, error)
-	CreateCustomer(ctx context.Context, req domain.CreateCustomerRequest) (*domain.Customer, error)
-	UpdateCustomer(ctx context.Context, id int64, req domain.UpdateCustomerRequest) (*domain.Customer, error)
+	CreateCustomer(ctx context.Context, req domain.CreateCustomerInput) (*domain.Customer, error)
+	UpdateCustomer(ctx context.Context, id int64, req domain.UpdateCustomerInput) (*domain.Customer, error)
 	DeleteCustomer(ctx context.Context, id int64) error
 }
 

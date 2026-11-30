@@ -127,8 +127,9 @@ abstract class InventoryResponse with _$InventoryResponse {
   const factory InventoryResponse({
     @Default([]) List<Part> parts,
     @Default(0) int total,
-    @Default(1) int page,
     @Default(20) int limit,
+    @Default('') String nextCursor,
+    @Default(false) bool hasMore,
     @Default(false) bool isOffline,
   }) = _InventoryResponse;
 
@@ -139,8 +140,9 @@ abstract class InventoryResponse with _$InventoryResponse {
           .map((e) => Part.fromJson(e as Map<String, dynamic>))
           .toList(),
       total: (json['total'] as num?)?.toInt() ?? 0,
-      page: (json['page'] as num?)?.toInt() ?? 1,
       limit: (json['limit'] as num?)?.toInt() ?? 20,
+      nextCursor: (json['next_cursor'] ?? json['nextCursor'])?.toString() ?? '',
+      hasMore: (json['has_more'] ?? json['hasMore']) as bool? ?? false,
       isOffline: (json['is_offline'] ?? json['isOffline']) as bool? ?? false,
     );
   }

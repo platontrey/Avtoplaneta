@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/mock"
 
 	partsv1 "avtoplaneta/gen/parts/v1"
+	"avtoplaneta/pkg/constants"
 	"parts-service/db/sqlc"
 	"parts-service/internal/domain"
 	"parts-service/internal/search"
@@ -51,8 +52,8 @@ func (m *MockRepository) DecreaseQuantity(ctx context.Context, id int64, amount 
 func (m *MockRepository) IncreaseQuantity(ctx context.Context, id int64, amount int, operationID string) error {
 	return m.Called(ctx, id, amount, operationID).Error(0)
 }
-func (m *MockRepository) FindWithFilters(ctx context.Context, filters map[string]interface{}, offset, limit int) ([]domain.Part, error) {
-	args := m.Called(ctx, filters, offset, limit)
+func (m *MockRepository) FindWithFilters(ctx context.Context, filters map[string]interface{}, cursorID int64, limit int) ([]domain.Part, error) {
+	args := m.Called(ctx, filters, cursorID, limit)
 	return args.Get(0).([]domain.Part), args.Error(1)
 }
 func (m *MockRepository) MarkForDeletion(ctx context.Context, id int64, deleteAt time.Time) error {
@@ -61,9 +62,9 @@ func (m *MockRepository) MarkForDeletion(ctx context.Context, id int64, deleteAt
 func (m *MockRepository) DeleteExpiredParts(ctx context.Context, before time.Time) error {
 	return m.Called(ctx, before).Error(0)
 }
-func (m *MockRepository) GetStatistics(ctx context.Context) (domain.StatisticsResponse, error) {
+func (m *MockRepository) GetStatistics(ctx context.Context) (domain.InventoryStatistics, error) {
 	args := m.Called(ctx)
-	return args.Get(0).(domain.StatisticsResponse), args.Error(1)
+	return args.Get(0).(domain.InventoryStatistics), args.Error(1)
 }
 func (m *MockRepository) InventoryVersion(ctx context.Context) (string, error) {
 	args := m.Called(ctx)
@@ -162,17 +163,21 @@ type MockESClient struct {
 	mock.Mock
 }
 
-func (m *MockESClient) IndexPart(part *domain.Part) error {
-	return m.Called(part).Error(0)
+func (m *MockESClient) IndexPart(ctx context.Context, part *domain.Part) error {
+	return m.Called(ctx, part).Error(0)
 }
 
-func (m *MockESClient) DeletePartFromIndex(partID int64) error {
-	return m.Called(partID).Error(0)
+func (m *MockESClient) BulkIndexParts(ctx context.Context, parts []domain.Part) error {
+	return m.Called(ctx, parts).Error(0)
 }
 
-func (m *MockESClient) SearchParts(query map[string]interface{}, from, size int) ([]search.ElasticsearchPart, int64, error) {
-	args := m.Called(query, from, size)
-	return args.Get(0).([]search.ElasticsearchPart), args.Get(1).(int64), args.Error(2)
+func (m *MockESClient) DeletePartFromIndex(ctx context.Context, partID int64) error {
+	return m.Called(ctx, partID).Error(0)
+}
+
+func (m *MockESClient) SearchParts(ctx context.Context, query map[string]interface{}, searchAfter []any, size int) ([]search.SearchHit, int64, error) {
+	args := m.Called(ctx, query, searchAfter, size)
+	return args.Get(0).([]search.SearchHit), args.Get(1).(int64), args.Error(2)
 }
 
 func TestDispatcher_ProcessEvent_PartCreated_Success(t *testing.T) {
@@ -182,7 +187,7 @@ func TestDispatcher_ProcessEvent_PartCreated_Success(t *testing.T) {
 	dispatcher := NewDispatcher(nil, mockRepo, mockES, nil)
 	dispatcher.pollInterval = 10 * time.Millisecond
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
 
 	testPart := &domain.Part{
@@ -198,22 +203,17 @@ func TestDispatcher_ProcessEvent_PartCreated_Success(t *testing.T) {
 		ID:            1,
 		AggregateType: "part",
 		AggregateID:   101,
-		EventType:     "part_created",
+		EventType:     constants.EventPartCreated,
 		Status:        "pending",
 	}
 
 	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
 	mockRepo.On("FindByID", mock.Anything, int64(101)).Return(testPart, nil)
-	mockES.On("IndexPart", testPart).Return(nil)
+	mockES.On("IndexPart", mock.Anything, testPart).Return(nil)
 	mockRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(1)).Return(nil)
 
 	// Следующий вызов вернет пустой список, чтобы цикл не зациклился
 	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
-
-	go func() {
-		time.Sleep(30 * time.Millisecond)
-		cancel()
-	}()
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
@@ -229,26 +229,92 @@ func TestDispatcher_ProcessEvent_PartDeleted(t *testing.T) {
 	dispatcher := NewDispatcher(nil, mockRepo, mockES, nil)
 	dispatcher.pollInterval = 10 * time.Millisecond
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
 
 	event := sqlc.OutboxEvent{
 		ID:            2,
 		AggregateType: "part",
 		AggregateID:   102,
-		EventType:     "part_deleted",
+		EventType:     constants.EventPartDeleted,
 		Status:        "pending",
 	}
 
 	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
-	mockES.On("DeletePartFromIndex", int64(102)).Return(nil)
+	mockES.On("DeletePartFromIndex", mock.Anything, int64(102)).Return(nil)
 	mockRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(2)).Return(nil)
 	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
 
-	go func() {
-		time.Sleep(30 * time.Millisecond)
-		cancel()
-	}()
+	err := dispatcher.Start(ctx)
+	assert.NoError(t, err)
+
+	mockRepo.AssertExpectations(t)
+	mockES.AssertExpectations(t)
+}
+
+func TestDispatcher_ProcessEvent_PartDeleted_ESFailure_MarksFailed(t *testing.T) {
+	mockRepo := new(MockRepository)
+	mockES := new(MockESClient)
+
+	dispatcher := NewDispatcher(nil, mockRepo, mockES, nil)
+	dispatcher.pollInterval = 10 * time.Millisecond
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+
+	event := sqlc.OutboxEvent{
+		ID:            20,
+		AggregateType: "part",
+		AggregateID:   202,
+		EventType:     constants.EventPartDeleted,
+		Status:        "pending",
+	}
+
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
+	mockES.On("DeletePartFromIndex", mock.Anything, int64(202)).Return(errors.New("es down"))
+	mockRepo.On("MarkOutboxEventFailed", mock.Anything, int64(20), mock.MatchedBy(func(errStr string) bool {
+		return assert.Contains(t, errStr, "failed to delete part 202 from Elasticsearch")
+	})).Return(nil)
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
+
+	err := dispatcher.Start(ctx)
+	assert.NoError(t, err)
+
+	mockRepo.AssertExpectations(t)
+	mockES.AssertExpectations(t)
+}
+
+func TestDispatcher_ProcessEvent_SoldPart_DeletesFromES(t *testing.T) {
+	mockRepo := new(MockRepository)
+	mockES := new(MockESClient)
+
+	dispatcher := NewDispatcher(nil, mockRepo, mockES, nil)
+	dispatcher.pollInterval = 10 * time.Millisecond
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+
+	soldPart := &domain.Part{
+		PartCore: domain.PartCore{
+			ID:       303,
+			Name:     "Проданный бампер",
+			Quantity: constants.PartQuantitySold,
+		},
+	}
+
+	event := sqlc.OutboxEvent{
+		ID:            30,
+		AggregateType: "part",
+		AggregateID:   303,
+		EventType:     constants.EventPartUpdated,
+		Status:        "pending",
+	}
+
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
+	mockRepo.On("FindByID", mock.Anything, int64(303)).Return(soldPart, nil)
+	mockES.On("DeletePartFromIndex", mock.Anything, int64(303)).Return(nil)
+	mockRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(30)).Return(nil)
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
@@ -264,7 +330,7 @@ func TestDispatcher_ProcessEvent_ESFailure_MarksFailed(t *testing.T) {
 	dispatcher := NewDispatcher(nil, mockRepo, mockES, nil)
 	dispatcher.pollInterval = 10 * time.Millisecond
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
 
 	testPart := &domain.Part{
@@ -279,7 +345,7 @@ func TestDispatcher_ProcessEvent_ESFailure_MarksFailed(t *testing.T) {
 		ID:            3,
 		AggregateType: "part",
 		AggregateID:   103,
-		EventType:     "part_updated",
+		EventType:     constants.EventPartUpdated,
 		Status:        "pending",
 	}
 
@@ -287,16 +353,11 @@ func TestDispatcher_ProcessEvent_ESFailure_MarksFailed(t *testing.T) {
 
 	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
 	mockRepo.On("FindByID", mock.Anything, int64(103)).Return(testPart, nil)
-	mockES.On("IndexPart", testPart).Return(esErr)
+	mockES.On("IndexPart", mock.Anything, testPart).Return(esErr)
 	mockRepo.On("MarkOutboxEventFailed", mock.Anything, int64(3), mock.MatchedBy(func(errStr string) bool {
 		return assert.Contains(t, errStr, "failed to index part 103 in Elasticsearch")
 	})).Return(nil)
 	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
-
-	go func() {
-		time.Sleep(30 * time.Millisecond)
-		cancel()
-	}()
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
@@ -312,27 +373,55 @@ func TestDispatcher_ProcessEvent_PartNotFoundInDB(t *testing.T) {
 	dispatcher := NewDispatcher(nil, mockRepo, mockES, nil)
 	dispatcher.pollInterval = 10 * time.Millisecond
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
 
 	event := sqlc.OutboxEvent{
 		ID:            4,
 		AggregateType: "part",
 		AggregateID:   104,
-		EventType:     "part_photos_updated",
+		EventType:     constants.EventPartPhotosUpdated,
 		Status:        "pending",
 	}
 
 	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
 	mockRepo.On("FindByID", mock.Anything, int64(104)).Return(nil, pgx.ErrNoRows)
-	mockES.On("DeletePartFromIndex", int64(104)).Return(nil)
+	mockES.On("DeletePartFromIndex", mock.Anything, int64(104)).Return(nil)
 	mockRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(4)).Return(nil)
 	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
 
-	go func() {
-		time.Sleep(30 * time.Millisecond)
-		cancel()
-	}()
+	err := dispatcher.Start(ctx)
+	assert.NoError(t, err)
+
+	mockRepo.AssertExpectations(t)
+	mockES.AssertExpectations(t)
+}
+
+func TestDispatcher_ProcessEvent_PartNotFoundInDB_ESFailure_MarksFailed(t *testing.T) {
+	mockRepo := new(MockRepository)
+	mockES := new(MockESClient)
+
+	dispatcher := NewDispatcher(nil, mockRepo, mockES, nil)
+	dispatcher.pollInterval = 10 * time.Millisecond
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+
+	event := sqlc.OutboxEvent{
+		ID:            40,
+		AggregateType: "part",
+		AggregateID:   140,
+		EventType:     constants.EventPartUpdated,
+		Status:        "pending",
+	}
+
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
+	mockRepo.On("FindByID", mock.Anything, int64(140)).Return(nil, pgx.ErrNoRows)
+	mockES.On("DeletePartFromIndex", mock.Anything, int64(140)).Return(errors.New("es timeout"))
+	mockRepo.On("MarkOutboxEventFailed", mock.Anything, int64(40), mock.MatchedBy(func(errStr string) bool {
+		return assert.Contains(t, errStr, "failed to delete part 140 from Elasticsearch")
+	})).Return(nil)
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
@@ -348,7 +437,7 @@ func TestDispatcher_ProcessEvent_UnknownEventType(t *testing.T) {
 	dispatcher := NewDispatcher(nil, mockRepo, mockES, nil)
 	dispatcher.pollInterval = 10 * time.Millisecond
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
 
 	event := sqlc.OutboxEvent{
@@ -362,11 +451,6 @@ func TestDispatcher_ProcessEvent_UnknownEventType(t *testing.T) {
 	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
 	mockRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(5)).Return(nil)
 	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
-
-	go func() {
-		time.Sleep(30 * time.Millisecond)
-		cancel()
-	}()
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)

@@ -29,7 +29,16 @@ func (q *Queries) AddUserToReadBy(ctx context.Context, arg AddUserToReadByParams
 
 const CreateMessage = `-- name: CreateMessage :one
 INSERT INTO messages (conversation_id, sender_id, content, message_type, voice_url, created_at, read_by, attachments)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    $5,
+    $6,
+    $7,
+    $8
+)
 RETURNING id, conversation_id, sender_id, created_at, message_type, voice_url, content, read_by, attachments, search_vector
 `
 
@@ -92,7 +101,8 @@ func (q *Queries) DeleteMessagesByConversationID(ctx context.Context, conversati
 }
 
 const GetMessageByID = `-- name: GetMessageByID :one
-SELECT id, conversation_id, sender_id, created_at, message_type, voice_url, content, read_by, attachments, search_vector FROM messages
+SELECT id, conversation_id, sender_id, created_at, message_type, voice_url, content, read_by, attachments, search_vector
+FROM messages
 WHERE id = $1
 `
 
@@ -115,20 +125,40 @@ func (q *Queries) GetMessageByID(ctx context.Context, id int64) (Message, error)
 }
 
 const GetMessagesByConversationID = `-- name: GetMessagesByConversationID :many
-SELECT id, conversation_id, sender_id, created_at, message_type, voice_url, content, read_by, attachments, search_vector FROM messages
-WHERE conversation_id = $1
-ORDER BY created_at ASC
+WITH recent_messages AS (
+    SELECT id, conversation_id, sender_id, created_at, message_type, voice_url, content, read_by, attachments, search_vector
+    FROM messages
+    WHERE conversation_id = $1
+    ORDER BY id DESC
+    LIMIT 500
+)
+SELECT id, conversation_id, sender_id, created_at, message_type, voice_url, content, read_by, attachments, search_vector
+FROM recent_messages
+ORDER BY created_at ASC, id ASC
 `
 
-func (q *Queries) GetMessagesByConversationID(ctx context.Context, conversationID int64) ([]Message, error) {
+type GetMessagesByConversationIDRow struct {
+	ID             int64              `json:"id"`
+	ConversationID int64              `json:"conversation_id"`
+	SenderID       int64              `json:"sender_id"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	MessageType    string             `json:"message_type"`
+	VoiceUrl       string             `json:"voice_url"`
+	Content        string             `json:"content"`
+	ReadBy         []int64            `json:"read_by"`
+	Attachments    []string           `json:"attachments"`
+	SearchVector   interface{}        `json:"search_vector"`
+}
+
+func (q *Queries) GetMessagesByConversationID(ctx context.Context, conversationID int64) ([]GetMessagesByConversationIDRow, error) {
 	rows, err := q.db.Query(ctx, GetMessagesByConversationID, conversationID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Message{}
+	items := []GetMessagesByConversationIDRow{}
 	for rows.Next() {
-		var i Message
+		var i GetMessagesByConversationIDRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.ConversationID,
@@ -152,20 +182,21 @@ func (q *Queries) GetMessagesByConversationID(ctx context.Context, conversationI
 }
 
 const SearchMessagesAll = `-- name: SearchMessagesAll :many
-SELECT m.id, m.conversation_id, m.sender_id, m.created_at, m.message_type, m.voice_url, m.content, m.read_by, m.attachments, m.search_vector FROM messages m
-WHERE (m.search_vector @@ plainto_tsquery('russian', $3::text) OR m.content ILIKE '%' || $3::text || '%')
+SELECT m.id, m.conversation_id, m.sender_id, m.created_at, m.message_type, m.voice_url, m.content, m.read_by, m.attachments, m.search_vector
+FROM messages m
+WHERE (m.search_vector @@ plainto_tsquery('russian', $1::text) OR m.content ILIKE '%' || $1::text || '%')
 ORDER BY m.created_at DESC
-LIMIT $1 OFFSET $2
+LIMIT $3::integer OFFSET $2::integer
 `
 
 type SearchMessagesAllParams struct {
-	Limit  int32  `json:"limit"`
-	Offset int32  `json:"offset"`
-	Query  string `json:"query"`
+	Query     string `json:"query"`
+	OffsetVal int32  `json:"offset_val"`
+	LimitVal  int32  `json:"limit_val"`
 }
 
 func (q *Queries) SearchMessagesAll(ctx context.Context, arg SearchMessagesAllParams) ([]Message, error) {
-	rows, err := q.db.Query(ctx, SearchMessagesAll, arg.Limit, arg.Offset, arg.Query)
+	rows, err := q.db.Query(ctx, SearchMessagesAll, arg.Query, arg.OffsetVal, arg.LimitVal)
 	if err != nil {
 		return nil, err
 	}
@@ -196,27 +227,28 @@ func (q *Queries) SearchMessagesAll(ctx context.Context, arg SearchMessagesAllPa
 }
 
 const SearchMessagesWithUser = `-- name: SearchMessagesWithUser :many
-SELECT m.id, m.conversation_id, m.sender_id, m.created_at, m.message_type, m.voice_url, m.content, m.read_by, m.attachments, m.search_vector FROM messages m
+SELECT m.id, m.conversation_id, m.sender_id, m.created_at, m.message_type, m.voice_url, m.content, m.read_by, m.attachments, m.search_vector
+FROM messages m
 JOIN conversations c ON m.conversation_id = c.id
-WHERE c.participants @> ARRAY[$3::bigint]
-  AND (m.search_vector @@ plainto_tsquery('russian', $4::text) OR m.content ILIKE '%' || $4::text || '%')
+WHERE c.participants @> ARRAY[$1::bigint]
+  AND (m.search_vector @@ plainto_tsquery('russian', $2::text) OR m.content ILIKE '%' || $2::text || '%')
 ORDER BY m.created_at DESC
-LIMIT $1 OFFSET $2
+LIMIT $4::integer OFFSET $3::integer
 `
 
 type SearchMessagesWithUserParams struct {
-	Limit  int32  `json:"limit"`
-	Offset int32  `json:"offset"`
-	UserID int64  `json:"user_id"`
-	Query  string `json:"query"`
+	UserID    int64  `json:"user_id"`
+	Query     string `json:"query"`
+	OffsetVal int32  `json:"offset_val"`
+	LimitVal  int32  `json:"limit_val"`
 }
 
 func (q *Queries) SearchMessagesWithUser(ctx context.Context, arg SearchMessagesWithUserParams) ([]Message, error) {
 	rows, err := q.db.Query(ctx, SearchMessagesWithUser,
-		arg.Limit,
-		arg.Offset,
 		arg.UserID,
 		arg.Query,
+		arg.OffsetVal,
+		arg.LimitVal,
 	)
 	if err != nil {
 		return nil, err

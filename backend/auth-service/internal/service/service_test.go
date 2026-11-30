@@ -14,19 +14,6 @@ import (
 	"auth-service/internal/repository"
 )
 
-type mockUserEventPublisher struct {
-	called  bool
-	userID  int64
-	newName string
-}
-
-func (m *mockUserEventPublisher) PublishUserRenamed(ctx context.Context, userID int64, newName string) error {
-	m.called = true
-	m.userID = userID
-	m.newName = newName
-	return nil
-}
-
 type ServiceTestSuite struct {
 	suite.Suite
 	mockUserRepo     *repository.MockUserRepository
@@ -65,9 +52,9 @@ func (suite *ServiceTestSuite) TestAuthenticateUser_Success() {
 		Password: hashed,
 	}
 
-	suite.mockUserRepo.On("FindByEmailOrName", "test@example.com").Return(user, nil)
+	suite.mockUserRepo.On("FindByEmailOrName", mock.Anything, "test@example.com").Return(user, nil)
 
-	result, err := suite.service.AuthenticateUser("test@example.com", password)
+	result, err := suite.service.AuthenticateUser(context.Background(), "test@example.com", password)
 	assert.NoError(suite.T(), err)
 	assert.NotNil(suite.T(), result)
 	assert.Equal(suite.T(), int64(1), result.ID)
@@ -83,10 +70,11 @@ func (suite *ServiceTestSuite) TestAuthenticateUser_WrongPassword() {
 		Password: hashed,
 	}
 
-	suite.mockUserRepo.On("FindByEmailOrName", "test@example.com").Return(user, nil)
+	suite.mockUserRepo.On("FindByEmailOrName", mock.Anything, "test@example.com").Return(user, nil)
 
-	_, err := suite.service.AuthenticateUser("test@example.com", "wrong_password")
+	_, err := suite.service.AuthenticateUser(context.Background(), "test@example.com", "wrong_password")
 	assert.Error(suite.T(), err)
+	assert.ErrorIs(suite.T(), err, domain.ErrUnauthorized)
 	assert.Contains(suite.T(), err.Error(), "неверные учетные данные")
 }
 
@@ -98,25 +86,27 @@ func (suite *ServiceTestSuite) TestAuthenticateUser_NonLocal() {
 		Password: "",
 	}
 
-	suite.mockUserRepo.On("FindByEmailOrName", "test@gmail.com").Return(user, nil)
+	suite.mockUserRepo.On("FindByEmailOrName", mock.Anything, "test@gmail.com").Return(user, nil)
 
-	_, err := suite.service.AuthenticateUser("test@gmail.com", "anything")
+	_, err := suite.service.AuthenticateUser(context.Background(), "test@gmail.com", "anything")
 	assert.Error(suite.T(), err)
+	assert.ErrorIs(suite.T(), err, domain.ErrUnauthorized)
 	assert.Contains(suite.T(), err.Error(), "неверные учетные данные")
 }
 
 func (suite *ServiceTestSuite) TestAuthenticateUser_NotFound() {
-	suite.mockUserRepo.On("FindByEmailOrName", "nonexistent@example.com").Return(nil, assert.AnError)
+	suite.mockUserRepo.On("FindByEmailOrName", mock.Anything, "nonexistent@example.com").Return(nil, assert.AnError)
 
-	_, err := suite.service.AuthenticateUser("nonexistent@example.com", "password")
+	_, err := suite.service.AuthenticateUser(context.Background(), "nonexistent@example.com", "password")
 	assert.Error(suite.T(), err)
+	assert.ErrorIs(suite.T(), err, domain.ErrUnauthorized)
 	assert.Contains(suite.T(), err.Error(), "неверные учетные данные")
 }
 
 // ─── CreateUserFromGoogle ───────────────────────────────────────────────────
 
 func (suite *ServiceTestSuite) TestCreateUserFromGoogle_NewUser() {
-	suite.mockUserRepo.On("FindByEmailOrName", "new@gmail.com").Return(nil, assert.AnError)
+	suite.mockUserRepo.On("FindByEmailOrName", mock.Anything, "new@gmail.com").Return(nil, assert.AnError)
 
 	expected := &domain.User{
 		ID:       2,
@@ -126,19 +116,19 @@ func (suite *ServiceTestSuite) TestCreateUserFromGoogle_NewUser() {
 		Role:     "operator",
 	}
 
-	call := suite.mockUserRepo.On("Create", mock.MatchedBy(func(u *domain.User) bool {
+	call := suite.mockUserRepo.On("Create", mock.Anything, mock.MatchedBy(func(u *domain.User) bool {
 		return u.Email == "new@gmail.com" && u.Provider == "google" && u.Role == "operator"
 	})).Return(expected, nil).Run(func(args mock.Arguments) {
-		user := args.Get(0).(*domain.User)
+		user := args.Get(1).(*domain.User)
 		user.ID = 2
 	})
 
-	result, err := suite.service.CreateUserFromGoogle("new@gmail.com", "New User")
+	result, err := suite.service.CreateUserFromGoogle(context.Background(), "new@gmail.com", "New User")
 	assert.NoError(suite.T(), err)
 	assert.NotNil(suite.T(), result)
 	assert.Equal(suite.T(), int64(2), result.ID)
 	assert.Equal(suite.T(), "google", result.Provider)
-	suite.mockUserRepo.AssertCalled(suite.T(), "Create", mock.AnythingOfType("*domain.User"))
+	suite.mockUserRepo.AssertCalled(suite.T(), "Create", mock.Anything, mock.AnythingOfType("*domain.User"))
 	_ = call
 }
 
@@ -151,20 +141,20 @@ func (suite *ServiceTestSuite) TestCreateUserFromGoogle_Existing() {
 		Role:     "operator",
 	}
 
-	suite.mockUserRepo.On("FindByEmailOrName", "existing@gmail.com").Return(existing, nil)
+	suite.mockUserRepo.On("FindByEmailOrName", mock.Anything, "existing@gmail.com").Return(existing, nil)
 
-	result, err := suite.service.CreateUserFromGoogle("existing@gmail.com", "Existing")
+	result, err := suite.service.CreateUserFromGoogle(context.Background(), "existing@gmail.com", "Existing")
 	assert.NoError(suite.T(), err)
 	assert.NotNil(suite.T(), result)
 	assert.Equal(suite.T(), int64(1), result.ID)
-	suite.mockUserRepo.AssertNotCalled(suite.T(), "Create", mock.Anything)
+	suite.mockUserRepo.AssertNotCalled(suite.T(), "Create", mock.Anything, mock.Anything)
 }
 
 // ─── CreateUser ─────────────────────────────────────────────────────────────
 
 func (suite *ServiceTestSuite) TestCreateUser_Success() {
-	suite.mockUserRepo.On("ExistsByUsername", "new").Return(false, nil)
-	suite.mockUserRepo.On("ExistsByEmailOrName", "new@example.com", "").Return(false, nil)
+	suite.mockUserRepo.On("ExistsByUsername", mock.Anything, "new").Return(false, nil)
+	suite.mockUserRepo.On("ExistsByEmailOrName", mock.Anything, "new@example.com", "").Return(false, nil)
 
 	expected := &domain.User{
 		ID:       3,
@@ -176,21 +166,21 @@ func (suite *ServiceTestSuite) TestCreateUser_Success() {
 		Password: "",
 	}
 
-	suite.mockUserRepo.On("Create", mock.MatchedBy(func(u *domain.User) bool {
+	suite.mockUserRepo.On("Create", mock.Anything, mock.MatchedBy(func(u *domain.User) bool {
 		return u.Email == "new@example.com" && u.Username == "new" && u.Provider == "local"
 	})).Return(expected, nil).Run(func(args mock.Arguments) {
-		user := args.Get(0).(*domain.User)
+		user := args.Get(1).(*domain.User)
 		user.ID = 3
 	})
 
-	req := domain.CreateUserRequest{
+	req := domain.CreateUserInput{
 		Email:    "new@example.com",
 		Name:     "New User",
 		Password: "password123",
 		Role:     "operator",
 	}
 
-	result, err := suite.service.CreateUser(req)
+	result, err := suite.service.CreateUser(context.Background(), req)
 	assert.NoError(suite.T(), err)
 	assert.NotNil(suite.T(), result)
 	assert.Equal(suite.T(), int64(3), result.ID)
@@ -199,17 +189,18 @@ func (suite *ServiceTestSuite) TestCreateUser_Success() {
 }
 
 func (suite *ServiceTestSuite) TestCreateUser_Duplicate() {
-	suite.mockUserRepo.On("ExistsByUsername", "exists").Return(true, nil)
+	suite.mockUserRepo.On("ExistsByUsername", mock.Anything, "exists").Return(true, nil)
 
-	req := domain.CreateUserRequest{
+	req := domain.CreateUserInput{
 		Email:    "exists@example.com",
 		Name:     "Exists",
 		Password: "password",
 		Role:     "operator",
 	}
 
-	result, err := suite.service.CreateUser(req)
+	result, err := suite.service.CreateUser(context.Background(), req)
 	assert.Error(suite.T(), err)
+	assert.ErrorIs(suite.T(), err, domain.ErrConflict)
 	assert.Nil(suite.T(), result)
 	assert.Contains(suite.T(), err.Error(), "уже существует")
 }
@@ -221,76 +212,73 @@ func (suite *ServiceTestSuite) TestUpdateUser_Success() {
 
 	updated := &domain.User{ID: 1, Email: "new@example.com", Name: "New Name", Role: "admin"}
 
-	suite.mockUserRepo.On("FindByID", int64(1)).Return(existing, nil)
-	suite.mockUserRepo.On("ExistsByEmailOrName", "new@example.com", "").Return(false, nil)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(1)).Return(existing, nil)
+	suite.mockUserRepo.On("ExistsByEmailOrName", mock.Anything, "new@example.com", "").Return(false, nil)
 
 	updateParams := domain.UpdateUserParams{
 		Name:  "New Name",
 		Email: "new@example.com",
 		Role:  "admin",
 	}
-	suite.mockUserRepo.On("Update", int64(1), updateParams).Return(updated, nil)
+	suite.mockUserRepo.On("Update", mock.Anything, int64(1), updateParams).Return(updated, nil)
 
-	req := domain.UpdateUserRequest{
+	req := domain.UpdateUserInput{
 		Name:  "New Name",
 		Email: "new@example.com",
 		Role:  "admin",
 	}
 
-	result, err := suite.service.UpdateUser(1, req)
+	result, err := suite.service.UpdateUser(context.Background(), 1, req)
 	assert.NoError(suite.T(), err)
 	assert.NotNil(suite.T(), result)
 	assert.Equal(suite.T(), "New Name", result.Name)
 	assert.Equal(suite.T(), "", result.Password)
 }
 
-func (suite *ServiceTestSuite) TestUpdateUser_PublishesRenamedEvent() {
+func (suite *ServiceTestSuite) TestUpdateUser_DelegatesRenamedOutboxToRepo() {
 	existing := &domain.User{ID: 5, Email: "seller@example.com", Name: "Old Seller", Role: "operator"}
 	updated := &domain.User{ID: 5, Email: "seller@example.com", Name: "Renamed Seller", Role: "operator"}
 
-	suite.mockUserRepo.On("FindByID", int64(5)).Return(existing, nil)
-	suite.mockUserRepo.On("Update", int64(5), domain.UpdateUserParams{Name: "Renamed Seller"}).Return(updated, nil)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(5)).Return(existing, nil)
+	suite.mockUserRepo.On("Update", mock.Anything, int64(5), domain.UpdateUserParams{Name: "Renamed Seller"}).Return(updated, nil)
 
-	mockPub := &mockUserEventPublisher{}
-	svc := NewAuthService(suite.mockUserRepo, suite.mockActivityRepo, nil, nil, nil, mockPub)
-
-	result, err := svc.UpdateUser(5, domain.UpdateUserRequest{Name: "Renamed Seller"})
+	result, err := suite.service.UpdateUser(context.Background(), 5, domain.UpdateUserInput{Name: "Renamed Seller"})
 	assert.NoError(suite.T(), err)
 	assert.Equal(suite.T(), "Renamed Seller", result.Name)
-	assert.True(suite.T(), mockPub.called)
-	assert.Equal(suite.T(), int64(5), mockPub.userID)
-	assert.Equal(suite.T(), "Renamed Seller", mockPub.newName)
 }
 
 func (suite *ServiceTestSuite) TestUpdateUser_NotFound() {
-	suite.mockUserRepo.On("FindByID", int64(999)).Return(nil, assert.AnError)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(999)).Return(nil, assert.AnError)
 
-	req := domain.UpdateUserRequest{Name: "Test"}
-	result, err := suite.service.UpdateUser(999, req)
+	req := domain.UpdateUserInput{Name: "Test"}
+	result, err := suite.service.UpdateUser(context.Background(), 999, req)
 	assert.Error(suite.T(), err)
+	assert.ErrorIs(suite.T(), err, domain.ErrNotFound)
 	assert.Nil(suite.T(), result)
 	assert.Contains(suite.T(), err.Error(), "не найден")
 }
 
 func (suite *ServiceTestSuite) TestUpdateUser_DuplicateEmail() {
 	existing := &domain.User{ID: 1, Email: "old@example.com", Name: "Old"}
-	suite.mockUserRepo.On("FindByID", int64(1)).Return(existing, nil)
-	suite.mockUserRepo.On("ExistsByEmailOrName", "taken@example.com", "").Return(true, nil)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(1)).Return(existing, nil)
+	suite.mockUserRepo.On("ExistsByEmailOrName", mock.Anything, "taken@example.com", "").Return(true, nil)
 
-	req := domain.UpdateUserRequest{Email: "taken@example.com"}
-	result, err := suite.service.UpdateUser(1, req)
+	req := domain.UpdateUserInput{Email: "taken@example.com"}
+	result, err := suite.service.UpdateUser(context.Background(), 1, req)
 	assert.Error(suite.T(), err)
+	assert.ErrorIs(suite.T(), err, domain.ErrConflict)
 	assert.Nil(suite.T(), result)
 	assert.Contains(suite.T(), err.Error(), "уже существует")
 }
 
 func (suite *ServiceTestSuite) TestUpdateUser_NoFields() {
 	existing := &domain.User{ID: 1, Email: "test@example.com"}
-	suite.mockUserRepo.On("FindByID", int64(1)).Return(existing, nil)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(1)).Return(existing, nil)
 
-	req := domain.UpdateUserRequest{}
-	result, err := suite.service.UpdateUser(1, req)
+	req := domain.UpdateUserInput{}
+	result, err := suite.service.UpdateUser(context.Background(), 1, req)
 	assert.Error(suite.T(), err)
+	assert.ErrorIs(suite.T(), err, domain.ErrValidation)
 	assert.Nil(suite.T(), result)
 	assert.Contains(suite.T(), err.Error(), "нет полей для обновления")
 }
@@ -299,18 +287,19 @@ func (suite *ServiceTestSuite) TestUpdateUser_NoFields() {
 
 func (suite *ServiceTestSuite) TestDeleteUser_Success() {
 	existing := &domain.User{ID: 1, Email: "test@example.com"}
-	suite.mockUserRepo.On("FindByID", int64(1)).Return(existing, nil)
-	suite.mockUserRepo.On("Delete", int64(1)).Return(nil)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(1)).Return(existing, nil)
+	suite.mockUserRepo.On("Delete", mock.Anything, int64(1)).Return(nil)
 
-	err := suite.service.DeleteUser(1)
+	err := suite.service.DeleteUser(context.Background(), 1)
 	assert.NoError(suite.T(), err)
 }
 
 func (suite *ServiceTestSuite) TestDeleteUser_NotFound() {
-	suite.mockUserRepo.On("FindByID", int64(999)).Return(nil, assert.AnError)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(999)).Return(nil, assert.AnError)
 
-	err := suite.service.DeleteUser(999)
+	err := suite.service.DeleteUser(context.Background(), 999)
 	assert.Error(suite.T(), err)
+	assert.ErrorIs(suite.T(), err, domain.ErrNotFound)
 	assert.Contains(suite.T(), err.Error(), "не найден")
 }
 
@@ -321,9 +310,9 @@ func (suite *ServiceTestSuite) TestGetUsers() {
 		{ID: 1, Email: "user1@example.com", Name: "User 1", Password: "secret1"},
 		{ID: 2, Email: "user2@example.com", Name: "User 2", Password: "secret2"},
 	}
-	suite.mockUserRepo.On("FindAll").Return(users, nil)
+	suite.mockUserRepo.On("FindAll", mock.Anything).Return(users, nil)
 
-	result, err := suite.service.GetUsers()
+	result, err := suite.service.GetUsers(context.Background())
 	assert.NoError(suite.T(), err)
 	assert.Len(suite.T(), result, 2)
 	assert.Equal(suite.T(), "", result[0].Password)
@@ -331,9 +320,9 @@ func (suite *ServiceTestSuite) TestGetUsers() {
 }
 
 func (suite *ServiceTestSuite) TestGetUsers_Empty() {
-	suite.mockUserRepo.On("FindAll").Return([]domain.User{}, nil)
+	suite.mockUserRepo.On("FindAll", mock.Anything).Return([]domain.User{}, nil)
 
-	result, err := suite.service.GetUsers()
+	result, err := suite.service.GetUsers(context.Background())
 	assert.NoError(suite.T(), err)
 	assert.Empty(suite.T(), result)
 }
@@ -342,28 +331,29 @@ func (suite *ServiceTestSuite) TestGetUsers_Empty() {
 
 func (suite *ServiceTestSuite) TestGetCurrentUser_Success() {
 	user := &domain.User{ID: 1, Email: "test@example.com", Password: "secret"}
-	suite.mockUserRepo.On("FindByID", int64(1)).Return(user, nil)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(1)).Return(user, nil)
 
-	result, err := suite.service.GetCurrentUser(1)
+	result, err := suite.service.GetCurrentUser(context.Background(), 1)
 	assert.NoError(suite.T(), err)
 	assert.NotNil(suite.T(), result)
 	assert.Equal(suite.T(), "", result.Password)
 }
 
 func (suite *ServiceTestSuite) TestGetCurrentUser_NotFound() {
-	suite.mockUserRepo.On("FindByID", int64(999)).Return(nil, assert.AnError)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(999)).Return(nil, assert.AnError)
 
-	result, err := suite.service.GetCurrentUser(999)
+	result, err := suite.service.GetCurrentUser(context.Background(), 999)
 	assert.Error(suite.T(), err)
+	assert.ErrorIs(suite.T(), err, domain.ErrNotFound)
 	assert.Nil(suite.T(), result)
 }
 
 // ─── GetTotalUsersCount ─────────────────────────────────────────────────────
 
 func (suite *ServiceTestSuite) TestGetTotalUsersCount() {
-	suite.mockUserRepo.On("CountAll").Return(10, nil)
+	suite.mockUserRepo.On("CountAll", mock.Anything).Return(10, nil)
 
-	count, err := suite.service.GetTotalUsersCount()
+	count, err := suite.service.GetTotalUsersCount(context.Background())
 	assert.NoError(suite.T(), err)
 	assert.Equal(suite.T(), 10, count)
 }
@@ -373,11 +363,11 @@ func (suite *ServiceTestSuite) TestGetTotalUsersCount() {
 func (suite *ServiceTestSuite) TestLogUserActivity() {
 	user := &domain.User{ID: 1, Name: "Test", Email: "test@example.com"}
 
-	suite.mockActivityRepo.On("Create", mock.MatchedBy(func(log *domain.UserActivityLog) bool {
+	suite.mockActivityRepo.On("Create", mock.Anything, mock.MatchedBy(func(log *domain.UserActivityLog) bool {
 		return log.UserID == 1 && log.Action == "login" && log.ResourceType == "user"
 	})).Return(&domain.UserActivityLog{ID: 1, UserID: 1, Action: "login"}, nil)
 
-	err := suite.service.LogUserActivity(user, "login", "user", nil, "details", "127.0.0.1", "Mozilla")
+	err := suite.service.LogUserActivity(context.Background(), user, "login", "user", nil, "details", "127.0.0.1", "Mozilla")
 	assert.NoError(suite.T(), err)
 }
 
@@ -385,11 +375,11 @@ func (suite *ServiceTestSuite) TestLogUserActivity_WithResourceID() {
 	user := &domain.User{ID: 2, Name: "Admin", Email: "admin@example.com"}
 	resourceID := int64(42)
 
-	suite.mockActivityRepo.On("Create", mock.MatchedBy(func(log *domain.UserActivityLog) bool {
+	suite.mockActivityRepo.On("Create", mock.Anything, mock.MatchedBy(func(log *domain.UserActivityLog) bool {
 		return log.ResourceID != nil && *log.ResourceID == 42
 	})).Return(&domain.UserActivityLog{ID: 2, UserID: 2, Action: "update_part"}, nil)
 
-	err := suite.service.LogUserActivity(user, "update_part", "part", &resourceID, "Updated", "10.0.0.1", "curl")
+	err := suite.service.LogUserActivity(context.Background(), user, "update_part", "part", &resourceID, "Updated", "10.0.0.1", "curl")
 	assert.NoError(suite.T(), err)
 }
 
@@ -404,22 +394,72 @@ func (suite *ServiceTestSuite) TestGetUserActivityLogs() {
 		Limit:  50,
 	}
 
+	repoFilters := domain.ActivityLogFilters{
+		UserID: &userID,
+		Action: "login",
+		Limit:  51,
+	}
+
 	expected := []domain.UserActivityLog{
 		{ID: 1, UserID: 1, Action: "login", CreatedAt: now},
 	}
 
-	suite.mockActivityRepo.On("FindWithFilters", filters).Return(expected, nil)
+	suite.mockActivityRepo.On("FindWithFilters", mock.Anything, repoFilters).Return(expected, nil)
 
-	result, err := suite.service.GetUserActivityLogs(filters)
+	result, err := suite.service.GetUserActivityLogs(context.Background(), filters)
 	assert.NoError(suite.T(), err)
-	assert.Len(suite.T(), result, 1)
-	assert.Equal(suite.T(), "login", result[0].Action)
+	assert.Len(suite.T(), result.Logs, 1)
+	assert.False(suite.T(), result.HasMore)
+	assert.Empty(suite.T(), result.NextCursor)
+	assert.Equal(suite.T(), "login", result.Logs[0].Action)
+}
+
+func (suite *ServiceTestSuite) TestGetUserActivityLogs_CursorPaginationAndInvalidCursor() {
+	now := time.Now().UTC()
+	filters := domain.ActivityLogFilters{Limit: 1}
+	repoFilters := domain.ActivityLogFilters{Limit: 2}
+
+	suite.mockActivityRepo.On("FindWithFilters", mock.Anything, repoFilters).Return([]domain.UserActivityLog{
+		{ID: 20, Action: "login", CreatedAt: now},
+		{ID: 19, Action: "logout", CreatedAt: now.Add(-time.Minute)},
+	}, nil).Once()
+
+	page, err := suite.service.GetUserActivityLogs(context.Background(), filters)
+	assert.NoError(suite.T(), err)
+	assert.True(suite.T(), page.HasMore)
+	assert.NotEmpty(suite.T(), page.NextCursor)
+	assert.Len(suite.T(), page.Logs, 1)
+	assert.Equal(suite.T(), int64(20), page.Logs[0].ID)
+
+	// Second page with valid nextCursor
+	suite.mockActivityRepo.On("FindWithFilters", mock.Anything, mock.MatchedBy(func(f domain.ActivityLogFilters) bool {
+		return f.CursorID == 20 && f.CursorCreatedAt != nil && f.Limit == 2
+	})).Return([]domain.UserActivityLog{
+		{ID: 19, Action: "logout", CreatedAt: now.Add(-time.Minute)},
+	}, nil).Once()
+
+	nextPage, err := suite.service.GetUserActivityLogs(context.Background(), domain.ActivityLogFilters{
+		Limit:  1,
+		Cursor: page.NextCursor,
+	})
+	assert.NoError(suite.T(), err)
+	assert.False(suite.T(), nextPage.HasMore)
+	assert.Empty(suite.T(), nextPage.NextCursor)
+	assert.Len(suite.T(), nextPage.Logs, 1)
+	assert.Equal(suite.T(), int64(19), nextPage.Logs[0].ID)
+
+	// Invalid cursor fails validation
+	_, err = suite.service.GetUserActivityLogs(context.Background(), domain.ActivityLogFilters{
+		Limit:  10,
+		Cursor: "not-a-valid-cursor",
+	})
+	assert.ErrorIs(suite.T(), err, domain.ErrValidation)
 }
 
 // ─── Logout ─────────────────────────────────────────────────────────────────
 
 func (suite *ServiceTestSuite) TestLogout() {
-	err := suite.service.Logout(1)
+	err := suite.service.Logout(context.Background(), 1)
 	assert.NoError(suite.T(), err)
 }
 
@@ -431,8 +471,8 @@ func (suite *ServiceTestSuite) TestUpdateProfile_Success() {
 		Username: "olduser",
 		Name:     "Old Name",
 	}
-	suite.mockUserRepo.On("FindByID", int64(10)).Return(existingUser, nil)
-	suite.mockUserRepo.On("ExistsByUsername", "newuser").Return(false, nil)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(10)).Return(existingUser, nil)
+	suite.mockUserRepo.On("ExistsByUsername", mock.Anything, "newuser").Return(false, nil)
 
 	updatedUser := &domain.User{
 		ID:       10,
@@ -440,14 +480,14 @@ func (suite *ServiceTestSuite) TestUpdateProfile_Success() {
 		Name:     "New Name",
 		INN:      "1234567890",
 	}
-	suite.mockUserRepo.On("UpdateProfile", int64(10), "New Name", "newuser", "1234567890").Return(updatedUser, nil)
+	suite.mockUserRepo.On("UpdateProfile", mock.Anything, int64(10), "New Name", "newuser", "1234567890").Return(updatedUser, nil)
 
-	req := domain.UpdateProfileRequest{
+	req := domain.UpdateProfileInput{
 		Name:     "New Name",
 		Username: "newuser",
 		INN:      "1234567890",
 	}
-	res, err := suite.service.UpdateProfile(10, req)
+	res, err := suite.service.UpdateProfile(context.Background(), 10, req)
 	assert.NoError(suite.T(), err)
 	assert.Equal(suite.T(), "New Name", res.Name)
 	assert.Equal(suite.T(), "newuser", res.Username)
@@ -460,11 +500,11 @@ func (suite *ServiceTestSuite) TestChangePassword_Success() {
 		Provider: "local",
 		Password: hashed,
 	}
-	suite.mockUserRepo.On("FindByID", int64(10)).Return(user, nil)
-	suite.mockUserRepo.On("UpdatePassword", int64(10), mock.AnythingOfType("string")).Return(nil)
-	suite.mockActivityRepo.On("Create", mock.Anything).Return(&domain.UserActivityLog{ID: 1}, nil)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(10)).Return(user, nil)
+	suite.mockUserRepo.On("UpdatePassword", mock.Anything, int64(10), mock.AnythingOfType("string")).Return(nil)
+	suite.mockActivityRepo.On("Create", mock.Anything, mock.Anything).Return(&domain.UserActivityLog{ID: 1}, nil)
 
-	err := suite.service.ChangePassword(10, "current_password123", "new_secure_password123")
+	err := suite.service.ChangePassword(context.Background(), 10, "current_password123", "new_secure_password123")
 	assert.NoError(suite.T(), err)
 }
 
@@ -475,10 +515,11 @@ func (suite *ServiceTestSuite) TestChangePassword_WrongOldPassword() {
 		Provider: "local",
 		Password: hashed,
 	}
-	suite.mockUserRepo.On("FindByID", int64(10)).Return(user, nil)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(10)).Return(user, nil)
 
-	err := suite.service.ChangePassword(10, "wrong_password", "new_secure_password123")
+	err := suite.service.ChangePassword(context.Background(), 10, "wrong_password", "new_secure_password123")
 	assert.Error(suite.T(), err)
+	assert.ErrorIs(suite.T(), err, domain.ErrValidation)
 	assert.Contains(suite.T(), err.Error(), "неверный текущий пароль")
 }
 
@@ -487,10 +528,11 @@ func (suite *ServiceTestSuite) TestChangePassword_GoogleProviderBlocked() {
 		ID:       10,
 		Provider: "google",
 	}
-	suite.mockUserRepo.On("FindByID", int64(10)).Return(user, nil)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(10)).Return(user, nil)
 
-	err := suite.service.ChangePassword(10, "anything", "new_secure_password123")
+	err := suite.service.ChangePassword(context.Background(), 10, "anything", "new_secure_password123")
 	assert.Error(suite.T(), err)
+	assert.ErrorIs(suite.T(), err, domain.ErrValidation)
 	assert.Contains(suite.T(), err.Error(), "смена пароля недоступна для учетных записей через google")
 }
 
@@ -498,11 +540,11 @@ func (suite *ServiceTestSuite) TestUpdateAvatar() {
 	user := &domain.User{
 		ID: 10,
 	}
-	suite.mockUserRepo.On("FindByID", int64(10)).Return(user, nil)
-	suite.mockUserRepo.On("UpdateAvatar", int64(10), "/auth/avatars/avatar_10.jpg").Return(&domain.User{ID: 10, AvatarURL: "/auth/avatars/avatar_10.jpg"}, nil)
-	suite.mockActivityRepo.On("Create", mock.Anything).Return(&domain.UserActivityLog{ID: 2}, nil)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(10)).Return(user, nil)
+	suite.mockUserRepo.On("UpdateAvatar", mock.Anything, int64(10), "/auth/avatars/avatar_10.jpg").Return(&domain.User{ID: 10, AvatarURL: "/auth/avatars/avatar_10.jpg"}, nil)
+	suite.mockActivityRepo.On("Create", mock.Anything, mock.Anything).Return(&domain.UserActivityLog{ID: 2}, nil)
 
-	res, err := suite.service.UpdateAvatar(10, "/auth/avatars/avatar_10.jpg")
+	res, err := suite.service.UpdateAvatar(context.Background(), 10, "/auth/avatars/avatar_10.jpg")
 	assert.NoError(suite.T(), err)
 	assert.Equal(suite.T(), "/auth/avatars/avatar_10.jpg", res.AvatarURL)
 }
@@ -512,11 +554,11 @@ func (suite *ServiceTestSuite) TestDeleteAvatar() {
 		ID:        10,
 		AvatarURL: "/auth/avatars/avatar_10.jpg",
 	}
-	suite.mockUserRepo.On("FindByID", int64(10)).Return(user, nil)
-	suite.mockUserRepo.On("UpdateAvatar", int64(10), "").Return(&domain.User{ID: 10, AvatarURL: ""}, nil)
-	suite.mockActivityRepo.On("Create", mock.Anything).Return(&domain.UserActivityLog{ID: 3}, nil)
+	suite.mockUserRepo.On("FindByID", mock.Anything, int64(10)).Return(user, nil)
+	suite.mockUserRepo.On("UpdateAvatar", mock.Anything, int64(10), "").Return(&domain.User{ID: 10, AvatarURL: ""}, nil)
+	suite.mockActivityRepo.On("Create", mock.Anything, mock.Anything).Return(&domain.UserActivityLog{ID: 3}, nil)
 
-	res, err := suite.service.DeleteAvatar(10)
+	res, err := suite.service.DeleteAvatar(context.Background(), 10)
 	assert.NoError(suite.T(), err)
 	assert.Equal(suite.T(), "", res.AvatarURL)
 }

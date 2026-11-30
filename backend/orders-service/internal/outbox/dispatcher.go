@@ -3,11 +3,13 @@ package outbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
@@ -18,6 +20,8 @@ import (
 	"orders-service/internal/domain"
 	"orders-service/internal/repository"
 )
+
+const defaultOutboxPollInterval = 500 * time.Millisecond
 
 // Dispatcher отвечает за надежную асинхронную обработку событий transactional outbox
 // в orders-service на базе универсального движка pkg/outbox.Dispatcher.
@@ -33,11 +37,18 @@ type Dispatcher struct {
 }
 
 type outboxStorageAdapter struct {
-	repo repository.OrderRepository
+	store repository.OutboxStore
+}
+
+func (s *outboxStorageAdapter) WithTx(tx pgx.Tx) outbox.Storage {
+	if txProvider, ok := s.store.(repository.OutboxTxProvider); ok {
+		return &outboxStorageAdapter{store: txProvider.WithOutboxTx(tx)}
+	}
+	return s
 }
 
 func (s *outboxStorageAdapter) FetchPendingOutboxEvents(ctx context.Context, limit int32) ([]outbox.Event, error) {
-	events, err := s.repo.FetchPendingOutboxEvents(ctx, limit)
+	events, err := s.store.FetchPendingOutboxEvents(ctx, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -56,15 +67,15 @@ func (s *outboxStorageAdapter) FetchPendingOutboxEvents(ctx context.Context, lim
 }
 
 func (s *outboxStorageAdapter) MarkOutboxEventProcessed(ctx context.Context, id int64) error {
-	return s.repo.MarkOutboxEventProcessed(ctx, id)
+	return s.store.MarkOutboxEventProcessed(ctx, id)
 }
 
 func (s *outboxStorageAdapter) MarkOutboxEventFailed(ctx context.Context, id int64, lastErr string) error {
-	return s.repo.MarkOutboxEventFailed(ctx, id, lastErr)
+	return s.store.MarkOutboxEventFailed(ctx, id, lastErr)
 }
 
 func (s *outboxStorageAdapter) CleanupProcessedOutboxEvents(ctx context.Context) error {
-	return s.repo.CleanupProcessedOutboxEvents(ctx)
+	return s.store.CleanupProcessedOutboxEvents(ctx)
 }
 
 // NewDispatcher создает новый экземпляр диспетчера Outbox для orders-service
@@ -81,14 +92,14 @@ func NewDispatcher(
 		partRepo:     partRepo,
 		redisClient:  redisClient,
 		cache:        cache,
-		pollInterval: 10 * time.Millisecond,
+		pollInterval: defaultOutboxPollInterval,
 		batchSize:    50,
 	}
 }
 
 // Start запускает цикл диспетчера через универсальный pkg/outbox
 func (d *Dispatcher) Start(ctx context.Context) error {
-	storage := &outboxStorageAdapter{repo: d.orderRepo}
+	storage := &outboxStorageAdapter{store: d.orderRepo}
 	opts := outbox.Options{
 		Name:         "Orders",
 		Channel:      constants.OutboxChannelOrders,
@@ -104,13 +115,19 @@ func (d *Dispatcher) Start(ctx context.Context) error {
 // processEvent диспетчеризирует обработку отдельного события
 func (d *Dispatcher) processEvent(ctx context.Context, event outbox.Event) error {
 	switch event.EventType {
-	case "order_created":
+	case constants.EventOrderCreated:
 		return d.handleOrderCreated(ctx, event)
-	case "order_deleted":
+	case constants.EventOrderDeleted:
 		return d.handleOrderDeleted(ctx, event)
-	case "order_completed":
+	case constants.EventOrderCompleted:
 		return d.handleOrderCompleted(ctx, event)
-	case "user_action":
+	case constants.EventOrderItemAdded:
+		return d.handleOrderItemAdded(ctx, event)
+	case constants.EventOrderItemUpdated:
+		return d.handleOrderItemUpdated(ctx, event)
+	case constants.EventOrderItemDeleted:
+		return d.handleOrderItemDeleted(ctx, event)
+	case constants.EventUserAction:
 		return d.handleUserAction(ctx, event)
 	default:
 		slog.WarnContext(ctx, "Orders Outbox: unknown event type, skipping",
@@ -125,10 +142,13 @@ func (d *Dispatcher) handleOrderCreated(ctx context.Context, event outbox.Event)
 	orderID := event.AggregateID
 	order, err := d.orderRepo.FindWithItemsByID(ctx, orderID)
 	if err != nil {
-		slog.WarnContext(ctx, "Order not found during outbox creation processing",
-			logger.Err(err),
-			slog.Int64("order_id", orderID))
-		return nil
+		if errors.Is(err, pgx.ErrNoRows) {
+			slog.WarnContext(ctx, "Order not found during outbox creation processing",
+				logger.Err(err),
+				slog.Int64("order_id", orderID))
+			return nil
+		}
+		return fmt.Errorf("failed to fetch order %d for outbox creation: %w", orderID, err)
 	}
 
 	return d.deductOrderItems(ctx, orderID, order.Items)
@@ -167,15 +187,108 @@ func (d *Dispatcher) handleOrderDeleted(ctx context.Context, event outbox.Event)
 	return nil
 }
 
+func (d *Dispatcher) handleOrderItemAdded(ctx context.Context, event outbox.Event) error {
+	if d.partRepo == nil {
+		return nil
+	}
+
+	var payload struct {
+		OrderID     int64  `json:"order_id"`
+		PartID      int64  `json:"part_id"`
+		Quantity    int    `json:"quantity"`
+		OperationID string `json:"operation_id"`
+	}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		slog.WarnContext(ctx, "Failed to unmarshal order_item_added payload", logger.Err(err), slog.Int64("event_id", event.ID))
+		return nil
+	}
+	if payload.PartID <= 0 || payload.Quantity <= 0 {
+		return nil
+	}
+	opID := payload.OperationID
+	if opID == "" {
+		opID = fmt.Sprintf("order-%d-add-part-%d-event-%d", payload.OrderID, payload.PartID, event.ID)
+	}
+	if err := d.partRepo.DecreaseQuantity(ctx, payload.PartID, payload.Quantity, opID); err != nil {
+		return fmt.Errorf("failed to decrease part %d quantity on order_item_added: %w", payload.PartID, err)
+	}
+	return nil
+}
+
+func (d *Dispatcher) handleOrderItemUpdated(ctx context.Context, event outbox.Event) error {
+	if d.partRepo == nil {
+		return nil
+	}
+
+	var payload struct {
+		OrderID     int64  `json:"order_id"`
+		PartID      int64  `json:"part_id"`
+		Delta       int    `json:"delta"`
+		OperationID string `json:"operation_id"`
+	}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		slog.WarnContext(ctx, "Failed to unmarshal order_item_updated payload", logger.Err(err), slog.Int64("event_id", event.ID))
+		return nil
+	}
+	if payload.PartID <= 0 || payload.Delta == 0 {
+		return nil
+	}
+	opID := payload.OperationID
+	if opID == "" {
+		opID = fmt.Sprintf("order-%d-upd-part-%d-event-%d", payload.OrderID, payload.PartID, event.ID)
+	}
+	if payload.Delta > 0 {
+		if err := d.partRepo.DecreaseQuantity(ctx, payload.PartID, payload.Delta, opID); err != nil {
+			return fmt.Errorf("failed to decrease part %d quantity on order_item_updated: %w", payload.PartID, err)
+		}
+		return nil
+	}
+	if err := d.partRepo.IncreaseQuantity(ctx, payload.PartID, -payload.Delta, opID); err != nil {
+		return fmt.Errorf("failed to increase part %d quantity on order_item_updated: %w", payload.PartID, err)
+	}
+	return nil
+}
+
+func (d *Dispatcher) handleOrderItemDeleted(ctx context.Context, event outbox.Event) error {
+	if d.partRepo == nil {
+		return nil
+	}
+
+	var payload struct {
+		OrderID     int64  `json:"order_id"`
+		PartID      int64  `json:"part_id"`
+		Quantity    int    `json:"quantity"`
+		OperationID string `json:"operation_id"`
+	}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		slog.WarnContext(ctx, "Failed to unmarshal order_item_deleted payload", logger.Err(err), slog.Int64("event_id", event.ID))
+		return nil
+	}
+	if payload.PartID <= 0 || payload.Quantity <= 0 {
+		return nil
+	}
+	opID := payload.OperationID
+	if opID == "" {
+		opID = fmt.Sprintf("order-%d-del-part-%d-event-%d", payload.OrderID, payload.PartID, event.ID)
+	}
+	if err := d.partRepo.IncreaseQuantity(ctx, payload.PartID, payload.Quantity, opID); err != nil {
+		return fmt.Errorf("failed to restore part %d quantity on order_item_deleted: %w", payload.PartID, err)
+	}
+	return nil
+}
+
 // handleOrderCompleted выполняет публикацию события в Redis Stream (остатки уже списаны при создании заказа)
 func (d *Dispatcher) handleOrderCompleted(ctx context.Context, event outbox.Event) error {
 	orderID := event.AggregateID
 	order, err := d.orderRepo.FindWithItemsByID(ctx, orderID)
 	if err != nil {
-		slog.WarnContext(ctx, "Order not found during outbox completion processing",
-			logger.Err(err),
-			slog.Int64("order_id", orderID))
-		return nil
+		if errors.Is(err, pgx.ErrNoRows) {
+			slog.WarnContext(ctx, "Order not found during outbox completion processing",
+				logger.Err(err),
+				slog.Int64("order_id", orderID))
+			return nil
+		}
+		return fmt.Errorf("failed to fetch order %d for outbox completion: %w", orderID, err)
 	}
 
 	// 1. Публикация события order_completed в Redis Stream events:orders
@@ -185,7 +298,7 @@ func (d *Dispatcher) handleOrderCompleted(ctx context.Context, event outbox.Even
 
 	// 2. Инвалидация кэша заказов
 	if d.cache != nil {
-		if err := d.cache.InvalidateOrders(); err != nil {
+		if err := d.cache.InvalidateOrders(ctx); err != nil {
 			slog.WarnContext(ctx, "Orders Outbox: failed to invalidate orders cache", logger.Err(err))
 		}
 	}
@@ -227,7 +340,7 @@ func (d *Dispatcher) publishOrderCompleted(ctx context.Context, orderID int64, o
 	err := d.redisClient.XAdd(ctx, &redis.XAddArgs{
 		Stream: constants.StreamOrdersEvents,
 		Values: map[string]interface{}{
-			"type":     "order_completed",
+			"type":     constants.EventOrderCompleted,
 			"order_id": fmt.Sprintf("%d", orderID),
 			"amount":   fmt.Sprintf("%.2f", totalAmount),
 			"ts":       time.Now().Unix(),
@@ -264,7 +377,7 @@ func (d *Dispatcher) handleUserAction(ctx context.Context, event outbox.Event) e
 	if err := json.Unmarshal(event.Payload, &values); err != nil {
 		values = make(map[string]interface{})
 	}
-	values["type"] = "user_action"
+	values["type"] = constants.EventUserAction
 	values["ts"] = time.Now().Unix()
 
 	return d.redisClient.XAdd(ctx, &redis.XAddArgs{

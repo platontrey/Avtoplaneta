@@ -24,6 +24,7 @@ const (
 	statisticsCacheKey             = "parts:statistics"
 	inventoryCacheKey              = "parts:inventory"
 	inventoryCacheKeyWithoutPhotos = "parts:inventory:without_photos"
+	defaultOutboxPollInterval      = 500 * time.Millisecond
 )
 
 // Dispatcher отвечает за надежную асинхронную обработку событий transactional outbox
@@ -39,11 +40,18 @@ type Dispatcher struct {
 }
 
 type outboxStorageAdapter struct {
-	repo repository.PartRepository
+	store repository.OutboxStore
+}
+
+func (s *outboxStorageAdapter) WithTx(tx pgx.Tx) outbox.Storage {
+	if txProvider, ok := s.store.(repository.OutboxTxProvider); ok {
+		return &outboxStorageAdapter{store: txProvider.WithOutboxTx(tx)}
+	}
+	return s
 }
 
 func (s *outboxStorageAdapter) FetchPendingOutboxEvents(ctx context.Context, limit int32) ([]outbox.Event, error) {
-	events, err := s.repo.FetchPendingOutboxEvents(ctx, limit)
+	events, err := s.store.FetchPendingOutboxEvents(ctx, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -62,15 +70,15 @@ func (s *outboxStorageAdapter) FetchPendingOutboxEvents(ctx context.Context, lim
 }
 
 func (s *outboxStorageAdapter) MarkOutboxEventProcessed(ctx context.Context, id int64) error {
-	return s.repo.MarkOutboxEventProcessed(ctx, id)
+	return s.store.MarkOutboxEventProcessed(ctx, id)
 }
 
 func (s *outboxStorageAdapter) MarkOutboxEventFailed(ctx context.Context, id int64, lastErr string) error {
-	return s.repo.MarkOutboxEventFailed(ctx, id, lastErr)
+	return s.store.MarkOutboxEventFailed(ctx, id, lastErr)
 }
 
 func (s *outboxStorageAdapter) CleanupProcessedOutboxEvents(ctx context.Context) error {
-	return s.repo.CleanupProcessedOutboxEvents(ctx)
+	return s.store.CleanupProcessedOutboxEvents(ctx)
 }
 
 // NewDispatcher создает новый экземпляр диспетчера Outbox для parts-service
@@ -85,14 +93,14 @@ func NewDispatcher(
 		repo:         repo,
 		esClient:     esClient,
 		redisClient:  redisClient,
-		pollInterval: 10 * time.Millisecond,
+		pollInterval: defaultOutboxPollInterval,
 		batchSize:    50,
 	}
 }
 
 // Start запускает цикл диспетчера через pkg/outbox
 func (d *Dispatcher) Start(ctx context.Context) error {
-	storage := &outboxStorageAdapter{repo: d.repo}
+	storage := &outboxStorageAdapter{store: d.repo}
 	opts := outbox.Options{
 		Name:         "Parts",
 		Channel:      constants.OutboxChannelParts,
@@ -108,9 +116,9 @@ func (d *Dispatcher) Start(ctx context.Context) error {
 // processEvent диспетчеризирует обработку отдельного события
 func (d *Dispatcher) processEvent(ctx context.Context, event outbox.Event) error {
 	switch event.EventType {
-	case "part_created", "part_updated", "part_photos_updated":
+	case constants.EventPartCreated, constants.EventPartUpdated, constants.EventPartPhotosUpdated:
 		return d.handlePartUpsert(ctx, event.AggregateID)
-	case "part_deleted":
+	case constants.EventPartDeleted:
 		return d.handlePartDelete(ctx, event.AggregateID)
 	default:
 		slog.WarnContext(ctx, "Outbox dispatcher: unknown event type, skipping",
@@ -127,52 +135,65 @@ func (d *Dispatcher) handlePartUpsert(ctx context.Context, partID int64) error {
 		if errors.Is(err, pgx.ErrNoRows) {
 			slog.InfoContext(ctx, "Part not found in DB during outbox upsert, removing from ES",
 				slog.Int64("part_id", partID))
-			d.deleteFromES(partID)
-			d.invalidateCachesAndPublish(ctx, "part_delete_requested", partID)
+			if delErr := d.deleteFromES(ctx, partID); delErr != nil {
+				return delErr
+			}
+			d.invalidateCachesAndPublish(ctx, constants.EventPartDeleteRequested, partID)
 			return nil
 		}
 		return fmt.Errorf("failed to fetch part %d from DB: %w", partID, err)
 	}
 
 	// 1. Синхронизируем поисковый индекс в Elasticsearch
-	if err := d.syncElasticsearch(part); err != nil {
+	if err := d.syncElasticsearch(ctx, part); err != nil {
 		return err
 	}
 
-	// 2. Сбрасываем кэши инвентаря и статистики и отправляем уведомление в Redis Stream
-	d.invalidateCachesAndPublish(ctx, "part_index_requested", partID)
+	// 2. Сбрасываем кэши инвентаря и статистики и уведомляем внешние сервисы (export-service, orders-service).
+	// Для проданной детали (quantity == -1) отправляем part_delete_requested, чтобы не вернуть её в поиск и XML.
+	streamEventType := constants.EventPartDeleteRequested
+	if constants.IsVisiblePart(int32(part.Quantity)) {
+		streamEventType = constants.EventPartIndexRequested
+	}
+	d.invalidateCachesAndPublish(ctx, streamEventType, partID)
 	return nil
 }
 
 // syncElasticsearch обновляет или удаляет деталь в поисковом индексе в зависимости от остатка
-func (d *Dispatcher) syncElasticsearch(part *domain.Part) error {
+func (d *Dispatcher) syncElasticsearch(ctx context.Context, part *domain.Part) error {
 	if d.esClient == nil {
 		return nil
 	}
 	if constants.IsVisiblePart(int32(part.Quantity)) {
-		if err := d.esClient.IndexPart(part); err != nil {
+		if err := d.esClient.IndexPart(ctx, part); err != nil {
 			return fmt.Errorf("failed to index part %d in Elasticsearch: %w", part.ID, err)
 		}
 		return nil
 	}
 
 	// Запчасть списана/продана (quantity == constants.PartQuantitySold), удаляем из активного индекса
-	if err := d.esClient.DeletePartFromIndex(part.ID); err != nil {
+	if err := d.esClient.DeletePartFromIndex(ctx, part.ID); err != nil {
 		return fmt.Errorf("failed to delete sold part %d from Elasticsearch: %w", part.ID, err)
 	}
 	return nil
 }
 
-func (d *Dispatcher) deleteFromES(partID int64) {
-	if d.esClient != nil {
-		_ = d.esClient.DeletePartFromIndex(partID)
+func (d *Dispatcher) deleteFromES(ctx context.Context, partID int64) error {
+	if d.esClient == nil {
+		return nil
 	}
+	if err := d.esClient.DeletePartFromIndex(ctx, partID); err != nil {
+		return fmt.Errorf("failed to delete part %d from Elasticsearch: %w", partID, err)
+	}
+	return nil
 }
 
 // handlePartDelete удаляет деталь из Elasticsearch и сбрасывает кэши
 func (d *Dispatcher) handlePartDelete(ctx context.Context, partID int64) error {
-	d.deleteFromES(partID)
-	d.invalidateCachesAndPublish(ctx, "part_delete_requested", partID)
+	if err := d.deleteFromES(ctx, partID); err != nil {
+		return err
+	}
+	d.invalidateCachesAndPublish(ctx, constants.EventPartDeleteRequested, partID)
 	return nil
 }
 
@@ -187,12 +208,14 @@ func (d *Dispatcher) invalidateCachesAndPublish(ctx context.Context, eventType s
 		slog.WarnContext(ctx, "Outbox dispatcher: failed to invalidate Redis caches", logger.Err(err))
 	}
 
-	// Публикация в Redis Stream events:orders для других слушателей
+	// Публикация в Redis Stream events:orders для внешних слушателей (export-service, orders-service).
+	// Метка source=outbox предотвращает повторную индексацию в собственном consumer parts-service.
 	err := d.redisClient.XAdd(ctx, &redis.XAddArgs{
 		Stream: constants.StreamOrdersEvents,
 		Values: map[string]interface{}{
 			"type":    eventType,
 			"part_id": fmt.Sprintf("%d", partID),
+			"source":  "outbox",
 		},
 	}).Err()
 	if err != nil {

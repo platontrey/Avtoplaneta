@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -10,7 +11,9 @@ import (
 	"syscall"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
+	"golang.org/x/sync/errgroup"
 
 	partsv1 "avtoplaneta/gen/parts/v1"
 	"avtoplaneta/pkg/grpcclient"
@@ -19,10 +22,7 @@ import (
 	"avtoplaneta/pkg/redisclient"
 	"avtoplaneta/pkg/tracing"
 
-	"github.com/redis/go-redis/v9"
-
 	"auth-service/internal/config"
-	"auth-service/internal/events"
 	grpcserver "auth-service/internal/grpc"
 	"auth-service/internal/handler"
 	"auth-service/internal/outbox"
@@ -66,7 +66,7 @@ func main() {
 	cfg := config.LoadConfig()
 
 	// Подключение к базе данных PostgreSQL
-	dbPool, err := repository.InitDB(cfg)
+	dbPool, err := repository.InitDB(ctx, cfg)
 	if err != nil {
 		slog.Error("Failed to initialize database", logger.Err(err))
 		os.Exit(1)
@@ -88,31 +88,20 @@ func main() {
 	}
 
 	csrfManager := security.NewCSRFManager()
-	csrfManager.StartCleanup(ctx)
 	security.InitGoogleOAuth("")
 	rateLimiter := security.NewMemoryRateLimiter()
 
 	// Подключение к Redis для публикации событий пользователей
 	var redisClient *redis.Client
-	var eventPublisher events.UserEventPublisher
 	if cfg.RedisURL != "" {
 		rdb, err := redisclient.New(cfg.RedisURL, "")
 		if err != nil {
 			slog.Warn("Failed to connect to Redis for user events", logger.Err(err))
 		} else {
 			redisClient = rdb
-			eventPublisher = events.NewRedisUserEventPublisher(rdb)
 			defer rdb.Close()
 		}
 	}
-
-	// Запуск Transactional Outbox диспетчера с LISTEN/NOTIFY
-	outboxDispatcher := outbox.NewDispatcher(dbPool, userRepo, redisClient)
-	go func() {
-		if err := outboxDispatcher.Start(ctx); err != nil {
-			slog.Error("Auth outbox dispatcher failed", logger.Err(err))
-		}
-	}()
 
 	// Сервисный слой
 	authService := service.NewAuthService(
@@ -121,7 +110,6 @@ func main() {
 		sessionStore,
 		rateLimiter,
 		csrfManager,
-		eventPublisher,
 	)
 
 	// HTTP Handler с явным DI
@@ -147,16 +135,10 @@ func main() {
 		}
 	}
 
-	// Запуск gRPC сервера
 	grpcPort := os.Getenv("GRPC_PORT")
 	if grpcPort == "" {
 		grpcPort = "9083"
 	}
-	go func() {
-		if err := grpcserver.StartGRPCServer(ctx, authService, sessionStore, cfg, grpcPort); err != nil && !errors.Is(err, context.Canceled) {
-			slog.Error("Failed to run gRPC server", logger.Err(err), slog.String("port", grpcPort))
-		}
-	}()
 
 	// Настройка HTTP сервера
 	r := gin.Default()
@@ -166,9 +148,35 @@ func main() {
 
 	handler.SetupRoutes(r, h)
 
-	// Запуск HTTP сервера через общий пакет httpserver (graceful shutdown + TLS)
-	if err := httpserver.Run(ctx, cfg.Port, r); err != nil {
-		slog.Error("Server error", logger.Err(err))
+	outboxDispatcher := outbox.NewDispatcher(dbPool, userRepo, redisClient)
+
+	// Координированный запуск Outbox, gRPC и HTTP сервера через errgroup
+	g, gCtx := errgroup.WithContext(ctx)
+
+	g.Go(func() error {
+		return csrfManager.StartCleanup(gCtx)
+	})
+
+	g.Go(func() error {
+		if err := outboxDispatcher.Start(gCtx); err != nil && !errors.Is(err, context.Canceled) {
+			return fmt.Errorf("auth outbox dispatcher failed: %w", err)
+		}
+		return nil
+	})
+
+	g.Go(func() error {
+		if err := grpcserver.StartGRPCServer(gCtx, authService, sessionStore, cfg, grpcPort); err != nil && !errors.Is(err, context.Canceled) {
+			return fmt.Errorf("failed to run gRPC server: %w", err)
+		}
+		return nil
+	})
+
+	g.Go(func() error {
+		return httpserver.Run(gCtx, cfg.Port, r)
+	})
+
+	if err := g.Wait(); err != nil && !errors.Is(err, context.Canceled) {
+		slog.Error("auth-service stopped with error", logger.Err(err))
 		os.Exit(1)
 	}
 }

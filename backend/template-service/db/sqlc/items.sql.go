@@ -7,6 +7,8 @@ package sqlc
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const CreateItem = `-- name: CreateItem :one
@@ -77,18 +79,56 @@ const ListItems = `-- name: ListItems :many
 SELECT id, created_at, updated_at, deleted_at, status, name, description, metadata
 FROM items
 WHERE deleted_at IS NULL
-ORDER BY created_at DESC
-LIMIT $2::integer
-OFFSET $1::integer
+ORDER BY created_at DESC, id DESC
+LIMIT $1::integer
 `
 
-type ListItemsParams struct {
-	OffsetCount int32 `json:"offset_count"`
-	LimitCount  int32 `json:"limit_count"`
+func (q *Queries) ListItems(ctx context.Context, limitCount int32) ([]Item, error) {
+	rows, err := q.db.Query(ctx, ListItems, limitCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Item{}
+	for rows.Next() {
+		var i Item
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.Status,
+			&i.Name,
+			&i.Description,
+			&i.Metadata,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
-func (q *Queries) ListItems(ctx context.Context, arg ListItemsParams) ([]Item, error) {
-	rows, err := q.db.Query(ctx, ListItems, arg.OffsetCount, arg.LimitCount)
+const ListItemsAfterCursor = `-- name: ListItemsAfterCursor :many
+SELECT id, created_at, updated_at, deleted_at, status, name, description, metadata
+FROM items
+WHERE deleted_at IS NULL
+  AND (created_at, id) < ($1::timestamptz, $2::bigint)
+ORDER BY created_at DESC, id DESC
+LIMIT $3::integer
+`
+
+type ListItemsAfterCursorParams struct {
+	CursorCreatedAt pgtype.Timestamptz `json:"cursor_created_at"`
+	CursorID        int64              `json:"cursor_id"`
+	LimitCount      int32              `json:"limit_count"`
+}
+
+func (q *Queries) ListItemsAfterCursor(ctx context.Context, arg ListItemsAfterCursorParams) ([]Item, error) {
+	rows, err := q.db.Query(ctx, ListItemsAfterCursor, arg.CursorCreatedAt, arg.CursorID, arg.LimitCount)
 	if err != nil {
 		return nil, err
 	}

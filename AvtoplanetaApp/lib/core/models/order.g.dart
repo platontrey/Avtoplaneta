@@ -26,12 +26,12 @@ _Order _$OrderFromJson(Map<String, dynamic> json) => _Order(
   discount: (json['discount'] as num?)?.toDouble() ?? 0.0,
   totalAmount: (json['total_amount'] as num?)?.toDouble() ?? 0.0,
   sellerName: _readSellerName(json, 'seller_name') as String? ?? '',
-  timeAgo: json['time_ago'] as String? ?? '',
-  createdAtFormatted: json['created_at_formatted'] as String? ?? '',
-  completedAtFormatted: json['completed_at_formatted'] as String? ?? '',
   createdAt: json['created_at'] == null
       ? null
       : DateTime.parse(json['created_at'] as String),
+  completedAt: json['completed_at'] == null
+      ? null
+      : DateTime.parse(json['completed_at'] as String),
   autoDeleted: json['auto_deleted'] as bool? ?? false,
   items:
       (json['items'] as List<dynamic>?)
@@ -60,10 +60,8 @@ Map<String, dynamic> _$OrderToJson(_Order instance) => <String, dynamic>{
   'discount': instance.discount,
   'total_amount': instance.totalAmount,
   'seller_name': instance.sellerName,
-  'time_ago': instance.timeAgo,
-  'created_at_formatted': instance.createdAtFormatted,
-  'completed_at_formatted': instance.completedAtFormatted,
   'created_at': instance.createdAt?.toIso8601String(),
+  'completed_at': instance.completedAt?.toIso8601String(),
   'auto_deleted': instance.autoDeleted,
   'items': instance.items.map((e) => e.toJson()).toList(),
 };

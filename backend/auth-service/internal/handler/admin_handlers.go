@@ -20,15 +20,27 @@ import (
 
 // CreateUserHandler создает нового пользователя (admin-only)
 func (h *Handler) CreateUserHandler(c *gin.Context) {
-	var req domain.CreateUserRequest
+	var req CreateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверные данные"})
 		return
 	}
 
-	user, err := h.authService.CreateUser(req)
+	input := domain.CreateUserInput{
+		Username:  req.Username,
+		Email:     req.Email,
+		Name:      req.Name,
+		Initials:  req.Initials,
+		INN:       req.INN,
+		Password:  req.Password,
+		Role:      req.Role,
+		AvatarURL: req.AvatarURL,
+	}
+
+	user, err := h.authService.CreateUser(c.Request.Context(), input)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		slog.WarnContext(c.Request.Context(), "Failed to create user", logger.Err(err), slog.String("email", req.Email))
+		respondDomainError(c, err, "Не удалось создать пользователя")
 		return
 	}
 
@@ -37,7 +49,7 @@ func (h *Handler) CreateUserHandler(c *gin.Context) {
 
 // GetUsersHandler возвращает список всех пользователей
 func (h *Handler) GetUsersHandler(c *gin.Context) {
-	users, err := h.authService.GetUsers()
+	users, err := h.authService.GetUsers(c.Request.Context())
 	if err != nil {
 		slog.ErrorContext(c.Request.Context(), "Failed to get users", logger.Err(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось получить пользователей"})
@@ -57,15 +69,26 @@ func (h *Handler) UpdateUserHandler(c *gin.Context) {
 		return
 	}
 
-	var req domain.UpdateUserRequest
+	var req UpdateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверные данные"})
 		return
 	}
 
-	user, err := h.authService.UpdateUser(userID, req)
+	input := domain.UpdateUserInput{
+		Username:  req.Username,
+		Name:      req.Name,
+		Email:     req.Email,
+		Initials:  req.Initials,
+		INN:       req.INN,
+		Role:      req.Role,
+		AvatarURL: req.AvatarURL,
+	}
+
+	user, err := h.authService.UpdateUser(c.Request.Context(), userID, input)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		slog.WarnContext(c.Request.Context(), "Failed to update user", logger.Err(err), slog.Int64("user_id", userID))
+		respondDomainError(c, err, "Не удалось обновить пользователя")
 		return
 	}
 
@@ -81,8 +104,9 @@ func (h *Handler) DeleteUserHandler(c *gin.Context) {
 		return
 	}
 
-	if err := h.authService.DeleteUser(userID); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	if err := h.authService.DeleteUser(c.Request.Context(), userID); err != nil {
+		slog.WarnContext(c.Request.Context(), "Failed to delete user", logger.Err(err), slog.Int64("user_id", userID))
+		respondDomainError(c, err, "Не удалось удалить пользователя")
 		return
 	}
 
@@ -91,15 +115,16 @@ func (h *Handler) DeleteUserHandler(c *gin.Context) {
 
 // GetServerStatusHandler возвращает диагностический статус системы
 func (h *Handler) GetServerStatusHandler(c *gin.Context) {
-	totalUsers, err := h.authService.GetTotalUsersCount()
+	ctx := c.Request.Context()
+	totalUsers, err := h.authService.GetTotalUsersCount(ctx)
 	if err != nil {
-		slog.ErrorContext(c.Request.Context(), "Failed to get total users count", logger.Err(err))
+		slog.ErrorContext(ctx, "Failed to get total users count", logger.Err(err))
 		totalUsers = 0
 	}
 
-	totalParts, err := h.getTotalPartsCount()
+	totalParts, err := h.getTotalPartsCount(ctx)
 	if err != nil {
-		slog.ErrorContext(c.Request.Context(), "Failed to get total parts count", logger.Err(err))
+		slog.ErrorContext(ctx, "Failed to get total parts count", logger.Err(err))
 		totalParts = 0
 	}
 
@@ -182,20 +207,20 @@ func (h *Handler) GetUserActivityLogsHandler(c *gin.Context) {
 	} else {
 		filters.Limit = 100
 	}
-	if offsetStr := c.Query("offset"); offsetStr != "" {
-		if offset, err := strconv.Atoi(offsetStr); err == nil && offset >= 0 {
-			filters.Offset = offset
-		}
-	}
+	filters.Cursor = c.Query("cursor")
 
-	logs, err := h.authService.GetUserActivityLogs(filters)
+	page, err := h.authService.GetUserActivityLogs(c.Request.Context(), filters)
 	if err != nil {
 		slog.ErrorContext(c.Request.Context(), "Failed to get user activity logs", logger.Err(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось получить логи"})
+		respondDomainError(c, err, "Не удалось получить логи")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"logs": logs})
+	c.JSON(http.StatusOK, gin.H{
+		"logs":        page.Logs,
+		"next_cursor": page.NextCursor,
+		"has_more":    page.HasMore,
+	})
 }
 
 // LogUserActivityHandler записывает активность текущего пользователя
@@ -218,8 +243,12 @@ func (h *Handler) LogUserActivityHandler(c *gin.Context) {
 		return
 	}
 
-	u := user.(domain.User)
-	if err := h.authService.LogUserActivity(&u, req.Action, req.ResourceType, req.ResourceID, req.Details, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+	u, ok := user.(domain.User)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Не аутентифицирован"})
+		return
+	}
+	if err := h.authService.LogUserActivity(c.Request.Context(), &u, req.Action, req.ResourceType, req.ResourceID, req.Details, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
 		slog.WarnContext(c.Request.Context(), "Failed to log user activity", logger.Err(err))
 	}
 
@@ -228,7 +257,7 @@ func (h *Handler) LogUserActivityHandler(c *gin.Context) {
 
 // InternalGetUsersHandler возвращает список пользователей для межсервисных вызовов
 func (h *Handler) InternalGetUsersHandler(c *gin.Context) {
-	users, err := h.authService.GetUsers()
+	users, err := h.authService.GetUsers(c.Request.Context())
 	if err != nil {
 		slog.ErrorContext(c.Request.Context(), "Failed to get users for internal request", logger.Err(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось получить пользователей"})
@@ -265,30 +294,30 @@ func (h *Handler) InternalLogUserActivityHandler(c *gin.Context) {
 		return
 	}
 
-	user, err := h.authService.GetCurrentUser(userID)
+	user, err := h.authService.GetCurrentUser(c.Request.Context(), userID)
 	if err != nil {
 		slog.WarnContext(c.Request.Context(), "Failed to get user for internal logging", logger.Err(err), slog.Int64("user_id", userID))
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Пользователь не найден"})
 		return
 	}
 
-	if err := h.authService.LogUserActivity(user, req.Action, req.ResourceType, req.ResourceID, req.Details, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+	if err := h.authService.LogUserActivity(c.Request.Context(), user, req.Action, req.ResourceType, req.ResourceID, req.Details, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
 		slog.WarnContext(c.Request.Context(), "Failed to log user activity internally", logger.Err(err))
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Активность залогирована"})
 }
 
-func (h *Handler) getTotalPartsCount() (int, error) {
+func (h *Handler) getTotalPartsCount(ctx context.Context) (int, error) {
 	if h.partsClient != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		resp, err := h.partsClient.GetStatistics(ctx, &partsv1.GetStatisticsRequest{})
+		resp, err := h.partsClient.GetStatistics(callCtx, &partsv1.GetStatisticsRequest{})
 		if err == nil {
-			slog.Info("Fetched total parts count from parts-service via gRPC", slog.Int("total_parts", int(resp.TotalParts)))
-			return int(resp.TotalParts), nil
+			slog.InfoContext(ctx, "Fetched total parts count from parts-service via gRPC", slog.Int("total_parts", int(resp.GetTotalParts())))
+			return int(resp.GetTotalParts()), nil
 		}
-		slog.Warn("Failed to fetch parts statistics via gRPC, attempting HTTP fallback", logger.Err(err))
+		slog.WarnContext(ctx, "Failed to fetch parts statistics via gRPC, attempting HTTP fallback", logger.Err(err))
 	}
 
 	if h.config == nil || h.config.PartsServiceURL == "" {
@@ -296,16 +325,16 @@ func (h *Handler) getTotalPartsCount() (int, error) {
 	}
 
 	url := fmt.Sprintf("%s/api/statistics", h.config.PartsServiceURL)
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		slog.Error("Failed to create parts statistics request", logger.Err(err))
+		slog.ErrorContext(ctx, "Failed to create parts statistics request", logger.Err(err))
 		return 0, err
 	}
 
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		slog.Error("Failed to fetch parts statistics", logger.Err(err))
+		slog.ErrorContext(ctx, "Failed to fetch parts statistics", logger.Err(err))
 		return 0, err
 	}
 	defer func(Body io.ReadCloser) {
@@ -320,7 +349,7 @@ func (h *Handler) getTotalPartsCount() (int, error) {
 		TotalParts int `json:"total_parts"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&stats); err != nil {
-		slog.Error("Failed to decode parts statistics response", logger.Err(err))
+		slog.ErrorContext(ctx, "Failed to decode parts statistics response", logger.Err(err))
 		return 0, err
 	}
 

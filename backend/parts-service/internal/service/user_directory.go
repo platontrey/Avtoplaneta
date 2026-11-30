@@ -26,10 +26,11 @@ func NewUserDirectory(authClient authv1.AuthServiceClient) *userdirectory.Direct
 			return nil, err
 		}
 
-		names := make(map[int64]string, len(response.Users))
-		for _, user := range response.Users {
-			if user.Name != "" {
-				names[int64(user.Id)] = user.Name
+		users := response.GetUsers()
+		names := make(map[int64]string, len(users))
+		for _, user := range users {
+			if user.GetName() != "" {
+				names[user.GetId()] = user.GetName()
 			}
 		}
 		return names, nil

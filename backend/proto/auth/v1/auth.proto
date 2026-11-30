@@ -171,7 +171,9 @@ message GetActivityLogsRequest {
   google.protobuf.Timestamp start_date = 4;
   google.protobuf.Timestamp end_date = 5;
   int32 limit = 6;
-  int32 offset = 7;
+  reserved 7;
+  reserved "offset";
+  string cursor = 8;
 }
 
 message ActivityLog {
@@ -191,6 +193,8 @@ message ActivityLog {
 message GetActivityLogsResponse {
   repeated ActivityLog logs = 1;
   int32 total = 2;
+  string next_cursor = 3;
+  bool has_more = 4;
 }
 
 // ─── Server Status ──────────────────────────────────────────────────────────

@@ -11,7 +11,12 @@ import (
 
 const CreateMention = `-- name: CreateMention :one
 INSERT INTO mentions (message_id, type, resource_id, text)
-VALUES ($1, $2, $3, $4)
+VALUES (
+    $1,
+    $2,
+    $3,
+    $4
+)
 RETURNING id, message_id, resource_id, type, text
 `
 
@@ -42,7 +47,11 @@ func (q *Queries) CreateMention(ctx context.Context, arg CreateMentionParams) (M
 
 const CreateReaction = `-- name: CreateReaction :one
 INSERT INTO reactions (message_id, user_id, emoji)
-VALUES ($1, $2, $3)
+VALUES (
+    $1,
+    $2,
+    $3
+)
 RETURNING id, message_id, user_id, emoji
 `
 
@@ -76,7 +85,9 @@ func (q *Queries) DeleteReaction(ctx context.Context, id int64) error {
 
 const DeleteReactionByFields = `-- name: DeleteReactionByFields :exec
 DELETE FROM reactions
-WHERE message_id = $1 AND user_id = $2 AND emoji = $3
+WHERE message_id = $1
+  AND user_id = $2
+  AND emoji = $3
 `
 
 type DeleteReactionByFieldsParams struct {
@@ -91,12 +102,13 @@ func (q *Queries) DeleteReactionByFields(ctx context.Context, arg DeleteReaction
 }
 
 const GetMentionsByMessageIDs = `-- name: GetMentionsByMessageIDs :many
-SELECT id, message_id, resource_id, type, text FROM mentions
+SELECT id, message_id, resource_id, type, text
+FROM mentions
 WHERE message_id = ANY($1::bigint[])
 `
 
-func (q *Queries) GetMentionsByMessageIDs(ctx context.Context, dollar_1 []int64) ([]Mention, error) {
-	rows, err := q.db.Query(ctx, GetMentionsByMessageIDs, dollar_1)
+func (q *Queries) GetMentionsByMessageIDs(ctx context.Context, messageIds []int64) ([]Mention, error) {
+	rows, err := q.db.Query(ctx, GetMentionsByMessageIDs, messageIds)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +134,8 @@ func (q *Queries) GetMentionsByMessageIDs(ctx context.Context, dollar_1 []int64)
 }
 
 const GetReactionByID = `-- name: GetReactionByID :one
-SELECT id, message_id, user_id, emoji FROM reactions
+SELECT id, message_id, user_id, emoji
+FROM reactions
 WHERE id = $1
 `
 
@@ -139,12 +152,13 @@ func (q *Queries) GetReactionByID(ctx context.Context, id int64) (Reaction, erro
 }
 
 const GetReactionsByMessageIDs = `-- name: GetReactionsByMessageIDs :many
-SELECT id, message_id, user_id, emoji FROM reactions
+SELECT id, message_id, user_id, emoji
+FROM reactions
 WHERE message_id = ANY($1::bigint[])
 `
 
-func (q *Queries) GetReactionsByMessageIDs(ctx context.Context, dollar_1 []int64) ([]Reaction, error) {
-	rows, err := q.db.Query(ctx, GetReactionsByMessageIDs, dollar_1)
+func (q *Queries) GetReactionsByMessageIDs(ctx context.Context, messageIds []int64) ([]Reaction, error) {
+	rows, err := q.db.Query(ctx, GetReactionsByMessageIDs, messageIds)
 	if err != nil {
 		return nil, err
 	}

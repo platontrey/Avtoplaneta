@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	partsv1 "avtoplaneta/gen/parts/v1"
+	"avtoplaneta/pkg/constants"
 	"parts-service/internal/domain"
 )
 
@@ -16,13 +17,15 @@ type mockInventoryService struct {
 	updatedEarnings float64
 	renamedSellerID int64
 	renamedName     string
+	getPartCalls    int
+	partByID        *domain.Part
 }
 
 func (m *mockInventoryService) GetInventory(context.Context, domain.InventoryQueryParams) ([]domain.Part, error) {
 	return nil, nil
 }
-func (m *mockInventoryService) GetInventoryWithCount(context.Context, domain.InventoryQueryParams) ([]domain.Part, int64, error) {
-	return nil, 0, nil
+func (m *mockInventoryService) GetInventoryWithCount(context.Context, domain.InventoryQueryParams) (domain.InventoryPage, error) {
+	return domain.InventoryPage{}, nil
 }
 func (m *mockInventoryService) AddPart(context.Context, *domain.Part) (*domain.Part, error) {
 	return nil, nil
@@ -35,8 +38,8 @@ func (m *mockInventoryService) UpdatePart(context.Context, int64, map[string]int
 }
 func (m *mockInventoryService) DeletePart(context.Context, int64) error         { return nil }
 func (m *mockInventoryService) MarkPartForDeletion(context.Context, int64) error { return nil }
-func (m *mockInventoryService) GetStatistics(context.Context) (domain.StatisticsResponse, error) {
-	return domain.StatisticsResponse{}, nil
+func (m *mockInventoryService) GetStatistics(context.Context) (domain.InventoryStatistics, error) {
+	return domain.InventoryStatistics{}, nil
 }
 func (m *mockInventoryService) InventoryVersion(context.Context) (string, error) { return "", nil }
 func (m *mockInventoryService) RenameSeller(_ context.Context, id int64, name string) ([]domain.Part, error) {
@@ -74,7 +77,8 @@ func (m *mockInventoryService) SavePhotoFromBytes(context.Context, int64, []byte
 	return "", nil
 }
 func (m *mockInventoryService) GetPartByID(context.Context, int64) (*domain.Part, error) {
-	return nil, nil
+	m.getPartCalls++
+	return m.partByID, nil
 }
 func (m *mockInventoryService) DecreasePartQuantity(context.Context, int64, int, string) error {
 	return nil
@@ -129,6 +133,59 @@ func TestProcessMessageSellerRenamed(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(42), svc.renamedSellerID)
 	require.Equal(t, "New Seller Name", svc.renamedName)
+}
+
+func TestProcessMessageOutboxSourceSkipped(t *testing.T) {
+	svc := &mockInventoryService{}
+	consumer := &RedisEventConsumer{
+		service: svc,
+	}
+
+	err := consumer.processMessage(context.Background(), redis.XMessage{
+		ID: "5-0",
+		Values: map[string]interface{}{
+			"type":    constants.EventPartIndexRequested,
+			"part_id": "101",
+			"source":  "outbox",
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 0, svc.getPartCalls)
+
+	err = consumer.processMessage(context.Background(), redis.XMessage{
+		ID: "6-0",
+		Values: map[string]interface{}{
+			"type":    constants.EventPartDeleteRequested,
+			"part_id": "101",
+			"source":  "outbox",
+		},
+	})
+	require.NoError(t, err)
+}
+
+func TestProcessMessagePartIndexRequested_SoldPartSkippedWithoutError(t *testing.T) {
+	svc := &mockInventoryService{
+		partByID: &domain.Part{
+			PartCore: domain.PartCore{
+				ID:       777,
+				Name:     "Проданная деталь",
+				Quantity: constants.PartQuantitySold,
+			},
+		},
+	}
+	consumer := &RedisEventConsumer{
+		service: svc,
+	}
+
+	err := consumer.processMessage(context.Background(), redis.XMessage{
+		ID: "7-0",
+		Values: map[string]interface{}{
+			"type":    constants.EventPartIndexRequested,
+			"part_id": "777",
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, svc.getPartCalls)
 }
 
 func TestProcessMessageUnknownAndIgnored(t *testing.T) {

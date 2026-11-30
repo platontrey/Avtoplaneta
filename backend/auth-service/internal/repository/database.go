@@ -21,8 +21,8 @@ import (
 var migrationsFS embed.FS
 
 // InitDB инициализирует пул соединений с базой данных и накатывает миграции через pkg/postgres
-func InitDB(cfg *config.Config) (*pgxpool.Pool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func InitDB(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, error) {
+	initCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
 	pgCfg := postgres.Config{
@@ -33,12 +33,12 @@ func InitDB(cfg *config.Config) (*pgxpool.Pool, error) {
 		MaxConnIdleTime: 5 * time.Minute,
 	}
 
-	pool, err := postgres.Connect(ctx, pgCfg)
+	pool, err := postgres.Connect(initCtx, pgCfg)
 	if err != nil {
 		return nil, fmt.Errorf("не удалось подключиться к базе данных auth: %w", err)
 	}
 
-	if err := postgres.RunMigrations(ctx, pool, migrationsFS, "migrations"); err != nil {
+	if err := postgres.RunMigrations(initCtx, pool, migrationsFS, "migrations"); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("ошибка выполнения миграций auth: %w", err)
 	}
@@ -48,7 +48,7 @@ func InitDB(cfg *config.Config) (*pgxpool.Pool, error) {
 
 // CreateDefaultUser создает администратора по умолчанию, если таблица пользователей пуста
 func CreateDefaultUser(ctx context.Context, repo UserRepository) {
-	count, err := repo.CountAll()
+	count, err := repo.CountAll(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "Не удалось проверить количество пользователей", logger.Err(err))
 		return
@@ -87,7 +87,7 @@ func CreateDefaultUser(ctx context.Context, repo UserRepository) {
 		Password: hashedPassword,
 	}
 
-	if _, err := repo.Create(defaultUser); err != nil {
+	if _, err := repo.Create(ctx, defaultUser); err != nil {
 		slog.ErrorContext(ctx, "Не удалось создать default пользователя", logger.Err(err))
 		return
 	}

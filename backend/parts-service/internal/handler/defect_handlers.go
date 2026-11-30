@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"avtoplaneta/pkg/logger"
 	"parts-service/internal/catalog"
 	"parts-service/internal/service"
 )
@@ -21,13 +22,15 @@ type DefectReportPreviewResponse struct {
 func (h *Handler) PreviewDefectReportHandler(c *gin.Context) {
 	var report catalog.DefectReportRequest
 	if err := c.ShouldBindJSON(&report); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		slog.WarnContext(c.Request.Context(), "Invalid JSON in PreviewDefectReport", logger.Err(err))
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверный формат данных дефектной ведомости"})
 		return
 	}
 
 	prepared, err := h.defectReports.Preview(c.Request.Context(), report)
 	if err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		slog.ErrorContext(c.Request.Context(), "PreviewDefectReport failed", logger.Err(err))
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Сервис дефектных ведомостей временно недоступен"})
 		return
 	}
 
@@ -43,14 +46,14 @@ func (h *Handler) CreateDefectReportHandler(c *gin.Context) {
 	var defectReportData catalog.DefectReportRequest
 
 	if err := c.ShouldBindJSON(&defectReportData); err != nil {
-		slog.WarnContext(c.Request.Context(), "Invalid JSON in createDefectReport", "error", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		slog.WarnContext(c.Request.Context(), "Invalid JSON in createDefectReport", logger.Err(err))
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверный формат данных дефектной ведомости"})
 		return
 	}
 
 	userIDStr := c.GetHeader("X-User-ID")
 	if userIDStr != "" {
-		fmt.Sscanf(userIDStr, "%d", &defectReportData.SellerID)
+		_, _ = fmt.Sscanf(userIDStr, "%d", &defectReportData.SellerID)
 	}
 	defectReportData.SellerName = c.GetHeader("X-User-Name")
 
@@ -69,15 +72,21 @@ func (h *Handler) CreateDefectReportHandler(c *gin.Context) {
 
 	createdParts, err := h.defectReports.Create(c.Request.Context(), &defectReportData, true)
 	if err != nil {
-		slog.ErrorContext(c.Request.Context(), "Failed to process defect report", "error", err)
+		slog.ErrorContext(c.Request.Context(), "Failed to process defect report", logger.Err(err))
 		if service.DefectReportUnavailable(err) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Сервис дефектных ведомостей временно недоступен"})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось обработать дефектную ведомость"})
 		return
 	}
-	slog.InfoContext(c.Request.Context(), "Created defect report", "brand", defectReportData.Brand, "model", defectReportData.Model, "year", defectReportData.Year, "parts_count", len(createdParts), "seller", defectReportData.SellerName)
+	slog.InfoContext(c.Request.Context(), "Created defect report",
+		slog.String("brand", defectReportData.Brand),
+		slog.String("model", defectReportData.Model),
+		slog.Int("year", defectReportData.Year),
+		slog.Int("parts_count", len(createdParts)),
+		slog.String("seller", defectReportData.SellerName),
+	)
 
 	// Логируем активность пользователя
 	h.logUserActivity(c, "create_defect_report", "part", fmt.Sprintf("Created defect report with %d parts for %s %s %d", len(createdParts), defectReportData.Brand, defectReportData.Model, defectReportData.Year), nil)

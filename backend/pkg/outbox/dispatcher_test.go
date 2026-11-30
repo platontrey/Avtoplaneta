@@ -3,16 +3,23 @@ package outbox
 import (
 	"context"
 	"errors"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
 
 type MockStorage struct {
 	mock.Mock
+}
+
+func (m *MockStorage) WithTx(tx pgx.Tx) Storage {
+	return m
 }
 
 func (m *MockStorage) FetchPendingOutboxEvents(ctx context.Context, limit int32) ([]Event, error) {
@@ -60,6 +67,23 @@ func (m *MockMetrics) RecordEventFailed(eventType string, durationSec float64) {
 	m.failed[eventType]++
 }
 
+func assertNoDispatcherGoroutineLeak(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for {
+		buf := make([]byte, 1<<16)
+		n := runtime.Stack(buf, true)
+		stack := string(buf[:n])
+		if !strings.Contains(stack, "startCleanupLoop") && !strings.Contains(stack, "startNotifyListener") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("leaked outbox dispatcher goroutines:\n%s", stack)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestDispatcher_ProcessEvent_Success(t *testing.T) {
 	storage := new(MockStorage)
 	metrics := newMockMetrics()
@@ -91,11 +115,8 @@ func TestDispatcher_ProcessEvent_Success(t *testing.T) {
 		Metrics:      metrics,
 	})
 
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(30 * time.Millisecond)
-		cancel()
-	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
@@ -103,6 +124,7 @@ func TestDispatcher_ProcessEvent_Success(t *testing.T) {
 
 	storage.AssertExpectations(t)
 	assert.Equal(t, 1, metrics.processed["order_created"])
+	assertNoDispatcherGoroutineLeak(t)
 }
 
 func TestDispatcher_ProcessEvent_Failure(t *testing.T) {
@@ -132,17 +154,15 @@ func TestDispatcher_ProcessEvent_Failure(t *testing.T) {
 		Metrics:      metrics,
 	})
 
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(30 * time.Millisecond)
-		cancel()
-	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
 
 	storage.AssertExpectations(t)
 	assert.Equal(t, 1, metrics.failed["part_created"])
+	assertNoDispatcherGoroutineLeak(t)
 }
 
 func TestDispatcher_CleanupLoop(t *testing.T) {
@@ -161,14 +181,12 @@ func TestDispatcher_CleanupLoop(t *testing.T) {
 		PollInterval:    100 * time.Millisecond,
 	})
 
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(40 * time.Millisecond)
-		cancel()
-	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
 
 	storage.AssertCalled(t, "CleanupProcessedOutboxEvents", mock.Anything)
+	assertNoDispatcherGoroutineLeak(t)
 }

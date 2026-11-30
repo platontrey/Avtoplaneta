@@ -3,9 +3,6 @@ package domain
 import (
 	"errors"
 	"strconv"
-	"time"
-
-	"avtoplaneta/pkg/timeutil"
 )
 
 // ValidatePart выполняет валидацию данных запчасти
@@ -118,10 +115,4 @@ func ProcessPartUpdates(updates map[string]interface{}, part *Part) (map[string]
 		}
 	}
 	return processedUpdates, nil
-}
-
-// FormatTimeUntil форматирует человекочитаемое время до будущей даты.
-// Делегирует платформенной функции avtoplaneta/pkg/timeutil.FormatTimeUntil.
-func FormatTimeUntil(targetTime time.Time, now time.Time) string {
-	return timeutil.FormatTimeUntil(targetTime, now)
 }

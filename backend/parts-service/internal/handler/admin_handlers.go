@@ -77,23 +77,23 @@ func (h *Handler) BulkDeletePartsHandler(c *gin.Context) {
 		return
 	}
 
-	var protoReq partsv1.BulkDeletePartsRequest
+	protoReq := &partsv1.BulkDeletePartsRequest{}
 	unmarshaler := protojson.UnmarshalOptions{DiscardUnknown: true}
-	if err := unmarshaler.Unmarshal(bodyBytes, &protoReq); err != nil {
+	if err := unmarshaler.Unmarshal(bodyBytes, protoReq); err != nil {
 		legacyReq, errLegacy := parseBulkDeleteLegacyJSON(bodyBytes)
 		if errLegacy != nil {
 			slog.ErrorContext(c.Request.Context(), "BulkDeletePartsHandler: Failed to unmarshal request", logger.Err(err))
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Неверный формат данных"})
 			return
 		}
-		protoReq = *legacyReq
+		protoReq = legacyReq
 	}
 
 	ctx := c.Request.Context()
-	deletedCount, err := h.inventoryService.BulkDeletePartsWithProto(ctx, &protoReq)
+	deletedCount, err := h.inventoryService.BulkDeletePartsWithProto(ctx, protoReq)
 	if err != nil {
 		slog.ErrorContext(ctx, "BulkDeletePartsHandler: Failed to bulk delete parts", logger.Err(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось удалить запчасти"})
 		return
 	}
 
@@ -128,7 +128,7 @@ func (h *Handler) BulkUpdatePartsHandler(c *gin.Context) {
 		protoReq.Parts = legacyParts
 	}
 
-	if protoReq.Scope == nil && len(protoReq.Parts) == 0 {
+	if protoReq.GetScope() == nil && len(protoReq.GetParts()) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Не указана область выборки (scope) для обновления"})
 		return
 	}
@@ -137,7 +137,7 @@ func (h *Handler) BulkUpdatePartsHandler(c *gin.Context) {
 	updatedCount, err := h.inventoryService.BulkUpdateParts(ctx, &protoReq)
 	if err != nil {
 		slog.ErrorContext(ctx, "BulkUpdatePartsHandler: Failed to bulk update parts", logger.Err(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось обновить запчасти"})
 		return
 	}
 
@@ -169,16 +169,16 @@ func (h *Handler) DeleteZeroQuantityPartsBySupplierHandler(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	slog.DebugContext(ctx, "DeleteZeroQuantityPartsBySupplierHandler started", "supplier_code", supplierCode)
+	slog.DebugContext(ctx, "DeleteZeroQuantityPartsBySupplierHandler started", slog.String("supplier_code", supplierCode))
 
 	deletedCount, err := h.inventoryService.DeleteZeroQuantityPartsBySupplier(ctx, supplierCode)
 	if err != nil {
-		slog.ErrorContext(ctx, "DeleteZeroQuantityPartsBySupplierHandler: error deleting parts", "supplier_code", supplierCode, "error", err)
+		slog.ErrorContext(ctx, "DeleteZeroQuantityPartsBySupplierHandler: error deleting parts", slog.String("supplier_code", supplierCode), logger.Err(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось удалить запчасти"})
 		return
 	}
 
-	slog.InfoContext(ctx, "DeleteZeroQuantityPartsBySupplierHandler: successfully deleted parts", "deleted_count", deletedCount, "supplier_code", supplierCode)
+	slog.InfoContext(ctx, "DeleteZeroQuantityPartsBySupplierHandler: successfully deleted parts", slog.Int64("deleted_count", deletedCount), slog.String("supplier_code", supplierCode))
 
 	// Логируем массовое удаление запчастей с quantity=0
 	h.logUserActivity(c, "delete_zero_quantity_parts", "part", fmt.Sprintf("Deleted %d zero-quantity parts for supplier code: %s", deletedCount, supplierCode), nil)
@@ -306,4 +306,3 @@ func (h *Handler) DeleteShelfHandler(c *gin.Context) {
 		"id":      id,
 	})
 }
-

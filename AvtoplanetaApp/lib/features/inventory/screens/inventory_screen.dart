@@ -20,6 +20,7 @@ import '../providers/inventory_provider.dart';
 import '../providers/part_catalog_provider.dart';
 import '../providers/vehicle_catalog_provider.dart';
 import '../widgets/bulk_part_actions.dart';
+import '../widgets/part_context_sheet.dart';
 import '../widgets/photo_viewer_dialog.dart';
 import '../widgets/vehicle_picker_field.dart';
 
@@ -40,7 +41,8 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
   bool _selectAllByQuery = false;
 
   List<Part> _infiniteParts = [];
-  int _nextInfinitePage = 2;
+  String _nextInfiniteCursor = '';
+  final List<String> _cursorHistory = [];
   bool _isLoadingMore = false;
   bool _hasMoreInfinite = true;
   InventoryFilter? _lastFilter;
@@ -88,12 +90,15 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
 
   Future<void> _loadMoreInfinite() async {
     final filter = ref.read(inventoryFilterProvider);
-    if (filter.pageSize != 'all' || _isLoadingMore || !_hasMoreInfinite) {
+    if (filter.pageSize != 'all' ||
+        _isLoadingMore ||
+        !_hasMoreInfinite ||
+        _nextInfiniteCursor.isEmpty) {
       return;
     }
     setState(() => _isLoadingMore = true);
     try {
-      final params = filter.copyWith(page: _nextInfinitePage).toQueryParameters(overrideLimit: 20);
+      final params = filter.copyWith(cursor: _nextInfiniteCursor).toQueryParameters(overrideLimit: 20);
       final response = await apiClient.dio.get(
         '/api/v1/inventory',
         queryParameters: params,
@@ -114,8 +119,17 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
           if (_selectAllByQuery) {
             _selectedPartIds.addAll(newParts.map((p) => p.id));
           }
-          _nextInfinitePage++;
-          _hasMoreInfinite = newParts.length >= 20;
+          final nextCursor = responseData is Map
+              ? (responseData['next_cursor'] ?? responseData['nextCursor'])
+                      ?.toString() ??
+                  ''
+              : '';
+          final apiHasMore = responseData is Map &&
+              (responseData['has_more'] == true ||
+                  responseData['hasMore'] == true) &&
+              nextCursor.isNotEmpty;
+          _nextInfiniteCursor = nextCursor;
+          _hasMoreInfinite = apiHasMore;
           _isLoadingMore = false;
         });
       }
@@ -130,9 +144,10 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
     setState(() {});
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 400), () {
+      _cursorHistory.clear();
       ref
           .read(inventoryFilterProvider.notifier)
-          .update((f) => f.copyWith(search: value, page: 1));
+          .update((f) => f.copyWith(search: value, cursor: ''));
     });
   }
 
@@ -229,14 +244,15 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
       if (_lastFilter != filter) {
         _lastFilter = filter;
         _infiniteParts = List.from(data.parts);
-        _nextInfinitePage = 2;
-        _hasMoreInfinite = data.parts.length >= 20;
+        _nextInfiniteCursor = data.nextCursor;
+        _hasMoreInfinite = data.hasMore && data.nextCursor.isNotEmpty;
       } else if (!_samePartPrefix(_infiniteParts, data.parts)) {
         _infiniteParts = [
           ...data.parts,
           ..._infiniteParts.skip(data.parts.length),
         ];
-        _hasMoreInfinite = data.parts.length >= 20;
+        _nextInfiniteCursor = data.nextCursor;
+        _hasMoreInfinite = data.hasMore && data.nextCursor.isNotEmpty;
       }
     }
 
@@ -529,8 +545,9 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                     tooltip: 'Сколько показывать',
                     initialValue: filter.pageSize,
                     onSelected: (mode) {
+                      _cursorHistory.clear();
                       ref.read(inventoryFilterProvider.notifier).update(
-                            (f) => f.copyWith(pageSize: mode, page: 1),
+                            (f) => f.copyWith(pageSize: mode, cursor: ''),
                           );
                     },
                     child: Container(
@@ -657,14 +674,30 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
             ),
             // Пагинация
             if (filter.pageSize != 'all' &&
-                data.total > (int.tryParse(filter.pageSize) ?? 20) &&
+                (_cursorHistory.isNotEmpty ||
+                    (data.hasMore && data.nextCursor.isNotEmpty)) &&
                 !_selectionMode)
               _Pagination(
-                current: filter.page,
-                total: (data.total / (int.tryParse(filter.pageSize) ?? 20)).ceil(),
-                onPage: (p) => ref
-                    .read(inventoryFilterProvider.notifier)
-                    .update((f) => f.copyWith(page: p)),
+                current: _cursorHistory.length + 1,
+                total: (data.total / (int.tryParse(filter.pageSize) ?? 20))
+                    .ceil()
+                    .clamp(1, 999999),
+                canPrev: _cursorHistory.isNotEmpty,
+                canNext: data.hasMore && data.nextCursor.isNotEmpty,
+                onPrev: () {
+                  if (_cursorHistory.isEmpty) return;
+                  final prevCursor = _cursorHistory.removeLast();
+                  ref
+                      .read(inventoryFilterProvider.notifier)
+                      .update((f) => f.copyWith(cursor: prevCursor));
+                },
+                onNext: () {
+                  if (!data.hasMore || data.nextCursor.isEmpty) return;
+                  setState(() => _cursorHistory.add(filter.cursor));
+                  ref
+                      .read(inventoryFilterProvider.notifier)
+                      .update((f) => f.copyWith(cursor: data.nextCursor));
+                },
               ),
           ],
         ),
@@ -779,6 +812,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
       ),
     );
     if (result != null && mounted) {
+      _cursorHistory.clear();
       ref.read(inventoryFilterProvider.notifier).state = result;
     }
   }
@@ -792,6 +826,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
           label: Text(label),
           visualDensity: VisualDensity.compact,
           onDeleted: () {
+            _cursorHistory.clear();
             ref.read(inventoryFilterProvider.notifier).state = cleared;
           },
         ),
@@ -801,152 +836,152 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
     if (filter.category.isNotEmpty) {
       addChip(
         'Категория: ${filter.category}',
-        filter.copyWith(category: '', page: 1),
+        filter.copyWith(category: '', cursor: ''),
       );
     }
     if (filter.brand.isNotEmpty) {
-      addChip('Бренд: ${filter.brand}', filter.copyWith(brand: '', page: 1));
+      addChip('Бренд: ${filter.brand}', filter.copyWith(brand: '', cursor: ''));
     }
     if (filter.model.isNotEmpty) {
-      addChip('Модель: ${filter.model}', filter.copyWith(model: '', page: 1));
+      addChip('Модель: ${filter.model}', filter.copyWith(model: '', cursor: ''));
     }
     if (filter.location.isNotEmpty) {
       addChip(
         'Место: ${filter.location}',
-        filter.copyWith(location: '', page: 1),
+        filter.copyWith(location: '', cursor: ''),
       );
     }
     if (filter.salesman.isNotEmpty) {
       addChip(
         'Продавец: ${filter.salesman}',
-        filter.copyWith(salesman: '', page: 1),
+        filter.copyWith(salesman: '', cursor: ''),
       );
     }
     if (filter.status.isNotEmpty) {
       addChip(
         filter.status == 'true' ? 'Доступно' : 'Недоступно',
-        filter.copyWith(status: '', page: 1),
+        filter.copyWith(status: '', cursor: ''),
       );
     }
     if (filter.hasPhoto != 'all') {
       addChip(
         filter.hasPhoto == 'with' ? 'С фото' : 'Без фото',
-        filter.copyWith(hasPhoto: 'all', page: 1),
+        filter.copyWith(hasPhoto: 'all', cursor: ''),
       );
     }
     if (filter.pageSize != 'all') {
       addChip(
         'Показывать: ${filter.pageSize} / стр',
-        filter.copyWith(pageSize: 'all', page: 1),
+        filter.copyWith(pageSize: 'all', cursor: ''),
       );
     }
     if (filter.number.isNotEmpty) {
-      addChip('Номер: ${filter.number}', filter.copyWith(number: '', page: 1));
+      addChip('Номер: ${filter.number}', filter.copyWith(number: '', cursor: ''));
     }
     if (filter.oemCode.isNotEmpty) {
-      addChip('OEM: ${filter.oemCode}', filter.copyWith(oemCode: '', page: 1));
+      addChip('OEM: ${filter.oemCode}', filter.copyWith(oemCode: '', cursor: ''));
     }
     if (filter.vin.isNotEmpty) {
-      addChip('VIN: ${filter.vin}', filter.copyWith(vin: '', page: 1));
+      addChip('VIN: ${filter.vin}', filter.copyWith(vin: '', cursor: ''));
     }
     if (filter.carReleasePeriod.isNotEmpty) {
-      addChip('Период: ${filter.carReleasePeriod}', filter.copyWith(carReleasePeriod: '', page: 1));
+      addChip('Период: ${filter.carReleasePeriod}', filter.copyWith(carReleasePeriod: '', cursor: ''));
     }
     if (filter.bodyBrand.isNotEmpty) {
-      addChip('Кузов: ${filter.bodyBrand}', filter.copyWith(bodyBrand: '', page: 1));
+      addChip('Кузов: ${filter.bodyBrand}', filter.copyWith(bodyBrand: '', cursor: ''));
     }
     if (filter.engineBrand.isNotEmpty) {
-      addChip('Двигатель: ${filter.engineBrand}', filter.copyWith(engineBrand: '', page: 1));
+      addChip('Двигатель: ${filter.engineBrand}', filter.copyWith(engineBrand: '', cursor: ''));
     }
     if (filter.carReleaseDate.isNotEmpty) {
-      addChip('Год: ${filter.carReleaseDate}', filter.copyWith(carReleaseDate: '', page: 1));
+      addChip('Год: ${filter.carReleaseDate}', filter.copyWith(carReleaseDate: '', cursor: ''));
     }
     if (filter.transmission.isNotEmpty) {
-      addChip('КПП: ${filter.transmission}', filter.copyWith(transmission: '', page: 1));
+      addChip('КПП: ${filter.transmission}', filter.copyWith(transmission: '', cursor: ''));
     }
     if (filter.drive.isNotEmpty) {
-      addChip('Привод: ${filter.drive}', filter.copyWith(drive: '', page: 1));
+      addChip('Привод: ${filter.drive}', filter.copyWith(drive: '', cursor: ''));
     }
     if (filter.condition.isNotEmpty) {
-      addChip('Состояние: ${filter.condition}', filter.copyWith(condition: '', page: 1));
+      addChip('Состояние: ${filter.condition}', filter.copyWith(condition: '', cursor: ''));
     }
     if (filter.manufacturer.isNotEmpty) {
-      addChip('Производитель: ${filter.manufacturer}', filter.copyWith(manufacturer: '', page: 1));
+      addChip('Производитель: ${filter.manufacturer}', filter.copyWith(manufacturer: '', cursor: ''));
     }
     if (filter.defect.isNotEmpty) {
-      addChip('Дефект: ${filter.defect}', filter.copyWith(defect: '', page: 1));
+      addChip('Дефект: ${filter.defect}', filter.copyWith(defect: '', cursor: ''));
     }
     if (filter.color.isNotEmpty) {
-      addChip('Цвет: ${filter.color}', filter.copyWith(color: '', page: 1));
+      addChip('Цвет: ${filter.color}', filter.copyWith(color: '', cursor: ''));
     }
     if (filter.address.isNotEmpty) {
-      addChip('Адрес: ${filter.address}', filter.copyWith(address: '', page: 1));
+      addChip('Адрес: ${filter.address}', filter.copyWith(address: '', cursor: ''));
     }
     if (filter.minPrice.isNotEmpty) {
-      addChip('Цена от: ${filter.minPrice} ₽', filter.copyWith(minPrice: '', page: 1));
+      addChip('Цена от: ${filter.minPrice} ₽', filter.copyWith(minPrice: '', cursor: ''));
     }
     if (filter.maxPrice.isNotEmpty) {
-      addChip('Цена до: ${filter.maxPrice} ₽', filter.copyWith(maxPrice: '', page: 1));
+      addChip('Цена до: ${filter.maxPrice} ₽', filter.copyWith(maxPrice: '', cursor: ''));
     }
     if (filter.minQuantity.isNotEmpty) {
-      addChip('Кол-во от: ${filter.minQuantity}', filter.copyWith(minQuantity: '', page: 1));
+      addChip('Кол-во от: ${filter.minQuantity}', filter.copyWith(minQuantity: '', cursor: ''));
     }
     if (filter.maxQuantity.isNotEmpty) {
-      addChip('Кол-во до: ${filter.maxQuantity}', filter.copyWith(maxQuantity: '', page: 1));
+      addChip('Кол-во до: ${filter.maxQuantity}', filter.copyWith(maxQuantity: '', cursor: ''));
     }
     if (filter.frontRear.isNotEmpty) {
       final label = filter.frontRear == 'F'
           ? 'F (Перед)'
           : (filter.frontRear == 'R' ? 'R (Зад)' : filter.frontRear);
-      addChip('Перед/зад: $label', filter.copyWith(frontRear: '', page: 1));
+      addChip('Перед/зад: $label', filter.copyWith(frontRear: '', cursor: ''));
     }
     if (filter.leftRight.isNotEmpty) {
       final label = filter.leftRight == 'L'
           ? 'L (Лево)'
           : (filter.leftRight == 'R' ? 'R (Право)' : filter.leftRight);
-      addChip('Право/лево: $label', filter.copyWith(leftRight: '', page: 1));
+      addChip('Право/лево: $label', filter.copyWith(leftRight: '', cursor: ''));
     }
     if (filter.topBottom.isNotEmpty) {
-      addChip('Верх/низ: ${filter.topBottom}', filter.copyWith(topBottom: '', page: 1));
+      addChip('Верх/низ: ${filter.topBottom}', filter.copyWith(topBottom: '', cursor: ''));
     }
     if (filter.manufacturerCode.isNotEmpty) {
-      addChip('Код произв.: ${filter.manufacturerCode}', filter.copyWith(manufacturerCode: '', page: 1));
+      addChip('Код произв.: ${filter.manufacturerCode}', filter.copyWith(manufacturerCode: '', cursor: ''));
     }
     if (filter.supplierCode.isNotEmpty) {
-      addChip('Код поставки: ${filter.supplierCode}', filter.copyWith(supplierCode: '', page: 1));
+      addChip('Код поставки: ${filter.supplierCode}', filter.copyWith(supplierCode: '', cursor: ''));
     }
     if (filter.transmissionModel.isNotEmpty) {
-      addChip('Модель КПП: ${filter.transmissionModel}', filter.copyWith(transmissionModel: '', page: 1));
+      addChip('Модель КПП: ${filter.transmissionModel}', filter.copyWith(transmissionModel: '', cursor: ''));
     }
     if (filter.wearPercentage.isNotEmpty) {
-      addChip('Износ: ${filter.wearPercentage}', filter.copyWith(wearPercentage: '', page: 1));
+      addChip('Износ: ${filter.wearPercentage}', filter.copyWith(wearPercentage: '', cursor: ''));
     }
     if (filter.season.isNotEmpty) {
-      addChip('Сезон: ${filter.season}', filter.copyWith(season: '', page: 1));
+      addChip('Сезон: ${filter.season}', filter.copyWith(season: '', cursor: ''));
     }
     if (filter.diameter.isNotEmpty) {
-      addChip('Диаметр: ${filter.diameter}', filter.copyWith(diameter: '', page: 1));
+      addChip('Диаметр: ${filter.diameter}', filter.copyWith(diameter: '', cursor: ''));
     }
     if (filter.width.isNotEmpty) {
-      addChip('Ширина: ${filter.width}', filter.copyWith(width: '', page: 1));
+      addChip('Ширина: ${filter.width}', filter.copyWith(width: '', cursor: ''));
     }
     if (filter.profile.isNotEmpty) {
-      addChip('Профиль: ${filter.profile}', filter.copyWith(profile: '', page: 1));
+      addChip('Профиль: ${filter.profile}', filter.copyWith(profile: '', cursor: ''));
     }
     if (filter.tireQuantity.isNotEmpty) {
-      addChip('Кол-во шин: ${filter.tireQuantity}', filter.copyWith(tireQuantity: '', page: 1));
+      addChip('Кол-во шин: ${filter.tireQuantity}', filter.copyWith(tireQuantity: '', cursor: ''));
     }
     if (filter.drilling.isNotEmpty) {
-      addChip('Сверловка: ${filter.drilling}', filter.copyWith(drilling: '', page: 1));
+      addChip('Сверловка: ${filter.drilling}', filter.copyWith(drilling: '', cursor: ''));
     }
     if (filter.offset.isNotEmpty) {
-      addChip('Вылет: ${filter.offset}', filter.copyWith(offset: '', page: 1));
+      addChip('Вылет: ${filter.offset}', filter.copyWith(offset: '', cursor: ''));
     }
     if (filter.centerHoleDiameter.isNotEmpty) {
-      addChip('Диаметр ЦО: ${filter.centerHoleDiameter}', filter.copyWith(centerHoleDiameter: '', page: 1));
+      addChip('Диаметр ЦО: ${filter.centerHoleDiameter}', filter.copyWith(centerHoleDiameter: '', cursor: ''));
     }
     if (filter.tireModel.isNotEmpty) {
-      addChip('Модель шины: ${filter.tireModel}', filter.copyWith(tireModel: '', page: 1));
+      addChip('Модель шины: ${filter.tireModel}', filter.copyWith(tireModel: '', cursor: ''));
     }
 
     return SizedBox(
@@ -1369,7 +1404,7 @@ class _InventoryFilterSheetState extends ConsumerState<_InventoryFilterSheet> {
         status: _status,
         hasPhoto: _hasPhoto,
         pageSize: _pageSize,
-        page: 1,
+        cursor: '',
       ),
     );
   }
@@ -2181,6 +2216,19 @@ class _PartCard extends StatelessWidget {
         ? apiClient.resolveUrl(part.photos.first)
         : null;
     final positions = _positionParts(part);
+    final carLabel = [
+      part.brand,
+      part.model,
+    ].where((e) => e != null && e.isNotEmpty).join(' • ');
+
+    void openMenu([PartPropertyTarget? target]) {
+      showPartContextSheet(
+        context,
+        part: part,
+        target: target,
+        onSelectPart: selectionMode ? null : onLongPress,
+      );
+    }
 
     return Card(
       color: selected ? AppTheme.primaryColor.withValues(alpha: 0.18) : null,
@@ -2246,51 +2294,69 @@ class _PartCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 4),
-                    if (part.brand != null || part.model != null)
-                      Text(
-                        [
-                          part.brand,
-                          part.model,
-                        ].where((e) => e != null && e.isNotEmpty).join(' • '),
-                        style: const TextStyle(
-                          color: AppTheme.mutedColor,
-                          fontSize: 12,
+                    if (carLabel.isNotEmpty)
+                      GestureDetector(
+                        onLongPress: selectionMode
+                            ? null
+                            : () => openMenu(
+                                  PartPropertyTarget(
+                                    label: 'Автомобиль',
+                                    value: carLabel,
+                                    code: 'car',
+                                  ),
+                                ),
+                        child: Text(
+                          carLabel,
+                          style: const TextStyle(
+                            color: AppTheme.mutedColor,
+                            fontSize: 12,
+                          ),
                         ),
                       ),
                     if (positions.isNotEmpty) ...[
                       const SizedBox(height: 4),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF0284C7).withValues(alpha: 0.18),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                            color: const Color(0xFF38BDF8).withValues(alpha: 0.4),
-                            width: 0.5,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              LucideIcons.compass,
-                              size: 11,
-                              color: Color(0xFF38BDF8),
-                            ),
-                            const SizedBox(width: 4),
-                            Flexible(
-                              child: Text(
-                                positions.join(' • '),
-                                style: const TextStyle(
-                                  color: Color(0xFF38BDF8),
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
+                      GestureDetector(
+                        onLongPress: selectionMode
+                            ? null
+                            : () => openMenu(
+                                  PartPropertyTarget(
+                                    label: 'Положение',
+                                    value: positions.join(' '),
+                                  ),
                                 ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0284C7).withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: const Color(0xFF38BDF8).withValues(alpha: 0.4),
+                              width: 0.5,
                             ),
-                          ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                LucideIcons.compass,
+                                size: 11,
+                                color: Color(0xFF38BDF8),
+                              ),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  positions.join(' • '),
+                                  style: const TextStyle(
+                                    color: Color(0xFF38BDF8),
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ],
@@ -2300,9 +2366,31 @@ class _PartCard extends StatelessWidget {
                       runSpacing: 5,
                       children: [
                         if (part.bodyBrand != null && part.bodyBrand!.trim().isNotEmpty)
-                          _chip(part.bodyBrand!.trim(), AppTheme.primaryColor),
+                          GestureDetector(
+                            onLongPress: selectionMode
+                                ? null
+                                : () => openMenu(
+                                      PartPropertyTarget(
+                                        label: 'Марка кузова',
+                                        value: part.bodyBrand!.trim(),
+                                        code: 'body_brand',
+                                      ),
+                                    ),
+                            child: _chip(part.bodyBrand!.trim(), AppTheme.primaryColor),
+                          ),
                         if (part.location.isNotEmpty)
-                          _chip(part.location, AppTheme.successColor),
+                          GestureDetector(
+                            onLongPress: selectionMode
+                                ? null
+                                : () => openMenu(
+                                      PartPropertyTarget(
+                                        label: 'Место',
+                                        value: part.location,
+                                        code: 'location',
+                                      ),
+                                    ),
+                            child: _chip(part.location, AppTheme.successColor),
+                          ),
                       ],
                     ),
                   ],
@@ -2317,16 +2405,28 @@ class _PartCard extends StatelessWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(
-                    part.price > 0
-                        ? '${part.price.toStringAsFixed(0)} ₽'
-                        : 'отсутствует',
-                    style: TextStyle(
-                      color: part.price > 0
-                          ? AppTheme.primaryColor
-                          : AppTheme.warningColor,
-                      fontWeight: FontWeight.bold,
-                      fontSize: part.price > 0 ? 15 : 13,
+                  GestureDetector(
+                    onLongPress: selectionMode || part.price <= 0
+                        ? null
+                        : () => openMenu(
+                              PartPropertyTarget(
+                                label: 'Цена',
+                                value: part.price.toStringAsFixed(0),
+                                code: 'price',
+                                searchable: false,
+                              ),
+                            ),
+                    child: Text(
+                      part.price > 0
+                          ? '${part.price.toStringAsFixed(0)} ₽'
+                          : 'отсутствует',
+                      style: TextStyle(
+                        color: part.price > 0
+                            ? AppTheme.primaryColor
+                            : AppTheme.warningColor,
+                        fontWeight: FontWeight.bold,
+                        fontSize: part.price > 0 ? 15 : 13,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -2339,6 +2439,21 @@ class _PartCard extends StatelessWidget {
                       fontSize: 12,
                     ),
                   ),
+                  if (!selectionMode) ...[
+                    const SizedBox(height: 4),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => openMenu(),
+                      child: const Padding(
+                        padding: EdgeInsets.all(4),
+                        child: Icon(
+                          LucideIcons.ellipsis_vertical,
+                          size: 16,
+                          color: AppTheme.mutedColor,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ],
@@ -2595,11 +2710,17 @@ class _BulkActionBar extends StatelessWidget {
 class _Pagination extends StatelessWidget {
   final int current;
   final int total;
-  final void Function(int) onPage;
+  final bool canPrev;
+  final bool canNext;
+  final VoidCallback onPrev;
+  final VoidCallback onNext;
   const _Pagination({
     required this.current,
     required this.total,
-    required this.onPage,
+    required this.canPrev,
+    required this.canNext,
+    required this.onPrev,
+    required this.onNext,
   });
 
   @override
@@ -2611,7 +2732,7 @@ class _Pagination extends StatelessWidget {
         children: [
           IconButton(
             icon: const Icon(LucideIcons.chevron_left),
-            onPressed: current > 1 ? () => onPage(current - 1) : null,
+            onPressed: canPrev ? onPrev : null,
           ),
           Text(
             '$current / $total',
@@ -2619,7 +2740,7 @@ class _Pagination extends StatelessWidget {
           ),
           IconButton(
             icon: const Icon(LucideIcons.chevron_right),
-            onPressed: current < total ? () => onPage(current + 1) : null,
+            onPressed: canNext ? onNext : null,
           ),
         ],
       ),

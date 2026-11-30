@@ -46,9 +46,9 @@ func (l *UserActivityLog) ToProto() *authv1.ActivityLog {
 	return protoLog
 }
 
-// UserFromCreateProto создает DTO CreateUserRequest из Protobuf запроса, используя безопасные геттеры.
-func UserFromCreateProto(req *authv1.CreateUserRequest) CreateUserRequest {
-	return CreateUserRequest{
+// UserFromCreateProto создает CreateUserInput из Protobuf запроса, используя безопасные геттеры.
+func UserFromCreateProto(req *authv1.CreateUserRequest) CreateUserInput {
+	return CreateUserInput{
 		Username:  req.GetUsername(),
 		Email:     req.GetEmail(),
 		Name:      req.GetName(),
@@ -60,9 +60,9 @@ func UserFromCreateProto(req *authv1.CreateUserRequest) CreateUserRequest {
 	}
 }
 
-// UserFromUpdateProto создает DTO UpdateUserRequest из Protobuf запроса, используя безопасные геттеры.
-func UserFromUpdateProto(req *authv1.UpdateUserRequest) UpdateUserRequest {
-	return UpdateUserRequest{
+// UserFromUpdateProto создает UpdateUserInput из Protobuf запроса, используя безопасные геттеры.
+func UserFromUpdateProto(req *authv1.UpdateUserRequest) UpdateUserInput {
+	return UpdateUserInput{
 		Username:  req.GetUsername(),
 		Name:      req.GetName(),
 		Email:     req.GetEmail(),

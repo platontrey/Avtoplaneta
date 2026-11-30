@@ -164,7 +164,7 @@ function PartsList({ parts, isLoading, error, onLoadMore, hasMore, isInfiniteScr
         if (!activeFilters) return undefined;
         const result: Record<string, string> = {};
         for (const [key, value] of Object.entries(activeFilters)) {
-            if (value !== undefined && value !== null && String(value).trim() !== '' && key !== 'limit' && key !== 'page') {
+            if (value !== undefined && value !== null && String(value).trim() !== '' && key !== 'limit' && key !== 'cursor') {
                 result[key] = String(value).trim();
             }
         }

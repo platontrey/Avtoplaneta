@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { calcOrderTotal } from './orderHelpers';
+import { calcOrderTotal, formatOrderDateTime, formatOrderTimeAgo } from './orderHelpers';
 import type { Order } from '@/lib/types';
 
 describe('calcOrderTotal', () => {
@@ -45,5 +45,28 @@ describe('calcOrderTotal', () => {
       discount: 0,
     };
     expect(calcOrderTotal(order as Order)).toBe(0);
+  });
+});
+
+describe('order date & relative time formatters', () => {
+  it('formats valid ISO timestamp and handles missing/invalid gracefully', () => {
+    expect(formatOrderDateTime(undefined, '—')).toBe('—');
+    expect(formatOrderDateTime('not-a-date', 'Сегодня')).toBe('Сегодня');
+
+    const formatted = formatOrderDateTime('2026-08-06T12:30:00.000Z');
+    expect(formatted).toMatch(/\d{2}\.\d{2}\.\d{4}/);
+    expect(formatted).toMatch(/\d{2}:\d{2}/);
+  });
+
+  it('formats relative time with Russian pluralization', () => {
+    const now = new Date('2026-08-06T12:30:00Z');
+
+    expect(formatOrderTimeAgo(undefined, now)).toBe('');
+    expect(formatOrderTimeAgo('invalid', now)).toBe('');
+    expect(formatOrderTimeAgo('2026-08-06T12:29:40Z', now)).toBe('только что');
+    expect(formatOrderTimeAgo('2026-08-06T12:15:00Z', now)).toBe('15 мин. назад');
+    expect(formatOrderTimeAgo('2026-08-06T09:30:00Z', now)).toBe('3 ч. назад');
+    expect(formatOrderTimeAgo('2026-08-04T12:30:00Z', now)).toBe('2 дня назад');
+    expect(formatOrderTimeAgo('2026-08-01T12:30:00Z', now)).toBe('5 дней назад');
   });
 });

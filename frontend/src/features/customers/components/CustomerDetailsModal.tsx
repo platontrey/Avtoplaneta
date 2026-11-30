@@ -19,6 +19,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { AlertTriangle, ShoppingBag, Copy, Check, Edit, ExternalLink } from 'lucide-react';
+import { formatOrderDateTime } from '@/features/orders/utils/orderHelpers';
 import { CATEGORY_LABELS } from '../constants';
 
 export interface CustomerDetailsModalProps {
@@ -220,7 +221,7 @@ export const CustomerDetailsModal: React.FC<CustomerDetailsModalProps> = ({
                               </Badge>
                             </TableCell>
                             <TableCell className="text-muted-foreground whitespace-nowrap text-[11px]">
-                              {o.created_at_formatted || o.created_at?.slice(0, 10)}
+                              {formatOrderDateTime(o.created_at, o.created_at?.slice(0, 10) || '')}
                             </TableCell>
                           </TableRow>
                         );

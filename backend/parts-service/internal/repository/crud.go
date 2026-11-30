@@ -1,9 +1,9 @@
 package repository
 
 import (
-	"errors"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -16,12 +16,143 @@ import (
 	"parts-service/internal/domain"
 )
 
+func marshalPhotosJSON(part *domain.Part) ([]byte, error) {
+	if part.Photo != "" && len(part.Photos) == 0 {
+		data, err := json.Marshal(domain.StringArray{part.Photo})
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal single photo: %w", err)
+		}
+		return data, nil
+	}
+	data, err := json.Marshal(part.Photos)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal photos: %w", err)
+	}
+	return data, nil
+}
+
+func marshalUpdatePhotosValue(value interface{}) (interface{}, error) {
+	switch v := value.(type) {
+	case domain.StringArray:
+		data, err := json.Marshal(v)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal photos StringArray: %w", err)
+		}
+		return data, nil
+	case []string:
+		data, err := json.Marshal(v)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal photos slice: %w", err)
+		}
+		return data, nil
+	default:
+		return value, nil
+	}
+}
+
+func setWhitelistedPartColumn(builder squirrel.UpdateBuilder, key string, value interface{}) (squirrel.UpdateBuilder, error) {
+	switch key {
+	case "name":
+		return builder.Set("name", value), nil
+	case "quantity":
+		return builder.Set("quantity", value), nil
+	case "description":
+		return builder.Set("description", value), nil
+	case "category":
+		return builder.Set("category", value), nil
+	case "price":
+		return builder.Set("price", value), nil
+	case "salesman":
+		return builder.Set("salesman", value), nil
+	case "location":
+		return builder.Set("location", value), nil
+	case "address":
+		return builder.Set("address", value), nil
+	case "status":
+		return builder.Set("status", value), nil
+	case "brand":
+		return builder.Set("brand", value), nil
+	case "model":
+		return builder.Set("model", value), nil
+	case "photos":
+		val, err := marshalUpdatePhotosValue(value)
+		if err != nil {
+			return builder, err
+		}
+		return builder.Set("photos", val), nil
+	case "seller_id":
+		return builder.Set("seller_id", value), nil
+	case "to_delete_at":
+		return builder.Set("to_delete_at", value), nil
+	case "vin":
+		return builder.Set("vin", value), nil
+	case "body_brand":
+		return builder.Set("body_brand", value), nil
+	case "engine_brand":
+		return builder.Set("engine_brand", value), nil
+	case "car_release_date":
+		return builder.Set("car_release_date", value), nil
+	case "car_release_period":
+		return builder.Set("car_release_period", value), nil
+	case "front_rear":
+		return builder.Set("front_rear", value), nil
+	case "left_right":
+		return builder.Set("left_right", value), nil
+	case "top_bottom":
+		return builder.Set("top_bottom", value), nil
+	case "number":
+		return builder.Set("number", value), nil
+	case "manufacturer":
+		return builder.Set("manufacturer", value), nil
+	case "manufacturer_code":
+		return builder.Set("manufacturer_code", value), nil
+	case "oem_code":
+		return builder.Set("oem_code", value), nil
+	case "color":
+		return builder.Set("color", value), nil
+	case "condition":
+		return builder.Set("condition", value), nil
+	case "supplier_code":
+		return builder.Set("supplier_code", value), nil
+	case "defect":
+		return builder.Set("defect", value), nil
+	case "transmission":
+		return builder.Set("transmission", value), nil
+	case "transmission_model":
+		return builder.Set("transmission_model", value), nil
+	case "drive":
+		return builder.Set("drive", value), nil
+	case "wear_percentage":
+		return builder.Set("wear_percentage", value), nil
+	case "season":
+		return builder.Set("season", value), nil
+	case "diameter":
+		return builder.Set("diameter", value), nil
+	case "width":
+		return builder.Set("width", value), nil
+	case "profile":
+		return builder.Set("profile", value), nil
+	case "tire_quantity":
+		return builder.Set("tire_quantity", value), nil
+	case "drilling":
+		return builder.Set("drilling", value), nil
+	case "offset":
+		return builder.Set(`"offset"`, value), nil
+	case "center_hole_diameter":
+		return builder.Set("center_hole_diameter", value), nil
+	case "tire_model":
+		return builder.Set("tire_model", value), nil
+	default:
+		return builder, fmt.Errorf("unsupported update column: %q", key)
+	}
+}
+
 // ─── CRUD ───────────────────────────────────────────────────────────────────
 
 func (r *partRepository) Create(ctx context.Context, part *domain.Part) error {
-	photosJSON, _ := json.Marshal(part.Photos)
-	if part.Photo != "" && len(part.Photos) == 0 {
-		photosJSON, _ = json.Marshal(domain.StringArray{part.Photo})
+	photosJSON, err := marshalPhotosJSON(part)
+	if err != nil {
+		return err
 	}
 
 	var toDeleteAt pgtype.Timestamptz
@@ -86,7 +217,10 @@ func (r *partRepository) Create(ctx context.Context, part *domain.Part) error {
 	}
 	part.ID = created.ID
 
-	payload, _ := json.Marshal(map[string]interface{}{"id": created.ID, "name": part.Name})
+	payload, err := json.Marshal(map[string]interface{}{"id": created.ID, "name": part.Name})
+	if err != nil {
+		return fmt.Errorf("failed to marshal part_created payload: %w", err)
+	}
 	_, err = qtx.CreateOutboxEvent(ctx, sqlc.CreateOutboxEventParams{
 		AggregateType: "part",
 		AggregateID:   created.ID,
@@ -104,7 +238,7 @@ func (r *partRepository) FindByID(ctx context.Context, id int64) (*domain.Part, 
 	p, err := r.queries.GetPartByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, pgx.ErrNoRows
+			return nil, fmt.Errorf("part %d not found: %w", id, pgx.ErrNoRows)
 		}
 		return nil, err
 	}
@@ -130,22 +264,15 @@ func (r *partRepository) Update(ctx context.Context, id int64, updates map[strin
 
 	builder := r.psq.Update("parts").Where(squirrel.Eq{"id": id, "deleted_at": nil})
 	for key, value := range updates {
-		if key == "photos" {
-			if arr, ok := value.(domain.StringArray); ok {
-				jsonVal, _ := json.Marshal(arr)
-				builder = builder.Set(key, jsonVal)
-			} else {
-				builder = builder.Set(key, value)
-			}
-		} else if key == "offset" {
-			builder = builder.Set("\"offset\"", value)
-		} else {
-			builder = builder.Set(key, value)
+		var err error
+		builder, err = setWhitelistedPartColumn(builder, key, value)
+		if err != nil {
+			return err
 		}
 	}
 	builder = builder.Set("updated_at", time.Now())
 
-	sql, args, err := builder.ToSql()
+	sqlStr, args, err := builder.ToSql()
 	if err != nil {
 		return err
 	}
@@ -156,8 +283,7 @@ func (r *partRepository) Update(ctx context.Context, id int64, updates map[strin
 	}
 	defer tx.Rollback(ctx)
 
-	_, err = tx.Exec(ctx, sql, args...)
-	if err != nil {
+	if _, err := tx.Exec(ctx, sqlStr, args...); err != nil {
 		return err
 	}
 
@@ -180,28 +306,63 @@ func (r *partRepository) CreateBatch(ctx context.Context, parts []domain.Part) (
 		return parts, nil
 	}
 
-	batch := &pgx.Batch{}
+	batchParams := make([]sqlc.CreatePartBatchParams, len(parts))
 	for i := range parts {
 		part := &parts[i]
-		photosJSON, _ := json.Marshal(part.Photos)
-		if part.Photo != "" && len(part.Photos) == 0 {
-			photosJSON, _ = json.Marshal(domain.StringArray{part.Photo})
+		photosJSON, err := marshalPhotosJSON(part)
+		if err != nil {
+			return nil, fmt.Errorf("part %d: %w", i, err)
 		}
-		var toDeleteAt *time.Time
+		var toDeleteAt pgtype.Timestamptz
 		if part.ToDeleteAt != nil {
-			toDeleteAt = part.ToDeleteAt
+			toDeleteAt = pgtype.Timestamptz{Time: *part.ToDeleteAt, Valid: true}
 		}
 
-		batch.Queue(sqlc.CreatePart,
-			part.Name, part.Quantity, part.Description, part.Category, part.Price,
-			part.Salesman, part.Location, part.Address, part.Status, part.Brand, part.Model,
-			photosJSON, part.SellerID, toDeleteAt, part.VIN,
-			part.BodyBrand, part.EngineBrand, part.CarReleaseDate, part.CarReleasePeriod, part.FrontRear, part.LeftRight, part.TopBottom,
-			part.Number, part.Manufacturer, part.ManufacturerCode, part.OEMCode, part.Color, part.Condition,
-			part.SupplierCode, part.Defect, part.Transmission, part.TransmissionModel, part.Drive, part.WearPercentage,
-			part.Season, part.Diameter, part.Width, part.Profile, part.TireQuantity, part.Drilling, part.Offset,
-			part.CenterHoleDiameter, part.TireModel,
-		)
+		batchParams[i] = sqlc.CreatePartBatchParams{
+			Name:               part.Name,
+			Quantity:           int32(part.Quantity),
+			Description:        part.Description,
+			Category:           part.Category,
+			Price:              part.Price,
+			Salesman:           part.Salesman,
+			Location:           part.Location,
+			Address:            part.Address,
+			Status:             part.Status,
+			Brand:              part.Brand,
+			Model:              part.Model,
+			Photos:             photosJSON,
+			SellerID:           part.SellerID,
+			ToDeleteAt:         toDeleteAt,
+			Vin:                part.VIN,
+			BodyBrand:          part.BodyBrand,
+			EngineBrand:        part.EngineBrand,
+			CarReleaseDate:     part.CarReleaseDate,
+			CarReleasePeriod:   part.CarReleasePeriod,
+			FrontRear:          part.FrontRear,
+			LeftRight:          part.LeftRight,
+			TopBottom:          part.TopBottom,
+			Number:             part.Number,
+			Manufacturer:       part.Manufacturer,
+			ManufacturerCode:   part.ManufacturerCode,
+			OemCode:            part.OEMCode,
+			Color:              part.Color,
+			Condition:          part.Condition,
+			SupplierCode:       part.SupplierCode,
+			Defect:             part.Defect,
+			Transmission:       part.Transmission,
+			TransmissionModel:  part.TransmissionModel,
+			Drive:              part.Drive,
+			WearPercentage:     part.WearPercentage,
+			Season:             part.Season,
+			Diameter:           part.Diameter,
+			Width:              part.Width,
+			Profile:            part.Profile,
+			TireQuantity:       part.TireQuantity,
+			Drilling:           part.Drilling,
+			Offset:             part.Offset,
+			CenterHoleDiameter: part.CenterHoleDiameter,
+			TireModel:          part.TireModel,
+		}
 	}
 
 	tx, err := r.pool.Begin(ctx)
@@ -210,45 +371,43 @@ func (r *partRepository) CreateBatch(ctx context.Context, parts []domain.Part) (
 	}
 	defer tx.Rollback(ctx)
 
-	br := tx.SendBatch(ctx, batch)
-
-	var createdAt, updatedAt time.Time
-	for i := range parts {
-		err := br.QueryRow().Scan(
-			&parts[i].ID, &parts[i].Name, &parts[i].Quantity, &parts[i].Description, &parts[i].Category,
-			&parts[i].Price, &parts[i].Salesman, &parts[i].Location, &parts[i].Address, &parts[i].Status,
-			&parts[i].Brand, &parts[i].Model, new([]byte), &parts[i].SellerID, new(*time.Time), &parts[i].VIN,
-			&parts[i].BodyBrand, &parts[i].EngineBrand, &parts[i].CarReleaseDate, &parts[i].FrontRear,
-			&parts[i].LeftRight, &parts[i].TopBottom, &parts[i].Number, &parts[i].Manufacturer,
-			&parts[i].ManufacturerCode, &parts[i].OEMCode, &parts[i].Color, &parts[i].Condition,
-			&parts[i].SupplierCode, &parts[i].Defect, &parts[i].Transmission, &parts[i].TransmissionModel,
-			&parts[i].Drive, &parts[i].WearPercentage, &parts[i].Season, &parts[i].Diameter, &parts[i].Width,
-			&parts[i].Profile, &parts[i].TireQuantity, &parts[i].Drilling, &parts[i].Offset,
-			&parts[i].CenterHoleDiameter, &parts[i].TireModel, &createdAt, &updatedAt, new(*time.Time),
-			&parts[i].CarReleasePeriod,
-		)
-		if err != nil {
-			_ = br.Close()
-			return nil, fmt.Errorf("failed to scan created part %d in batch: %w", i, err)
-		}
-	}
-
-	if err := br.Close(); err != nil {
-		return nil, fmt.Errorf("failed to close batch in transaction: %w", err)
-	}
-
 	qtx := r.queries.WithTx(tx)
+	var batchErr error
+	qtx.CreatePartBatch(ctx, batchParams).QueryRow(func(i int, id int64, scanErr error) {
+		if scanErr != nil {
+			if batchErr == nil {
+				batchErr = fmt.Errorf("failed to create part %d in batch: %w", i, scanErr)
+			}
+			return
+		}
+		parts[i].ID = id
+	})
+	if batchErr != nil {
+		return nil, batchErr
+	}
+
+	outboxParams := make([]sqlc.CreateOutboxEventsBatchParams, len(parts))
 	for i := range parts {
-		payload, _ := json.Marshal(map[string]interface{}{"id": parts[i].ID, "name": parts[i].Name})
-		_, err = qtx.CreateOutboxEvent(ctx, sqlc.CreateOutboxEventParams{
+		payload, marshalErr := json.Marshal(map[string]interface{}{"id": parts[i].ID, "name": parts[i].Name})
+		if marshalErr != nil {
+			return nil, fmt.Errorf("failed to marshal outbox payload for part %d: %w", parts[i].ID, marshalErr)
+		}
+		outboxParams[i] = sqlc.CreateOutboxEventsBatchParams{
 			AggregateType: "part",
 			AggregateID:   parts[i].ID,
 			EventType:     "part_created",
 			Payload:       payload,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed to create outbox event for batch part %d: %w", parts[i].ID, err)
 		}
+	}
+
+	var outboxErr error
+	qtx.CreateOutboxEventsBatch(ctx, outboxParams).Exec(func(i int, execErr error) {
+		if execErr != nil && outboxErr == nil {
+			outboxErr = fmt.Errorf("failed to create outbox event for batch part %d: %w", parts[i].ID, execErr)
+		}
+	})
+	if outboxErr != nil {
+		return nil, outboxErr
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -292,7 +451,10 @@ func (r *partRepository) DecreaseQuantity(ctx context.Context, id int64, amount 
 		return err
 	}
 
-	payload, _ := json.Marshal(map[string]interface{}{"id": id, "amount": amount, "operation": "decrease"})
+	payload, err := json.Marshal(map[string]interface{}{"id": id, "amount": amount, "operation": "decrease"})
+	if err != nil {
+		return fmt.Errorf("failed to marshal stock decrease payload: %w", err)
+	}
 	_, err = q.CreateOutboxEvent(ctx, sqlc.CreateOutboxEventParams{
 		AggregateType: "part",
 		AggregateID:   id,
@@ -340,7 +502,10 @@ func (r *partRepository) IncreaseQuantity(ctx context.Context, id int64, amount 
 		return err
 	}
 
-	payload, _ := json.Marshal(map[string]interface{}{"id": id, "amount": amount, "operation": "increase"})
+	payload, err := json.Marshal(map[string]interface{}{"id": id, "amount": amount, "operation": "increase"})
+	if err != nil {
+		return fmt.Errorf("failed to marshal stock increase payload: %w", err)
+	}
 	_, err = q.CreateOutboxEvent(ctx, sqlc.CreateOutboxEventParams{
 		AggregateType: "part",
 		AggregateID:   id,

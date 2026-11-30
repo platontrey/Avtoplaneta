@@ -52,11 +52,11 @@ func (c *RedisEventConsumer) processMessage(ctx context.Context, msg redis.XMess
 	}
 
 	switch eventType {
-	case "seller_renamed":
+	case constants.EventSellerRenamed:
 		return c.handleSellerRenamed(ctx, msg)
-	case "part_index_requested", "part_delete_requested":
+	case constants.EventPartIndexRequested, constants.EventPartDeleteRequested:
 		if c.cache != nil {
-			if err := c.cache.InvalidateOrders(); err != nil {
+			if err := c.cache.InvalidateOrders(ctx); err != nil {
 				slog.WarnContext(ctx, "Failed to invalidate orders cache after part update", logger.Err(err))
 			}
 		}
@@ -83,7 +83,7 @@ func (c *RedisEventConsumer) handleSellerRenamed(ctx context.Context, msg redis.
 	}
 
 	if c.cache != nil {
-		if err := c.cache.InvalidateOrders(); err != nil {
+		if err := c.cache.InvalidateOrders(ctx); err != nil {
 			slog.WarnContext(ctx, "Failed to invalidate orders cache after seller rename", logger.Err(err))
 		}
 	}

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"template-service/db/sqlc"
@@ -15,7 +17,7 @@ import (
 
 type ItemRepository interface {
 	GetByID(ctx context.Context, id int64) (*domain.Item, error)
-	List(ctx context.Context, offset, limit int32) ([]domain.Item, error)
+	List(ctx context.Context, cursorCreatedAt *time.Time, cursorID int64, limit int32) ([]domain.Item, error)
 	Create(ctx context.Context, item *domain.Item) (*domain.Item, error)
 	Update(ctx context.Context, item *domain.Item) (*domain.Item, error)
 	Delete(ctx context.Context, id int64) error
@@ -44,11 +46,18 @@ func (r *itemRepository) GetByID(ctx context.Context, id int64) (*domain.Item, e
 	return mapSQLCToDomain(row), nil
 }
 
-func (r *itemRepository) List(ctx context.Context, offset, limit int32) ([]domain.Item, error) {
-	rows, err := r.queries.ListItems(ctx, sqlc.ListItemsParams{
-		OffsetCount: offset,
-		LimitCount:  limit,
-	})
+func (r *itemRepository) List(ctx context.Context, cursorCreatedAt *time.Time, cursorID int64, limit int32) ([]domain.Item, error) {
+	var rows []sqlc.Item
+	var err error
+	if cursorID > 0 && cursorCreatedAt != nil && !cursorCreatedAt.IsZero() {
+		rows, err = r.queries.ListItemsAfterCursor(ctx, sqlc.ListItemsAfterCursorParams{
+			CursorCreatedAt: pgtype.Timestamptz{Time: *cursorCreatedAt, Valid: true},
+			CursorID:        cursorID,
+			LimitCount:      limit,
+		})
+	} else {
+		rows, err = r.queries.ListItems(ctx, limit)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("ошибка выборки списка элементов: %w", err)
 	}

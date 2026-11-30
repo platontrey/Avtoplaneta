@@ -38,8 +38,8 @@ func (m *MockPartRepository) FindAll(ctx context.Context) ([]domain.Part, error)
 	return args.Get(0).([]domain.Part), args.Error(1)
 }
 
-func (m *MockPartRepository) FindWithFilters(ctx context.Context, filters map[string]interface{}, offset, limit int) ([]domain.Part, error) {
-	args := m.Called(ctx, filters, offset, limit)
+func (m *MockPartRepository) FindWithFilters(ctx context.Context, filters map[string]interface{}, cursorID int64, limit int) ([]domain.Part, error) {
+	args := m.Called(ctx, filters, cursorID, limit)
 	return args.Get(0).([]domain.Part), args.Error(1)
 }
 
@@ -121,9 +121,9 @@ func (m *MockPartRepository) DeleteZeroQuantityPartsBySupplier(ctx context.Conte
 	return args.Get(0).(int64), args.Error(1)
 }
 
-func (m *MockPartRepository) GetStatistics(ctx context.Context) (domain.StatisticsResponse, error) {
+func (m *MockPartRepository) GetStatistics(ctx context.Context) (domain.InventoryStatistics, error) {
 	args := m.Called(ctx)
-	return args.Get(0).(domain.StatisticsResponse), args.Error(1)
+	return args.Get(0).(domain.InventoryStatistics), args.Error(1)
 }
 
 func (m *MockPartRepository) InventoryVersion(context.Context) (string, error) {
@@ -162,7 +162,6 @@ func (m *MockPartRepository) GetLastCreatedPart(ctx context.Context) (*domain.Pa
 	}
 	return args.Get(0).(*domain.Part), args.Error(1)
 }
-
 
 func (m *MockPartRepository) FetchPendingOutboxEvents(ctx context.Context, limit int32) ([]sqlc.OutboxEvent, error) {
 	args := m.Called(ctx, limit)
@@ -207,7 +206,6 @@ func (m *MockPartRepository) DeleteShelf(ctx context.Context, id int64) error {
 	args := m.Called(ctx, id)
 	return args.Error(0)
 }
-
 
 // RepositoryTestSuite - набор тестов для репозитория
 type RepositoryTestSuite struct {
@@ -330,7 +328,7 @@ func (suite *RepositoryTestSuite) TestBulkDelete() {
 }
 
 func (suite *RepositoryTestSuite) TestGetStatistics() {
-	expected := domain.StatisticsResponse{
+	expected := domain.InventoryStatistics{
 		TotalParts:    100,
 		TotalQuantity: 500,
 		TotalValue:    15000.0,

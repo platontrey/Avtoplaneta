@@ -4,22 +4,32 @@ import type { UserActivityLog, UserActivityAction, UserActivityResourceType } fr
 // Admin service работает через gateway
 const ADMIN_API_URL = import.meta.env.VITE_API_BASE_URL || '';
 
-export const getUserActivityLogs = async (params?: {
+export interface UserActivityLogsParams {
   user_id?: number;
   action?: UserActivityAction;
   resource_type?: UserActivityResourceType;
   limit?: number;
-  offset?: number;
+  cursor?: string;
   start_date?: string;
   end_date?: string;
   // Скрывает навигационный шум, оставляя только полезные действия (мутации + вход/выход).
   useful_only?: boolean;
-}): Promise<UserActivityLog[]> => {
+}
+
+export interface UserActivityLogsPage {
+  logs: UserActivityLog[];
+  next_cursor?: string;
+  has_more: boolean;
+}
+
+export const getUserActivityLogsPage = async (
+  params?: UserActivityLogsParams
+): Promise<UserActivityLogsPage> => {
   const baseUrl = ADMIN_API_URL || window.location.origin;
   const url = new URL(`${baseUrl}/api/v1/admin/user-activity-logs`, window.location.origin);
   if (params) {
     Object.entries(params).forEach(([key, value]) => {
-      if (value !== undefined && value !== null) {
+      if (value !== undefined && value !== null && value !== '') {
         url.searchParams.append(key, value.toString());
       }
     });
@@ -41,7 +51,18 @@ export const getUserActivityLogs = async (params?: {
 
   const data = await response.json();
   console.log('Received activity logs data:', data);
-  return data.logs || [];
+  return {
+    logs: data.logs || [],
+    next_cursor: data.next_cursor || undefined,
+    has_more: Boolean(data.has_more),
+  };
+};
+
+export const getUserActivityLogs = async (
+  params?: UserActivityLogsParams
+): Promise<UserActivityLog[]> => {
+  const page = await getUserActivityLogsPage(params);
+  return page.logs;
 };
 
 export const logUserActivity = async (activity: {

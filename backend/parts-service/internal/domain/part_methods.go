@@ -7,9 +7,32 @@ import (
 )
 
 var (
+	ErrValidation           = errors.New("ошибка валидации")
 	ErrInsufficientQuantity = errors.New("insufficient part quantity for decrease operation")
 	ErrPartAlreadySold      = errors.New("part is already sold out and depleted")
 )
+
+// DomainError структурированная ошибка домена с безопасным для клиента сообщением.
+type DomainError struct {
+	Sentinel error
+	Message  string
+}
+
+func (e *DomainError) Error() string {
+	return e.Message
+}
+
+func (e *DomainError) Unwrap() error {
+	return e.Sentinel
+}
+
+// NewDomainError создает доменную ошибку с привязкой к sentinel-ошибке.
+func NewDomainError(sentinel error, message string) error {
+	return &DomainError{
+		Sentinel: sentinel,
+		Message:  message,
+	}
+}
 
 // IsVisible возвращает true, если деталь видима в поисковой выдаче и каталогах (quantity >= 0)
 func (p *Part) IsVisible() bool {

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE yml_catalog SYSTEM "shops.dtd">
-<yml_catalog date="2026-11-13 20:45">
+<yml_catalog date="2026-11-30 12:40">
   <shop>
     <name>АВТОПЛАНЕТА</name>
     <company>АВТОПЛАНЕТА</company>
@@ -67,6 +67,30 @@
         <param name="ИНН поставщика">7017665544</param>
         <param name="ОЕМ код">19000-21010</param>
         <param name="Код производителя">ENG-1NZ-092</param>
+      </offer>
+      <offer id="0" available="true" bid="3">
+        <url>http://backend-server.ru/parts/0</url>
+        <price>7000</price>
+        <currencyId>РУБ</currencyId>
+        <categoryId>1</categoryId>
+        <picture>/uploads/parts/civic_bumper.jpg</picture>
+        <store>true</store>
+        <pickup>true</pickup>
+        <delivery>true</delivery>
+        <name>Акт дефектовки: Бампер передний (трещина снизу), Honda, Civic, FK7, 2018, перед</name>
+        <description><![CDATA[Дефектная позиция: трещина 5 см на нижней губе под пайку. Крепления целые.]]></description>
+        <sales_notes>Способ оплаты уточняйте по телефону</sales_notes>
+        <barcode>0</barcode>
+        <cpa>1</cpa>
+        <param name="Марка автомобиля">Honda</param>
+        <param name="Модель автомобиля">Civic</param>
+        <param name="Марка кузова">FK7</param>
+        <param name="Дата выпуска автомобиля">2018</param>
+        <param name="Перед/зад">перед</param>
+        <param name="Б/у или новый(-ая)">Б/у</param>
+        <param name="Расположение">Зона дефектовки</param>
+        <param name="ИНН поставщика">7017998877</param>
+        <param name="Код производителя">DEF-CIVIC-01</param>
       </offer>
     </offers>
   </shop>

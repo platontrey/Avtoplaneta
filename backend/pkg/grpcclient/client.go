@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
@@ -28,6 +29,7 @@ const defaultRetryServiceConfig = `{
 // 3. Keepalive параметры для предотвращения зависания полузакрытых TCP-соединений.
 func DefaultDialOptions() []grpc.DialOption {
 	return []grpc.DialOption{
+		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultServiceConfig(defaultRetryServiceConfig),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{

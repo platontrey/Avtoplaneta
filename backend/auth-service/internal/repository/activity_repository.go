@@ -13,8 +13,8 @@ import (
 
 // ActivityLogRepository определяет контракт доступа к логам активности
 type ActivityLogRepository interface {
-	Create(log *domain.UserActivityLog) (*domain.UserActivityLog, error)
-	FindWithFilters(filters domain.ActivityLogFilters) ([]domain.UserActivityLog, error)
+	Create(ctx context.Context, log *domain.UserActivityLog) (*domain.UserActivityLog, error)
+	FindWithFilters(ctx context.Context, filters domain.ActivityLogFilters) ([]domain.UserActivityLog, error)
 }
 
 type activityLogRepository struct {
@@ -30,7 +30,7 @@ func NewActivityLogRepository(pool *pgxpool.Pool) ActivityLogRepository {
 	}
 }
 
-func (r *activityLogRepository) Create(log *domain.UserActivityLog) (*domain.UserActivityLog, error) {
+func (r *activityLogRepository) Create(ctx context.Context, log *domain.UserActivityLog) (*domain.UserActivityLog, error) {
 	var resourceID pgtype.Int8
 	if log.ResourceID != nil {
 		resourceID.Int64 = *log.ResourceID
@@ -55,7 +55,7 @@ func (r *activityLogRepository) Create(log *domain.UserActivityLog) (*domain.Use
 		userAgent.Valid = true
 	}
 
-	result, err := r.queries.CreateActivityLog(context.Background(), sqlc.CreateActivityLogParams{
+	result, err := r.queries.CreateActivityLog(ctx, sqlc.CreateActivityLogParams{
 		UserID:       log.UserID,
 		UserName:     log.UserName,
 		UserEmail:    log.UserEmail,
@@ -90,7 +90,7 @@ func (r *activityLogRepository) Create(log *domain.UserActivityLog) (*domain.Use
 	return log, nil
 }
 
-func (r *activityLogRepository) FindWithFilters(filters domain.ActivityLogFilters) ([]domain.UserActivityLog, error) {
+func (r *activityLogRepository) FindWithFilters(ctx context.Context, filters domain.ActivityLogFilters) ([]domain.UserActivityLog, error) {
 	if filters.Limit == 0 {
 		filters.Limit = 100
 	}
@@ -120,17 +120,19 @@ func (r *activityLogRepository) FindWithFilters(filters domain.ActivityLogFilter
 	if filters.EndDate != nil {
 		builder = builder.Where(sq.LtOrEq{"created_at": *filters.EndDate})
 	}
+	if filters.CursorCreatedAt != nil && filters.CursorID > 0 {
+		builder = builder.Where(sq.Expr("(created_at, id) < (?, ?)", *filters.CursorCreatedAt, filters.CursorID))
+	}
 
 	query, args, err := builder.
-		OrderBy("created_at DESC").
+		OrderBy("created_at DESC", "id DESC").
 		Limit(uint64(filters.Limit)).
-		Offset(uint64(filters.Offset)).
 		ToSql()
 	if err != nil {
 		return nil, err
 	}
 
-	rows, err := r.pool.Query(context.Background(), query, args...)
+	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

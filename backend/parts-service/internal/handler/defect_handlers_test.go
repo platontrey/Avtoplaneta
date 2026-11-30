@@ -52,7 +52,7 @@ type failingInventoryService struct {
 	recordingInventoryService
 }
 
-func (failingInventoryService) AddPartsBatch(context.Context, []domain.Part) ([]domain.Part, error) {
+func (*failingInventoryService) AddPartsBatch(context.Context, []domain.Part) ([]domain.Part, error) {
 	return nil, errors.New("ошибка базы данных при пакетной вставке")
 }
 

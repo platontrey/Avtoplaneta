@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,8 +27,8 @@ func (m *mockItemService) GetItem(ctx context.Context, id int64) (*domain.Item, 
 	return nil, args.Error(1)
 }
 
-func (m *mockItemService) ListItems(ctx context.Context, page, limit int32) ([]domain.Item, error) {
-	args := m.Called(ctx, page, limit)
+func (m *mockItemService) ListItems(ctx context.Context, cursorCreatedAt *time.Time, cursorID int64, limit int32) ([]domain.Item, error) {
+	args := m.Called(ctx, cursorCreatedAt, cursorID, limit)
 	return args.Get(0).([]domain.Item), args.Error(1)
 }
 
@@ -129,4 +130,47 @@ func TestGetItem_SuccessAndETag(t *testing.T) {
 
 	require.Equal(t, http.StatusNotModified, w2.Code)
 	require.Empty(t, w2.Body.String())
+}
+
+func TestListItems_KeysetPagination(t *testing.T) {
+	svc := new(mockItemService)
+	ts := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	items := []domain.Item{
+		{ID: 42, Name: "Деталь", CreatedAt: ts},
+	}
+	svc.On("ListItems", mock.Anything, (*time.Time)(nil), int64(0), int32(10)).Return(items, nil)
+
+	router := setupTestRouter(svc)
+
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest(http.MethodGet, "/api/v1/items?limit=10", nil)
+	router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Contains(t, w.Body.String(), `"next_cursor_id":42`)
+	require.Contains(t, w.Body.String(), `"next_cursor_created_at":"2026-11-20T10:00:00Z"`)
+	svc.AssertExpectations(t)
+}
+
+func TestMutatingRoutes_RequireAuth(t *testing.T) {
+	svc := new(mockItemService)
+	router := setupTestRouter(svc)
+
+	cases := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/v1/items", `{"name":"Test"}`},
+		{http.MethodPut, "/api/v1/items/1", `{"name":"Test"}`},
+		{http.MethodDelete, "/api/v1/items/1", ""},
+	}
+
+	for _, tc := range cases {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(w, req)
+		require.Equal(t, http.StatusUnauthorized, w.Code, "expected 401 for %s %s", tc.method, tc.path)
+	}
 }

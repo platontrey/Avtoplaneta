@@ -1,40 +1,49 @@
 -- name: GetConversations :many
-SELECT c.*, COALESCE(u.unread_count, 0)::bigint as unread_count
+SELECT c.id, c.created_at, c.last_message_at, c.title, c.last_message, c.participants,
+       COALESCE(u.unread_count, 0)::bigint AS unread_count
 FROM conversations c
 LEFT JOIN LATERAL (
-    SELECT COUNT(*) as unread_count
+    SELECT COUNT(*) AS unread_count
     FROM messages m
     WHERE m.conversation_id = c.id
       AND m.sender_id != sqlc.arg(user_id)::bigint
       AND NOT (m.read_by @> ARRAY[sqlc.arg(user_id)::bigint])
 ) u ON TRUE
 WHERE c.participants @> ARRAY[sqlc.arg(user_id)::bigint]
-ORDER BY c.last_message_at DESC;
+ORDER BY c.last_message_at DESC
+LIMIT 200;
 
 -- name: GetConversation :one
-SELECT * FROM conversations
-WHERE id = $1;
+SELECT id, created_at, last_message_at, title, last_message, participants
+FROM conversations
+WHERE id = sqlc.arg(id);
 
 -- name: CreateConversation :one
 INSERT INTO conversations (participants, title, created_at, last_message_at, last_message)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING *;
+VALUES (
+    sqlc.arg(participants),
+    sqlc.arg(title),
+    sqlc.arg(created_at),
+    sqlc.arg(last_message_at),
+    sqlc.arg(last_message)
+)
+RETURNING id, created_at, last_message_at, title, last_message, participants;
 
 -- name: UpdateConversation :one
 UPDATE conversations
-SET title = $2,
-    last_message_at = $3,
-    last_message = $4,
-    participants = $5
-WHERE id = $1
-RETURNING *;
+SET title = sqlc.arg(title),
+    last_message_at = sqlc.arg(last_message_at),
+    last_message = sqlc.arg(last_message),
+    participants = sqlc.arg(participants)
+WHERE id = sqlc.arg(id)
+RETURNING id, created_at, last_message_at, title, last_message, participants;
 
 -- name: UpdateConversationLastMessage :exec
 UPDATE conversations
-SET last_message_at = $2,
-    last_message = $3
-WHERE id = $1;
+SET last_message_at = sqlc.arg(last_message_at),
+    last_message = sqlc.arg(last_message)
+WHERE id = sqlc.arg(id);
 
 -- name: DeleteConversation :exec
 DELETE FROM conversations
-WHERE id = $1;
+WHERE id = sqlc.arg(id);

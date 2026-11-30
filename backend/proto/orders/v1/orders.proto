@@ -39,9 +39,10 @@ message Order {
   string status_text = 10;
   bool auto_deleted = 11;
   google.protobuf.Timestamp created_at = 12;
-  string created_at_formatted = 13;
-  string time_ago = 14;
+  reserved 13, 14;
+  reserved "created_at_formatted", "time_ago";
   repeated OrderItem items = 15;
+  google.protobuf.Timestamp completed_at = 16;
 }
 
 // ─── Requests and Responses ────────────────────────────────────────────────

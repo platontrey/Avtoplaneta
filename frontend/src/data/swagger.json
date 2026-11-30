@@ -84,11 +84,10 @@
             "format": "int32"
           },
           {
-            "name": "offset",
+            "name": "cursor",
             "in": "query",
             "required": false,
-            "type": "integer",
-            "format": "int32"
+            "type": "string"
           }
         ],
         "tags": [
@@ -535,13 +534,6 @@
             "type": "string"
           },
           {
-            "name": "page",
-            "in": "query",
-            "required": false,
-            "type": "integer",
-            "format": "int32"
-          },
-          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -748,6 +740,12 @@
           },
           {
             "name": "tireModel",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "cursor",
             "in": "query",
             "required": false,
             "type": "string"
@@ -2276,6 +2274,12 @@
         "total": {
           "type": "integer",
           "format": "int32"
+        },
+        "nextCursor": {
+          "type": "string"
+        },
+        "hasMore": {
+          "type": "boolean"
         }
       }
     },
@@ -2305,10 +2309,6 @@
         },
         "hasPhoto": {
           "type": "string"
-        },
-        "page": {
-          "type": "integer",
-          "format": "int32"
         },
         "limit": {
           "type": "integer",
@@ -2415,6 +2415,9 @@
         },
         "tireModel": {
           "type": "string"
+        },
+        "cursor": {
+          "type": "string"
         }
       }
     },
@@ -2432,13 +2435,15 @@
           "type": "integer",
           "format": "int32"
         },
-        "page": {
-          "type": "integer",
-          "format": "int32"
-        },
         "limit": {
           "type": "integer",
           "format": "int32"
+        },
+        "nextCursor": {
+          "type": "string"
+        },
+        "hasMore": {
+          "type": "boolean"
         }
       }
     },
@@ -2800,13 +2805,6 @@
           "type": "string"
         },
         "tireModel": {
-          "type": "string"
-        },
-        "toDeleteAtFormatted": {
-          "type": "string",
-          "title": "Display fields"
-        },
-        "timeUntilDeletion": {
           "type": "string"
         }
       }

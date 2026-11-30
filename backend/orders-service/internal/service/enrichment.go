@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 
 	"orders-service/internal/domain"
 )
@@ -34,14 +33,6 @@ func (s *ordersService) newPartCacheLookup(ctx context.Context) func(int64) (*do
 		}
 		partCache[partID] = part
 		return part, nil
-	}
-}
-
-func enrichOrderDates(order *domain.Order, now time.Time) {
-	order.CreatedAtFormatted = order.CreatedAt.Format("2006-01-02 15:04:05")
-	order.TimeAgo = formatTimeAgo(now.Sub(order.CreatedAt))
-	if order.CompletedAt != nil {
-		order.CompletedAtFormatted = order.CompletedAt.Format("2006-01-02 15:04:05")
 	}
 }
 
@@ -123,12 +114,10 @@ func (s *ordersService) enrichOrderFromSinglePart(order *domain.Order, lookupPar
 }
 
 func (s *ordersService) enrichOrders(ctx context.Context, orders []domain.Order, fetchLiveParts bool) {
-	now := time.Now()
 	lookupPart := s.newPartCacheLookup(ctx)
 
 	for i := range orders {
 		order := &orders[i]
-		enrichOrderDates(order, now)
 
 		if len(order.Items) > 0 {
 			s.enrichOrderFromItems(order, lookupPart, fetchLiveParts)
@@ -137,17 +126,5 @@ func (s *ordersService) enrichOrders(ctx context.Context, orders []domain.Order,
 		}
 
 		computeOrderTotal(order)
-	}
-}
-
-func formatTimeAgo(duration time.Duration) string {
-	hours := int(duration.Hours())
-	if hours < 1 {
-		return "менее часа назад"
-	} else if hours < 24 {
-		return fmt.Sprintf("%d ч. назад", hours)
-	} else {
-		days := hours / 24
-		return fmt.Sprintf("%d дн. назад", days)
 	}
 }

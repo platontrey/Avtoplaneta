@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"time"
 
@@ -114,12 +115,49 @@ func toTimestamptzPtr(t *time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: *t, Valid: true}
 }
 
+func setWhitelistedOrderColumn(builder squirrel.UpdateBuilder, key string, value interface{}) (squirrel.UpdateBuilder, error) {
+	if t, ok := value.(time.Time); ok {
+		value = toTimestamptz(t)
+	} else if tPtr, ok := value.(*time.Time); ok {
+		value = toTimestamptzPtr(tPtr)
+	}
+
+	switch key {
+	case "buyer_number":
+		return builder.Set("buyer_number", value), nil
+	case "order_number":
+		return builder.Set("order_number", value), nil
+	case "source":
+		return builder.Set("source", value), nil
+	case "status":
+		return builder.Set("status", value), nil
+	case "status_text":
+		return builder.Set("status_text", value), nil
+	case "warehouse_status":
+		return builder.Set("warehouse_status", value), nil
+	case "payment_status":
+		return builder.Set("payment_status", value), nil
+	case "delivery_method":
+		return builder.Set("delivery_method", value), nil
+	case "transport_company":
+		return builder.Set("transport_company", value), nil
+	case "tracking_number":
+		return builder.Set("tracking_number", value), nil
+	case "notes":
+		return builder.Set("notes", value), nil
+	case "discount":
+		return builder.Set("discount", value), nil
+	case "completed_at":
+		return builder.Set("completed_at", value), nil
+	case "auto_deleted":
+		return builder.Set("auto_deleted", value), nil
+	default:
+		return builder, fmt.Errorf("unsupported order update column: %q", key)
+	}
+}
+
 func sqlcOrderToDomain(o sqlc.Order) domain.Order {
 	completedAt := toTimePtr(o.CompletedAt)
-	completedAtFormatted := ""
-	if completedAt != nil {
-		completedAtFormatted = completedAt.Format("2006-01-02 15:04:05")
-	}
 
 	return domain.Order{
 		ID:                   o.ID,
@@ -144,7 +182,6 @@ func sqlcOrderToDomain(o sqlc.Order) domain.Order {
 		AutoDeleted:          o.AutoDeleted,
 		CreatedAt:            toTime(o.CreatedAt),
 		CompletedAt:          completedAt,
-		CompletedAtFormatted: completedAtFormatted,
 		UpdatedAt:            toTime(o.UpdatedAt),
 		Items:                []domain.OrderItem{},
 	}
@@ -260,7 +297,7 @@ func (r *orderRepository) FindByID(ctx context.Context, id int64) (*domain.Order
 	o, err := r.getQueries(ctx).GetOrderByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("failed to find order with ID %d: record not found", id)
+			return nil, fmt.Errorf("failed to find order with ID %d: %w", id, pgx.ErrNoRows)
 		}
 		return nil, fmt.Errorf("failed to find order with ID %d: %w", id, err)
 	}
@@ -272,7 +309,7 @@ func (r *orderRepository) FindWithItemsByID(ctx context.Context, id int64) (*dom
 	o, err := r.getQueries(ctx).GetOrderByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("failed to find order with ID %d: record not found", id)
+			return nil, fmt.Errorf("failed to find order with ID %d: %w", id, pgx.ErrNoRows)
 		}
 		return nil, fmt.Errorf("failed to find order with ID %d: %w", id, err)
 	}
@@ -361,12 +398,18 @@ func (r *orderRepository) Update(ctx context.Context, id int64, updates map[stri
 		return nil
 	}
 
+	keys := make([]string, 0, len(updates))
+	for k := range updates {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
 	builder := squirrel.Update("orders").Where(squirrel.Eq{"id": id})
-	for k, v := range updates {
-		if t, ok := v.(time.Time); ok {
-			builder = builder.Set(k, toTimestamptz(t))
-		} else {
-			builder = builder.Set(k, v)
+	for _, k := range keys {
+		var err error
+		builder, err = setWhitelistedOrderColumn(builder, k, updates[k])
+		if err != nil {
+			return err
 		}
 	}
 	builder = builder.Set("updated_at", toTimestamptz(time.Now()))
@@ -436,7 +479,7 @@ func (r *orderRepository) FindOrderItem(ctx context.Context, orderID, partID int
 	oi, err := r.getQueries(ctx).FindOrderItem(ctx, params)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("failed to find order item for order %d and part %d: record not found", orderID, partID)
+			return nil, fmt.Errorf("failed to find order item for order %d and part %d: %w", orderID, partID, pgx.ErrNoRows)
 		}
 		return nil, fmt.Errorf("failed to find order item: %w", err)
 	}

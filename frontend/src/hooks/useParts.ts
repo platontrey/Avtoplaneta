@@ -5,7 +5,7 @@
 import { useQuery, useMutation, useQueryClient, useInfiniteQuery } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import { partsApi } from '@/features/parts/api/partsApi';
-import type { Part } from '@/features/parts/types';
+import type { InventoryPageResponse, Part } from '@/features/parts/types';
 import { CACHE_TIERS } from '@/lib/queryClient';
 
 /**
@@ -24,17 +24,21 @@ export const partsKeys = {
   detail: (id: number) => [...partsKeys.details(), id] as const,
 };
 
+function updatePartList(items: unknown[], updatedPart: Partial<Part> & { id: number }): unknown[] {
+  return items.map((part) =>
+    typeof part === 'object' && part !== null && 'id' in part && part.id === updatedPart.id
+      ? { ...part, ...updatedPart }
+      : part,
+  );
+}
+
 function replacePartInCache(queryClient: QueryClient, updatedPart: Partial<Part> & { id: number }) {
   queryClient.setQueryData(partsKeys.detail(updatedPart.id), (oldData: Part | undefined) =>
     oldData ? { ...oldData, ...updatedPart } : updatedPart,
   );
   queryClient.setQueriesData({ queryKey: partsKeys.lists() }, (oldData: unknown) => {
     if (Array.isArray(oldData)) {
-      return oldData.map((part) =>
-        typeof part === 'object' && part !== null && 'id' in part && part.id === updatedPart.id
-          ? { ...part, ...updatedPart }
-          : part,
-      );
+      return updatePartList(oldData, updatedPart);
     }
 
     if (
@@ -46,15 +50,24 @@ function replacePartInCache(queryClient: QueryClient, updatedPart: Partial<Part>
       const infiniteData = oldData as { pages: unknown[] };
       return {
         ...oldData,
-        pages: infiniteData.pages.map((page) =>
-          Array.isArray(page)
-            ? page.map((part) =>
-                typeof part === 'object' && part !== null && 'id' in part && part.id === updatedPart.id
-                  ? { ...part, ...updatedPart }
-                  : part,
-              )
-            : page,
-        ),
+        pages: infiniteData.pages.map((page) => {
+          if (Array.isArray(page)) {
+            return updatePartList(page, updatedPart);
+          }
+          if (
+            page &&
+            typeof page === 'object' &&
+            'parts' in page &&
+            Array.isArray((page as { parts: unknown[] }).parts)
+          ) {
+            const pageObj = page as InventoryPageResponse;
+            return {
+              ...pageObj,
+              parts: updatePartList(pageObj.parts, updatedPart) as Part[],
+            };
+          }
+          return page;
+        }),
       };
     }
 
@@ -157,8 +170,8 @@ export interface PartFilters {
   tire_model?: string;
   /** Лимит результатов */
   limit?: number;
-  /** Страница для пагинации */
-  page?: number;
+  /** Курсор для keyset/search_after пагинации */
+  cursor?: string;
 }
 
 /**
@@ -192,27 +205,25 @@ export function usePart(id?: number | null) {
 }
 
 /**
- * Хук для бесконечной прокрутки запчастей
+ * Хук для бесконечной прокрутки запчастей (cursor pagination)
  * @param filters - Объект с фильтрами для поиска запчастей
  * @returns Объект с данными, функциями для загрузки следующей страницы
  */
-export function useInfiniteParts(filters?: Omit<PartFilters, 'limit' | 'page'>) {
+export function useInfiniteParts(filters?: Omit<PartFilters, 'limit' | 'cursor'>) {
   console.log('useInfiniteParts called with filters:', filters);
   return useInfiniteQuery({
     queryKey: [...partsKeys.lists(), 'infinite', filters || {}],
-    queryFn: ({ pageParam = 1 }) => {
-      console.log('useInfiniteParts queryFn executing with filters:', filters, 'page:', pageParam);
-      return partsApi.getAll({
+    queryFn: ({ pageParam }) => {
+      console.log('useInfiniteParts queryFn executing with filters:', filters, 'cursor:', pageParam);
+      return partsApi.getPage({
         ...filters,
-        page: pageParam,
+        cursor: pageParam || undefined,
         limit: 20, // Фиксированный лимит для бесконечной прокрутки
       });
     },
-    initialPageParam: 1,
-    getNextPageParam: (lastPage, allPages) => {
-      // Если последняя страница содержит меньше 20 элементов, значит это последняя
-      return lastPage.length === 20 ? allPages.length + 1 : undefined;
-    },
+    initialPageParam: '',
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     ...CACHE_TIERS.CATALOG,
   });
 }
@@ -305,4 +316,3 @@ export function useDuplicatePart() {
     },
   });
 }
-

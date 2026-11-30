@@ -41,7 +41,7 @@ class SyncService {
 
     try {
       final List<dynamic> allParts = [];
-      int page = 1;
+      String cursor = '';
       const limit = 200;
       bool hasMore = true;
 
@@ -49,7 +49,7 @@ class SyncService {
         final response = await apiClient.dio.get(
           '/api/v1/inventory',
           queryParameters: {
-            'page': page,
+            if (cursor.isNotEmpty) 'cursor': cursor,
             'limit': limit,
           },
         );
@@ -62,10 +62,19 @@ class SyncService {
                 : [];
         allParts.addAll(list);
 
-        if (list.length < limit || allParts.length >= 5000) {
+        final nextCursor = data is Map
+            ? (data['next_cursor'] ?? data['nextCursor'])?.toString() ?? ''
+            : '';
+        final apiHasMore = data is Map &&
+            (data['has_more'] == true || data['hasMore'] == true);
+
+        if (!apiHasMore ||
+            nextCursor.isEmpty ||
+            list.isEmpty ||
+            allParts.length >= 5000) {
           hasMore = false;
         } else {
-          page++;
+          cursor = nextCursor;
           // Пауза между страницами, чтобы не забивать мобильный канал и не вызывать rate-limit
           await Future<void>.delayed(const Duration(milliseconds: 150));
         }

@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"avtoplaneta/pkg/httpcache"
+	"avtoplaneta/pkg/logger"
 	"template-service/internal/domain"
 )
 
@@ -30,7 +32,7 @@ type UpdateItemRequest struct {
 func (h *Handler) CreateItem(c *gin.Context) {
 	var req CreateItemRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Некорректный запрос", "details": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Некорректный запрос"})
 		return
 	}
 
@@ -43,7 +45,12 @@ func (h *Handler) CreateItem(c *gin.Context) {
 
 	created, err := h.itemService.CreateItem(c.Request.Context(), item)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		if errors.Is(err, domain.ErrInvalidInput) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Некорректные данные элемента"})
+			return
+		}
+		slog.ErrorContext(c.Request.Context(), "Ошибка создания элемента", logger.Err(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Внутренняя ошибка сервера"})
 		return
 	}
 
@@ -63,6 +70,7 @@ func (h *Handler) GetItem(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Элемент не найден"})
 			return
 		}
+		slog.ErrorContext(c.Request.Context(), "Ошибка получения элемента", logger.Err(err), slog.Int64("id", id))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Внутренняя ошибка сервера"})
 		return
 	}
@@ -77,20 +85,53 @@ func (h *Handler) GetItem(c *gin.Context) {
 }
 
 func (h *Handler) ListItems(c *gin.Context) {
-	page, _ := strconv.ParseInt(c.DefaultQuery("page", "1"), 10, 32)
-	limit, _ := strconv.ParseInt(c.DefaultQuery("limit", "20"), 10, 32)
+	limitVal, err := strconv.ParseInt(c.DefaultQuery("limit", "20"), 10, 32)
+	if err != nil || limitVal <= 0 || limitVal > 100 {
+		limitVal = 20
+	}
 
-	items, err := h.itemService.ListItems(c.Request.Context(), int32(page), int32(limit))
+	var cursorID int64
+	var cursorCreatedAt *time.Time
+
+	if cursorIDStr := c.Query("cursor_id"); cursorIDStr != "" {
+		parsedID, parseErr := strconv.ParseInt(cursorIDStr, 10, 64)
+		if parseErr != nil || parsedID <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Некорректный cursor_id"})
+			return
+		}
+		cursorID = parsedID
+
+		cursorTimeStr := c.Query("cursor_created_at")
+		if cursorTimeStr == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Параметр cursor_created_at обязателен при указании cursor_id"})
+			return
+		}
+		parsedTime, timeErr := time.Parse(time.RFC3339Nano, cursorTimeStr)
+		if timeErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Некорректный формат cursor_created_at (ожидается RFC3339)"})
+			return
+		}
+		cursorCreatedAt = &parsedTime
+	}
+
+	items, err := h.itemService.ListItems(c.Request.Context(), cursorCreatedAt, cursorID, int32(limitVal))
 	if err != nil {
+		slog.ErrorContext(c.Request.Context(), "Ошибка получения списка элементов", logger.Err(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Ошибка получения списка элементов"})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"items": items,
-		"page":  page,
-		"limit": limit,
-	})
+		"limit": limitVal,
+	}
+	if len(items) > 0 {
+		last := items[len(items)-1]
+		resp["next_cursor_id"] = last.ID
+		resp["next_cursor_created_at"] = last.CreatedAt.UTC().Format(time.RFC3339Nano)
+	}
+
+	c.JSON(http.StatusOK, resp)
 }
 
 func (h *Handler) UpdateItem(c *gin.Context) {
@@ -102,7 +143,7 @@ func (h *Handler) UpdateItem(c *gin.Context) {
 
 	var req UpdateItemRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Некорректный запрос", "details": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Некорректный запрос"})
 		return
 	}
 
@@ -120,7 +161,12 @@ func (h *Handler) UpdateItem(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Элемент не найден"})
 			return
 		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		if errors.Is(err, domain.ErrInvalidInput) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Некорректные данные элемента"})
+			return
+		}
+		slog.ErrorContext(c.Request.Context(), "Ошибка обновления элемента", logger.Err(err), slog.Int64("id", id))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Внутренняя ошибка сервера"})
 		return
 	}
 
@@ -139,6 +185,7 @@ func (h *Handler) DeleteItem(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Элемент не найден"})
 			return
 		}
+		slog.ErrorContext(c.Request.Context(), "Ошибка удаления элемента", logger.Err(err), slog.Int64("id", id))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Ошибка удаления элемента"})
 		return
 	}

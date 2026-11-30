@@ -26,7 +26,6 @@ func BenchmarkBuildElasticsearchQuery(b *testing.B) {
 	params := domain.InventoryQueryParams{
 		Search:   "бампер передний toyota camry",
 		Category: "Кузовные детали",
-		Page:     1,
 		Limit:    50,
 	}
 	b.ResetTimer()

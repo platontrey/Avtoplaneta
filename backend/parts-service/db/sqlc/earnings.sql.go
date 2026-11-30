@@ -31,6 +31,25 @@ func (q *Queries) GetEarnings(ctx context.Context) (Earning, error) {
 	return i, err
 }
 
+const IncrementEarnings = `-- name: IncrementEarnings :one
+WITH target AS (
+    SELECT id FROM earnings ORDER BY id LIMIT 1
+)
+UPDATE earnings
+SET total_amount = earnings.total_amount + $1,
+    updated_at = NOW()
+FROM target
+WHERE earnings.id = target.id
+RETURNING earnings.total_amount
+`
+
+func (q *Queries) IncrementEarnings(ctx context.Context, delta float64) (float64, error) {
+	row := q.db.QueryRow(ctx, IncrementEarnings, delta)
+	var total_amount float64
+	err := row.Scan(&total_amount)
+	return total_amount, err
+}
+
 const UpdateEarnings = `-- name: UpdateEarnings :exec
 UPDATE earnings SET total_amount = $1, updated_at = NOW() WHERE id = $2
 `
@@ -48,7 +67,7 @@ func (q *Queries) UpdateEarnings(ctx context.Context, arg UpdateEarningsParams) 
 const UpsertEarnings = `-- name: UpsertEarnings :one
 INSERT INTO earnings (total_amount, updated_at)
 VALUES ($1, NOW())
-ON CONFLICT (id) DO UPDATE SET total_amount = $1, updated_at = NOW()
+ON CONFLICT (id) DO UPDATE SET total_amount = EXCLUDED.total_amount, updated_at = NOW()
 RETURNING id, total_amount, updated_at
 `
 

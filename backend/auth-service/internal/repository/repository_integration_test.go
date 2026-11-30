@@ -122,12 +122,12 @@ func (s *IntegrationTestSuite) TestCreateAndFindUser() {
 		Password: "hashed_password",
 	}
 
-	created, err := s.userRepo.Create(user)
+	created, err := s.userRepo.Create(context.Background(), user)
 	assert.NoError(s.T(), err)
 	assert.NotZero(s.T(), created.ID)
 	assert.Equal(s.T(), "real@test.com", created.Email)
 
-	found, err := s.userRepo.FindByID(created.ID)
+	found, err := s.userRepo.FindByID(context.Background(), created.ID)
 	assert.NoError(s.T(), err)
 	assert.Equal(s.T(), created.ID, found.ID)
 	assert.Equal(s.T(), "Real User", found.Name)
@@ -137,51 +137,51 @@ func (s *IntegrationTestSuite) TestCreateAndFindUser() {
 
 func (s *IntegrationTestSuite) TestFindByEmailOrName() {
 	user := &domain.User{Email: "byemail@test.com", Name: "Email User", Initials: "EU", Provider: "local", Password: "x"}
-	s.userRepo.Create(user)
+	s.userRepo.Create(context.Background(), user)
 
-	found, err := s.userRepo.FindByEmailOrName("byemail@test.com")
+	found, err := s.userRepo.FindByEmailOrName(context.Background(), "byemail@test.com")
 	assert.NoError(s.T(), err)
 	assert.Equal(s.T(), "byemail@test.com", found.Email)
 
-	found, err = s.userRepo.FindByEmailOrName("Email User")
+	found, err = s.userRepo.FindByEmailOrName(context.Background(), "Email User")
 	assert.NoError(s.T(), err)
 	assert.Equal(s.T(), "Email User", found.Name)
 
-	found, err = s.userRepo.FindByEmailOrName("  email user  ")
+	found, err = s.userRepo.FindByEmailOrName(context.Background(), "  email user  ")
 	assert.NoError(s.T(), err)
 	assert.Equal(s.T(), "Email User", found.Name)
 
-	found, err = s.userRepo.FindByEmailOrName(" BYEMAIL@TEST.COM ")
+	found, err = s.userRepo.FindByEmailOrName(context.Background(), " BYEMAIL@TEST.COM ")
 	assert.NoError(s.T(), err)
 	assert.Equal(s.T(), "byemail@test.com", found.Email)
 
-	found, err = s.userRepo.FindByEmailOrName("eu")
+	found, err = s.userRepo.FindByEmailOrName(context.Background(), "eu")
 	assert.NoError(s.T(), err)
 	assert.Equal(s.T(), "Email User", found.Name)
 }
 
 func (s *IntegrationTestSuite) TestExistsByEmailOrName() {
 	user := &domain.User{Email: "exists@test.com", Name: "Exists User", Provider: "local", Password: "x"}
-	s.userRepo.Create(user)
+	s.userRepo.Create(context.Background(), user)
 
-	exists, err := s.userRepo.ExistsByEmailOrName("exists@test.com", "")
+	exists, err := s.userRepo.ExistsByEmailOrName(context.Background(), "exists@test.com", "")
 	assert.NoError(s.T(), err)
 	assert.True(s.T(), exists)
 
-	exists, err = s.userRepo.ExistsByEmailOrName("", "Exists User")
+	exists, err = s.userRepo.ExistsByEmailOrName(context.Background(), "", "Exists User")
 	assert.NoError(s.T(), err)
 	assert.True(s.T(), exists)
 
-	exists, err = s.userRepo.ExistsByEmailOrName("no@test.com", "Nobody")
+	exists, err = s.userRepo.ExistsByEmailOrName(context.Background(), "no@test.com", "Nobody")
 	assert.NoError(s.T(), err)
 	assert.False(s.T(), exists)
 }
 
 func (s *IntegrationTestSuite) TestUpdateUser() {
 	user := &domain.User{Email: "update@test.com", Name: "Old Name", Provider: "local", Password: "x"}
-	created, _ := s.userRepo.Create(user)
+	created, _ := s.userRepo.Create(context.Background(), user)
 
-	updated, err := s.userRepo.Update(created.ID, domain.UpdateUserParams{
+	updated, err := s.userRepo.Update(context.Background(), created.ID, domain.UpdateUserParams{
 		Name: "New Name",
 		Role: "manager",
 		INN:  "999999",
@@ -192,7 +192,7 @@ func (s *IntegrationTestSuite) TestUpdateUser() {
 	assert.Equal(s.T(), "999999", updated.INN)
 	assert.Equal(s.T(), "update@test.com", updated.Email)
 
-	found, _ := s.userRepo.FindByID(created.ID)
+	found, _ := s.userRepo.FindByID(context.Background(), created.ID)
 	assert.Equal(s.T(), "New Name", found.Name)
 	assert.Equal(s.T(), "manager", found.Role)
 }
@@ -205,9 +205,9 @@ func (s *IntegrationTestSuite) TestUpdateUserPartial() {
 		Role:     "operator",
 		Password: "x",
 	}
-	created, _ := s.userRepo.Create(user)
+	created, _ := s.userRepo.Create(context.Background(), user)
 
-	updated, err := s.userRepo.Update(created.ID, domain.UpdateUserParams{
+	updated, err := s.userRepo.Update(context.Background(), created.ID, domain.UpdateUserParams{
 		Name: "Only Name Changed",
 	})
 	assert.NoError(s.T(), err)
@@ -218,25 +218,25 @@ func (s *IntegrationTestSuite) TestUpdateUserPartial() {
 
 func (s *IntegrationTestSuite) TestDeleteUser() {
 	user := &domain.User{Email: "delete@test.com", Name: "Delete Me", Provider: "local", Password: "x"}
-	created, _ := s.userRepo.Create(user)
+	created, _ := s.userRepo.Create(context.Background(), user)
 
-	err := s.userRepo.Delete(created.ID)
+	err := s.userRepo.Delete(context.Background(), created.ID)
 	assert.NoError(s.T(), err)
 
-	_, err = s.userRepo.FindByID(created.ID)
+	_, err = s.userRepo.FindByID(context.Background(), created.ID)
 	assert.Error(s.T(), err)
 }
 
 func (s *IntegrationTestSuite) TestFindAllAndCount() {
-	s.userRepo.Create(&domain.User{Email: "a@test.com", Name: "A", Provider: "local", Password: "x"})
-	s.userRepo.Create(&domain.User{Email: "b@test.com", Name: "B", Provider: "local", Password: "x"})
-	s.userRepo.Create(&domain.User{Email: "c@test.com", Name: "C", Provider: "google", Password: ""})
+	s.userRepo.Create(context.Background(), &domain.User{Email: "a@test.com", Name: "A", Provider: "local", Password: "x"})
+	s.userRepo.Create(context.Background(), &domain.User{Email: "b@test.com", Name: "B", Provider: "local", Password: "x"})
+	s.userRepo.Create(context.Background(), &domain.User{Email: "c@test.com", Name: "C", Provider: "google", Password: ""})
 
-	count, err := s.userRepo.CountAll()
+	count, err := s.userRepo.CountAll(context.Background())
 	assert.NoError(s.T(), err)
 	assert.Equal(s.T(), 3, count)
 
-	users, err := s.userRepo.FindAll()
+	users, err := s.userRepo.FindAll(context.Background())
 	assert.NoError(s.T(), err)
 	assert.Len(s.T(), users, 3)
 	assert.Equal(s.T(), "a@test.com", users[0].Email)
@@ -255,7 +255,7 @@ func (s *IntegrationTestSuite) TestCreateActivityLog() {
 		UserAgent:    "GoTest/1.0",
 	}
 
-	created, err := s.activityRepo.Create(log)
+	created, err := s.activityRepo.Create(context.Background(), log)
 	assert.NoError(s.T(), err)
 	assert.NotZero(s.T(), created.ID)
 	assert.Equal(s.T(), "login", created.Action)
@@ -275,37 +275,37 @@ func (s *IntegrationTestSuite) TestCreateActivityLogWithResourceID() {
 		ResourceID:   &rid,
 	}
 
-	created, err := s.activityRepo.Create(log)
+	created, err := s.activityRepo.Create(context.Background(), log)
 	assert.NoError(s.T(), err)
 	assert.NotNil(s.T(), created.ResourceID)
 	assert.Equal(s.T(), int64(42), *created.ResourceID)
 }
 
 func (s *IntegrationTestSuite) TestFindActivityLogsWithFilters() {
-	s.activityRepo.Create(&domain.UserActivityLog{UserID: 1, UserName: "U1", UserEmail: "u1@t.com", Action: "login", ResourceType: "user"})
-	s.activityRepo.Create(&domain.UserActivityLog{UserID: 1, UserName: "U1", UserEmail: "u1@t.com", Action: "logout", ResourceType: "user"})
-	s.activityRepo.Create(&domain.UserActivityLog{UserID: 2, UserName: "U2", UserEmail: "u2@t.com", Action: "login", ResourceType: "user"})
+	s.activityRepo.Create(context.Background(), &domain.UserActivityLog{UserID: 1, UserName: "U1", UserEmail: "u1@t.com", Action: "login", ResourceType: "user"})
+	s.activityRepo.Create(context.Background(), &domain.UserActivityLog{UserID: 1, UserName: "U1", UserEmail: "u1@t.com", Action: "logout", ResourceType: "user"})
+	s.activityRepo.Create(context.Background(), &domain.UserActivityLog{UserID: 2, UserName: "U2", UserEmail: "u2@t.com", Action: "login", ResourceType: "user"})
 
-	logs, err := s.activityRepo.FindWithFilters(domain.ActivityLogFilters{Action: "login", Limit: 100})
+	logs, err := s.activityRepo.FindWithFilters(context.Background(), domain.ActivityLogFilters{Action: "login", Limit: 100})
 	assert.NoError(s.T(), err)
 	assert.Len(s.T(), logs, 2)
 
 	uid := int64(1)
-	logs, err = s.activityRepo.FindWithFilters(domain.ActivityLogFilters{UserID: &uid, Limit: 100})
+	logs, err = s.activityRepo.FindWithFilters(context.Background(), domain.ActivityLogFilters{UserID: &uid, Limit: 100})
 	assert.NoError(s.T(), err)
 	assert.Len(s.T(), logs, 2)
 }
 
 func (s *IntegrationTestSuite) TestFindActivityLogsEmpty() {
-	logs, err := s.activityRepo.FindWithFilters(domain.ActivityLogFilters{Action: "nonexistent", Limit: 100})
+	logs, err := s.activityRepo.FindWithFilters(context.Background(), domain.ActivityLogFilters{Action: "nonexistent", Limit: 100})
 	assert.NoError(s.T(), err)
 	assert.Empty(s.T(), logs)
 }
 
 func (s *IntegrationTestSuite) TestFindActivityLogsByDateRange() {
-	s.activityRepo.Create(&domain.UserActivityLog{UserID: 1, UserName: "U", UserEmail: "u@t.com", Action: "login", ResourceType: "user"})
+	s.activityRepo.Create(context.Background(), &domain.UserActivityLog{UserID: 1, UserName: "U", UserEmail: "u@t.com", Action: "login", ResourceType: "user"})
 
-	logs, err := s.activityRepo.FindWithFilters(domain.ActivityLogFilters{Limit: 100})
+	logs, err := s.activityRepo.FindWithFilters(context.Background(), domain.ActivityLogFilters{Limit: 100})
 	assert.NoError(s.T(), err)
 	assert.NotEmpty(s.T(), logs)
 }

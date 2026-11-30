@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS idx_user_activity_logs_created_at_id_desc;

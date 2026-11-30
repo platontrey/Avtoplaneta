@@ -36,7 +36,7 @@ func (p *RedisEventPublisher) PublishOrderCompleted(ctx context.Context, orderID
 	}
 
 	event := map[string]interface{}{
-		"type":     "order_completed",
+		"type":     constants.EventOrderCompleted,
 		"order_id": orderID,
 		"amount":   amount,
 		"ts":       time.Now().Unix(),
@@ -70,7 +70,7 @@ func (p *RedisEventPublisher) PublishUserAction(ctx context.Context, userID, act
 	}
 
 	event := map[string]interface{}{
-		"type":    "user_action",
+		"type":    constants.EventUserAction,
 		"user_id": userID,
 		"action":  action,
 		"details": details,

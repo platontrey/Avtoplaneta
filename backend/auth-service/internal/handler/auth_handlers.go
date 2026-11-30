@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -40,7 +41,7 @@ func (h *Handler) GoogleAuthCallbackHandler(c *gin.Context) {
 		return
 	}
 
-	createdUser, err := h.authService.CreateUserFromGoogle(user.Email, user.Name)
+	createdUser, err := h.authService.CreateUserFromGoogle(c.Request.Context(), user.Email, user.Name)
 	if err != nil {
 		slog.ErrorContext(c.Request.Context(), "Failed to create user from Google", logger.Err(err), slog.String("email", user.Email))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось создать пользователя"})
@@ -49,7 +50,7 @@ func (h *Handler) GoogleAuthCallbackHandler(c *gin.Context) {
 
 	var csrfToken string
 	if h.authService != nil {
-		if tok, err := h.authService.GenerateCSRFToken(&createdUser.ID); err == nil {
+		if tok, err := h.authService.GenerateCSRFToken(c.Request.Context(), &createdUser.ID); err == nil {
 			csrfToken = tok
 		}
 	}
@@ -146,7 +147,7 @@ func (h *Handler) GoogleMobileAuthHandler(c *gin.Context) {
 		return
 	}
 
-	createdUser, err := h.authService.CreateUserFromGoogle(tokenInfo.Email, tokenInfo.Name)
+	createdUser, err := h.authService.CreateUserFromGoogle(c.Request.Context(), tokenInfo.Email, tokenInfo.Name)
 	if err != nil {
 		slog.ErrorContext(c.Request.Context(), "Failed to create user from Google (mobile)", logger.Err(err), slog.String("email", tokenInfo.Email))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось войти через Google"})
@@ -180,7 +181,7 @@ func (h *Handler) GoogleMobileAuthHandler(c *gin.Context) {
 		slog.String("ip", c.ClientIP()),
 	)
 
-	response := domain.LoginResponse{
+	response := LoginResponse{
 		User:         *createdUser,
 		Message:      "Login successful",
 		Token:        accessToken,
@@ -212,15 +213,23 @@ func (h *Handler) UserLoginHandler(c *gin.Context) {
 		return
 	}
 
-	user, err := h.authService.AuthenticateUser(identifier, loginReq.Password)
+	user, err := h.authService.AuthenticateUser(c.Request.Context(), identifier, loginReq.Password)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+		var domErr *domain.DomainError
+		switch {
+		case errors.Is(err, domain.ErrRateLimited):
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "Слишком много попыток входа"})
+		case errors.Is(err, domain.ErrValidation) && errors.As(err, &domErr):
+			c.JSON(http.StatusBadRequest, gin.H{"error": domErr.Message})
+		default:
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Неверные учетные данные"})
+		}
 		return
 	}
 
 	var csrfToken string
 	if h.authService != nil {
-		if tok, err := h.authService.GenerateCSRFToken(&user.ID); err == nil {
+		if tok, err := h.authService.GenerateCSRFToken(c.Request.Context(), &user.ID); err == nil {
 			csrfToken = tok
 		}
 	}
@@ -256,7 +265,7 @@ func (h *Handler) UserLoginHandler(c *gin.Context) {
 		refreshToken = ""
 	}
 
-	response := domain.LoginResponse{
+	response := LoginResponse{
 		User:         *user,
 		Message:      "Login successful",
 		Token:        accessToken,
@@ -294,7 +303,7 @@ func (h *Handler) LogoutHandler(c *gin.Context) {
 	}
 
 	if userID != 0 {
-		if err := h.authService.Logout(userID); err != nil {
+		if err := h.authService.Logout(c.Request.Context(), userID); err != nil {
 			slog.WarnContext(c.Request.Context(), "Failed to logout user", logger.Err(err), slog.Int64("user_id", userID))
 		}
 	}
@@ -323,7 +332,7 @@ func (h *Handler) GetCurrentUserHandler(c *gin.Context) {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Недействительный токен"})
 			return
 		}
-		user, err := h.authService.GetCurrentUser(claims.UserID)
+		user, err := h.authService.GetCurrentUser(c.Request.Context(), claims.UserID)
 		if err != nil {
 			slog.ErrorContext(c.Request.Context(), "GetCurrentUserHandler: user not found by JWT claims", logger.Err(err), slog.Int64("user_id", claims.UserID))
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Пользователь не найден"})
@@ -359,7 +368,7 @@ func (h *Handler) GetCurrentUserHandler(c *gin.Context) {
 		}
 	}
 
-	user, err := h.authService.GetCurrentUser(userID)
+	user, err := h.authService.GetCurrentUser(c.Request.Context(), userID)
 	if err != nil {
 		slog.ErrorContext(c.Request.Context(), "Failed to get current user", logger.Err(err), slog.Int64("user_id", userID))
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Пользователь не найден"})
@@ -373,7 +382,7 @@ func (h *Handler) GetCurrentUserHandler(c *gin.Context) {
 func (h *Handler) GetCSRFTokenHandler(c *gin.Context) {
 	userID, _ := h.getSessionAuthInfo(c.Request)
 
-	token, err := h.authService.GenerateCSRFToken(userID)
+	token, err := h.authService.GenerateCSRFToken(c.Request.Context(), userID)
 	if err != nil {
 		slog.ErrorContext(c.Request.Context(), "Failed to generate CSRF token", logger.Err(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось сгенерировать токен CSRF"})
@@ -420,7 +429,7 @@ func (h *Handler) RefreshTokenHandler(c *gin.Context) {
 		return
 	}
 
-	user, err := h.authService.GetCurrentUser(userID)
+	user, err := h.authService.GetCurrentUser(c.Request.Context(), userID)
 	if err != nil {
 		slog.ErrorContext(c.Request.Context(), "RefreshTokenHandler: user not found", logger.Err(err), slog.Int64("user_id", userID))
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Пользователь не найден"})

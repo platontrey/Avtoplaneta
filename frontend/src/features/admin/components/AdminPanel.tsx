@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { UserPlus } from 'lucide-react';
 import { getAuthHeadersAsync } from '@/lib/csrf';
 import { useAuth } from '@/hooks/useAuth';
-import { getUserActivityLogs, logUserActivity } from '@/features/admin/api/adminApi';
+import { getUserActivityLogsPage, logUserActivity } from '@/features/admin/api/adminApi';
 import type { UserActivityLog } from '@/lib/types';
 import PushNotifications from '@/components/PushNotifications';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -40,6 +40,10 @@ export const AdminPanel: React.FC = () => {
 
   const [activityLogs, setActivityLogs] = useState<UserActivityLog[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
+  const [activityLoadingMore, setActivityLoadingMore] = useState(false);
+  const [activityNextCursor, setActivityNextCursor] = useState<string | undefined>(undefined);
+  const [activityHasMore, setActivityHasMore] = useState(false);
+  const [activityFilters, setActivityFilters] = useState<ActivityFilters>({ useful_only: true });
 
   const [supplierBatches, setSupplierBatches] = useState<SupplierBatch[]>([]);
   const [selectedSupplierCode, setSelectedSupplierCode] = useState<string>('');
@@ -128,17 +132,41 @@ export const AdminPanel: React.FC = () => {
   }, []);
 
   const fetchActivityLogs = useCallback(async (filters?: ActivityFilters) => {
+    const effectiveFilters = filters || { useful_only: true };
     try {
       setActivityLoading(true);
-      const fetchedLogs = await getUserActivityLogs(filters || { useful_only: true });
-      setActivityLogs(fetchedLogs);
+      setActivityFilters(effectiveFilters);
+      const page = await getUserActivityLogsPage(effectiveFilters);
+      setActivityLogs(page.logs);
+      setActivityNextCursor(page.next_cursor);
+      setActivityHasMore(page.has_more);
     } catch (err) {
       console.error('Failed to fetch activity logs:', err);
       setActivityLogs([]);
+      setActivityNextCursor(undefined);
+      setActivityHasMore(false);
     } finally {
       setActivityLoading(false);
     }
   }, []);
+
+  const handleLoadMoreActivityLogs = useCallback(async () => {
+    if (!activityHasMore || !activityNextCursor || activityLoadingMore) return;
+    try {
+      setActivityLoadingMore(true);
+      const page = await getUserActivityLogsPage({
+        ...activityFilters,
+        cursor: activityNextCursor,
+      });
+      setActivityLogs((prev) => [...prev, ...page.logs]);
+      setActivityNextCursor(page.next_cursor);
+      setActivityHasMore(page.has_more);
+    } catch (err) {
+      console.error('Failed to load more activity logs:', err);
+    } finally {
+      setActivityLoadingMore(false);
+    }
+  }, [activityFilters, activityHasMore, activityLoadingMore, activityNextCursor]);
 
   useEffect(() => {
     const initializePanel = async () => {
@@ -372,9 +400,12 @@ export const AdminPanel: React.FC = () => {
       <UserActivityLogsCard
         logs={activityLogs}
         loading={activityLoading}
+        loadingMore={activityLoadingMore}
+        hasMore={activityHasMore}
         users={users}
         onApplyFilters={handleApplyActivityFilters}
         onClearFilters={handleClearActivityFilters}
+        onLoadMore={handleLoadMoreActivityLogs}
       />
 
       {/* Users Management */}

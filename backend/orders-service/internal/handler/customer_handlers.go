@@ -91,13 +91,24 @@ func (h *Handler) CreateCustomerHandler(c *gin.Context) {
 		return
 	}
 
-	var req domain.CreateCustomerRequest
+	var req CreateCustomerRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request data"})
 		return
 	}
 
-	customer, err := h.ordersService.CreateCustomer(ctx, req)
+	input := domain.CreateCustomerInput{
+		Name:            req.Name,
+		Phone:           req.Phone,
+		City:            req.City,
+		PreferredTk:     req.PreferredTk,
+		PassportOrInn:   req.PassportOrInn,
+		Category:        req.Category,
+		DiscountPercent: req.DiscountPercent,
+		Notes:           req.Notes,
+	}
+
+	customer, err := h.ordersService.CreateCustomer(ctx, input)
 	if err != nil {
 		if domain.IsConflictError(err) {
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
@@ -128,13 +139,24 @@ func (h *Handler) UpdateCustomerHandler(c *gin.Context) {
 		return
 	}
 
-	var req domain.UpdateCustomerRequest
+	var req UpdateCustomerRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request data"})
 		return
 	}
 
-	customer, err := h.ordersService.UpdateCustomer(ctx, id, req)
+	input := domain.UpdateCustomerInput{
+		Name:            req.Name,
+		Phone:           req.Phone,
+		City:            req.City,
+		PreferredTk:     req.PreferredTk,
+		PassportOrInn:   req.PassportOrInn,
+		Category:        req.Category,
+		DiscountPercent: req.DiscountPercent,
+		Notes:           req.Notes,
+	}
+
+	customer, err := h.ordersService.UpdateCustomer(ctx, id, input)
 	if err != nil {
 		if domain.IsNotFoundError(err) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
@@ -154,7 +176,7 @@ func (h *Handler) DeleteCustomerHandler(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	user, ok := authcontext.FromRequest(c.Request)
-	if ok && user.Role != "" && user.Role != "admin" {
+	if !ok || !user.IsAdmin() {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Только администратор может удалять клиентов"})
 		return
 	}

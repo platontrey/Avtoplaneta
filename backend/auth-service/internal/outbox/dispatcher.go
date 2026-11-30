@@ -2,11 +2,14 @@ package outbox
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
@@ -17,6 +20,8 @@ import (
 	"avtoplaneta/pkg/outbox"
 )
 
+const defaultOutboxPollInterval = 500 * time.Millisecond
+
 // Dispatcher отвечает за надежную асинхронную обработку событий transactional outbox
 // в auth-service на базе универсального движка pkg/outbox.Dispatcher.
 type Dispatcher struct {
@@ -26,11 +31,18 @@ type Dispatcher struct {
 }
 
 type outboxStorageAdapter struct {
-	repo repository.UserRepository
+	store repository.OutboxStore
+}
+
+func (a *outboxStorageAdapter) WithTx(tx pgx.Tx) outbox.Storage {
+	if txProvider, ok := a.store.(repository.OutboxTxProvider); ok {
+		return &outboxStorageAdapter{store: txProvider.WithOutboxTx(tx)}
+	}
+	return a
 }
 
 func (a *outboxStorageAdapter) FetchPendingOutboxEvents(ctx context.Context, limit int32) ([]outbox.Event, error) {
-	rows, err := a.repo.FetchPendingOutboxEvents(ctx, limit)
+	rows, err := a.store.FetchPendingOutboxEvents(ctx, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -49,15 +61,15 @@ func (a *outboxStorageAdapter) FetchPendingOutboxEvents(ctx context.Context, lim
 }
 
 func (a *outboxStorageAdapter) MarkOutboxEventProcessed(ctx context.Context, id int64) error {
-	return a.repo.MarkOutboxEventProcessed(ctx, id)
+	return a.store.MarkOutboxEventProcessed(ctx, id)
 }
 
 func (a *outboxStorageAdapter) MarkOutboxEventFailed(ctx context.Context, id int64, lastErr string) error {
-	return a.repo.MarkOutboxEventFailed(ctx, id, lastErr)
+	return a.store.MarkOutboxEventFailed(ctx, id, lastErr)
 }
 
 func (a *outboxStorageAdapter) CleanupProcessedOutboxEvents(ctx context.Context) error {
-	return a.repo.CleanupProcessedOutboxEvents(ctx)
+	return a.store.CleanupProcessedOutboxEvents(ctx)
 }
 
 // NewDispatcher инициализирует диспетчер Outbox поверх pkg/outbox
@@ -67,12 +79,12 @@ func NewDispatcher(pool *pgxpool.Pool, userRepo repository.UserRepository, redis
 		redisClient: redisClient,
 	}
 
-	storage := &outboxStorageAdapter{repo: userRepo}
+	storage := &outboxStorageAdapter{store: userRepo}
 	opts := outbox.Options{
 		Name:         "Auth",
 		Channel:      constants.OutboxChannelAuth,
 		BatchSize:    50,
-		PollInterval: 10 * time.Millisecond,
+		PollInterval: defaultOutboxPollInterval,
 		Metrics:      metrics.NewOutboxMetrics("auth-service"),
 	}
 
@@ -88,7 +100,7 @@ func (d *Dispatcher) Start(ctx context.Context) error {
 // processEvent обрабатывает событие
 func (d *Dispatcher) processEvent(ctx context.Context, event outbox.Event) error {
 	switch event.EventType {
-	case "seller_renamed":
+	case constants.EventSellerRenamed:
 		return d.handleSellerRenamed(ctx, event)
 	default:
 		slog.WarnContext(ctx, "Auth Outbox: unknown event type, skipping",
@@ -112,13 +124,16 @@ func (d *Dispatcher) handleSellerRenamed(ctx context.Context, event outbox.Event
 	}
 
 	if name == "" {
-		user, err := d.userRepo.FindByID(sellerID)
+		user, err := d.userRepo.FindByID(ctx, sellerID)
 		if err != nil {
-			slog.WarnContext(ctx, "User not found during outbox seller_renamed processing",
-				logger.Err(err),
-				slog.Int64("seller_id", sellerID),
-			)
-			return nil
+			if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+				slog.WarnContext(ctx, "User not found during outbox seller_renamed processing",
+					logger.Err(err),
+					slog.Int64("seller_id", sellerID),
+				)
+				return nil
+			}
+			return fmt.Errorf("failed to fetch user %d for seller_renamed outbox: %w", sellerID, err)
 		}
 		name = user.Name
 	}
@@ -127,7 +142,7 @@ func (d *Dispatcher) handleSellerRenamed(ctx context.Context, event outbox.Event
 		err := d.redisClient.XAdd(ctx, &redis.XAddArgs{
 			Stream: constants.StreamOrdersEvents,
 			Values: map[string]interface{}{
-				"type":      "seller_renamed",
+				"type":      constants.EventSellerRenamed,
 				"seller_id": fmt.Sprintf("%d", sellerID),
 				"name":      name,
 			},
@@ -135,6 +150,11 @@ func (d *Dispatcher) handleSellerRenamed(ctx context.Context, event outbox.Event
 		if err != nil {
 			return fmt.Errorf("failed to publish seller_renamed to Redis Streams: %w", err)
 		}
+	} else {
+		slog.WarnContext(ctx, "Auth Outbox: redisClient is nil, skipping stream publish",
+			slog.Int64("seller_id", sellerID),
+			slog.String("name", name),
+		)
 	}
 
 	slog.InfoContext(ctx, "Auth Outbox: successfully published seller_renamed to Redis Streams",

@@ -14,89 +14,89 @@ type MockUserRepository struct {
 	mock.Mock
 }
 
-func (m *MockUserRepository) Create(user *domain.User) (*domain.User, error) {
-	args := m.Called(user)
+func (m *MockUserRepository) Create(ctx context.Context, user *domain.User) (*domain.User, error) {
+	args := m.Called(ctx, user)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
 	}
 	return args.Get(0).(*domain.User), args.Error(1)
 }
 
-func (m *MockUserRepository) FindByID(id int64) (*domain.User, error) {
-	args := m.Called(id)
+func (m *MockUserRepository) FindByID(ctx context.Context, id int64) (*domain.User, error) {
+	args := m.Called(ctx, id)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
 	}
 	return args.Get(0).(*domain.User), args.Error(1)
 }
 
-func (m *MockUserRepository) FindByEmailOrName(identifier string) (*domain.User, error) {
-	args := m.Called(identifier)
+func (m *MockUserRepository) FindByEmailOrName(ctx context.Context, identifier string) (*domain.User, error) {
+	args := m.Called(ctx, identifier)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
 	}
 	return args.Get(0).(*domain.User), args.Error(1)
 }
 
-func (m *MockUserRepository) FindByEmail(email string) (*domain.User, error) {
-	args := m.Called(email)
+func (m *MockUserRepository) FindByEmail(ctx context.Context, email string) (*domain.User, error) {
+	args := m.Called(ctx, email)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
 	}
 	return args.Get(0).(*domain.User), args.Error(1)
 }
 
-func (m *MockUserRepository) Update(id int64, params domain.UpdateUserParams) (*domain.User, error) {
-	args := m.Called(id, params)
+func (m *MockUserRepository) Update(ctx context.Context, id int64, params domain.UpdateUserParams) (*domain.User, error) {
+	args := m.Called(ctx, id, params)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
 	}
 	return args.Get(0).(*domain.User), args.Error(1)
 }
 
-func (m *MockUserRepository) UpdateProfile(id int64, name, username, inn string) (*domain.User, error) {
-	args := m.Called(id, name, username, inn)
+func (m *MockUserRepository) UpdateProfile(ctx context.Context, id int64, name, username, inn string) (*domain.User, error) {
+	args := m.Called(ctx, id, name, username, inn)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
 	}
 	return args.Get(0).(*domain.User), args.Error(1)
 }
 
-func (m *MockUserRepository) UpdatePassword(id int64, passwordHash string) error {
-	args := m.Called(id, passwordHash)
+func (m *MockUserRepository) UpdatePassword(ctx context.Context, id int64, passwordHash string) error {
+	args := m.Called(ctx, id, passwordHash)
 	return args.Error(0)
 }
 
-func (m *MockUserRepository) UpdateAvatar(id int64, avatarURL string) (*domain.User, error) {
-	args := m.Called(id, avatarURL)
+func (m *MockUserRepository) UpdateAvatar(ctx context.Context, id int64, avatarURL string) (*domain.User, error) {
+	args := m.Called(ctx, id, avatarURL)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
 	}
 	return args.Get(0).(*domain.User), args.Error(1)
 }
 
-func (m *MockUserRepository) Delete(id int64) error {
-	args := m.Called(id)
+func (m *MockUserRepository) Delete(ctx context.Context, id int64) error {
+	args := m.Called(ctx, id)
 	return args.Error(0)
 }
 
-func (m *MockUserRepository) FindAll() ([]domain.User, error) {
-	args := m.Called()
+func (m *MockUserRepository) FindAll(ctx context.Context) ([]domain.User, error) {
+	args := m.Called(ctx)
 	return args.Get(0).([]domain.User), args.Error(1)
 }
 
-func (m *MockUserRepository) ExistsByEmailOrName(email, name string) (bool, error) {
-	args := m.Called(email, name)
+func (m *MockUserRepository) ExistsByEmailOrName(ctx context.Context, email, name string) (bool, error) {
+	args := m.Called(ctx, email, name)
 	return args.Bool(0), args.Error(1)
 }
 
-func (m *MockUserRepository) ExistsByUsername(username string) (bool, error) {
-	args := m.Called(username)
+func (m *MockUserRepository) ExistsByUsername(ctx context.Context, username string) (bool, error) {
+	args := m.Called(ctx, username)
 	return args.Bool(0), args.Error(1)
 }
 
-func (m *MockUserRepository) CountAll() (int, error) {
-	args := m.Called()
+func (m *MockUserRepository) CountAll(ctx context.Context) (int, error) {
+	args := m.Called(ctx)
 	return args.Int(0), args.Error(1)
 }
 
@@ -133,15 +133,15 @@ type MockActivityLogRepository struct {
 	mock.Mock
 }
 
-func (m *MockActivityLogRepository) Create(log *domain.UserActivityLog) (*domain.UserActivityLog, error) {
-	args := m.Called(log)
+func (m *MockActivityLogRepository) Create(ctx context.Context, log *domain.UserActivityLog) (*domain.UserActivityLog, error) {
+	args := m.Called(ctx, log)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
 	}
 	return args.Get(0).(*domain.UserActivityLog), args.Error(1)
 }
 
-func (m *MockActivityLogRepository) FindWithFilters(filters domain.ActivityLogFilters) ([]domain.UserActivityLog, error) {
-	args := m.Called(filters)
+func (m *MockActivityLogRepository) FindWithFilters(ctx context.Context, filters domain.ActivityLogFilters) ([]domain.UserActivityLog, error) {
+	args := m.Called(ctx, filters)
 	return args.Get(0).([]domain.UserActivityLog), args.Error(1)
 }

@@ -89,19 +89,23 @@ Future<InventoryResponse> _fetchInventoryFromApi(
   final effectiveLimit = filter.pageSize == 'all'
       ? 20
       : (int.tryParse(filter.pageSize) ?? 20);
-  final hasMore = parts.length == effectiveLimit;
-  final calculatedTotal = hasMore
-      ? (filter.page + 1) * effectiveLimit
-      : (filter.page - 1) * effectiveLimit + parts.length;
+  final nextCursor = responseData is Map
+      ? (responseData['next_cursor'] ?? responseData['nextCursor'])?.toString() ?? ''
+      : '';
+  final hasMore = responseData is Map
+      ? (responseData['has_more'] == true || responseData['hasMore'] == true) &&
+          nextCursor.isNotEmpty
+      : false;
   final total = responseData is Map
-      ? (responseData['total'] as num?)?.toInt() ?? calculatedTotal
-      : calculatedTotal;
+      ? (responseData['total'] as num?)?.toInt() ?? parts.length
+      : parts.length;
 
   return InventoryResponse(
     parts: parts,
     total: total,
-    page: filter.page,
     limit: effectiveLimit,
+    nextCursor: nextCursor,
+    hasMore: hasMore,
     isOffline: false,
   );
 }
@@ -140,7 +144,7 @@ final inventoryProvider =
           // Локальная фильтрация в кэше с поддержкой мультипоиска
           if (filter.search.isNotEmpty) {
             final fragments = filter.search
-                .split(RegExp(r'(?:\s+(?:или|or)\s+|[,\n\r;|]+)', caseSensitive: false))
+                .split(RegExp(r'(?:\s+(?:или|or)\s+|[\,\n\r;|]+)', caseSensitive: false))
                 .map((f) => f.trim().toLowerCase())
                 .where((f) => f.isNotEmpty)
                 .toList();
@@ -468,11 +472,14 @@ final inventoryProvider =
                 .toList();
           }
 
-          // Локальная пагинация
+          // Локальная курсорная пагинация в оффлайн-режиме
           final effectiveLimit = filter.pageSize == 'all'
               ? 20
               : (int.tryParse(filter.pageSize) ?? 20);
-          final start = (filter.page - 1) * effectiveLimit;
+          final parsedStart = filter.cursor.startsWith('offline:')
+              ? (int.tryParse(filter.cursor.substring(8)) ?? 0)
+              : 0;
+          final start = parsedStart < 0 ? 0 : parsedStart;
           final end = start + effectiveLimit;
           final partsPage = start >= filteredList.length
               ? <Part>[]
@@ -480,12 +487,14 @@ final inventoryProvider =
                   start,
                   end > filteredList.length ? filteredList.length : end,
                 );
+          final hasMoreOffline = end < filteredList.length;
 
           return InventoryResponse(
             parts: partsPage,
             total: filteredList.length,
-            page: filter.page,
             limit: effectiveLimit,
+            nextCursor: hasMoreOffline ? 'offline:$end' : '',
+            hasMore: hasMoreOffline,
             isOffline: true,
           );
         }
@@ -544,4 +553,3 @@ final shelvesProvider = FutureProvider<List<String>>((ref) async {
     return <String>[];
   }
 });
-

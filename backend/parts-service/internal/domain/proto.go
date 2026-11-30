@@ -56,9 +56,6 @@ func (p *Part) ToProto() *partsv1.Part {
 		Offset:             p.Offset,
 		CenterHoleDiameter: p.CenterHoleDiameter,
 		TireModel:          p.TireModel,
-		// Display
-		ToDeleteAtFormatted: p.ToDeleteAtFormatted,
-		TimeUntilDeletion:   p.TimeUntilDeletion,
 	}
 
 	if p.ToDeleteAt != nil {
@@ -79,4 +76,3 @@ func (s *Shelf) ToProto() *partsv1.Shelf {
 		CreatedAt: timestamppb.New(s.CreatedAt),
 	}
 }
-

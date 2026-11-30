@@ -13,7 +13,13 @@ import (
 
 const CreateConversation = `-- name: CreateConversation :one
 INSERT INTO conversations (participants, title, created_at, last_message_at, last_message)
-VALUES ($1, $2, $3, $4, $5)
+VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    $5
+)
 RETURNING id, created_at, last_message_at, title, last_message, participants
 `
 
@@ -56,7 +62,8 @@ func (q *Queries) DeleteConversation(ctx context.Context, id int64) error {
 }
 
 const GetConversation = `-- name: GetConversation :one
-SELECT id, created_at, last_message_at, title, last_message, participants FROM conversations
+SELECT id, created_at, last_message_at, title, last_message, participants
+FROM conversations
 WHERE id = $1
 `
 
@@ -75,10 +82,11 @@ func (q *Queries) GetConversation(ctx context.Context, id int64) (Conversation, 
 }
 
 const GetConversations = `-- name: GetConversations :many
-SELECT c.id, c.created_at, c.last_message_at, c.title, c.last_message, c.participants, COALESCE(u.unread_count, 0)::bigint as unread_count
+SELECT c.id, c.created_at, c.last_message_at, c.title, c.last_message, c.participants,
+       COALESCE(u.unread_count, 0)::bigint AS unread_count
 FROM conversations c
 LEFT JOIN LATERAL (
-    SELECT COUNT(*) as unread_count
+    SELECT COUNT(*) AS unread_count
     FROM messages m
     WHERE m.conversation_id = c.id
       AND m.sender_id != $1::bigint
@@ -86,6 +94,7 @@ LEFT JOIN LATERAL (
 ) u ON TRUE
 WHERE c.participants @> ARRAY[$1::bigint]
 ORDER BY c.last_message_at DESC
+LIMIT 200
 `
 
 type GetConversationsRow struct {
@@ -128,29 +137,29 @@ func (q *Queries) GetConversations(ctx context.Context, userID int64) ([]GetConv
 
 const UpdateConversation = `-- name: UpdateConversation :one
 UPDATE conversations
-SET title = $2,
-    last_message_at = $3,
-    last_message = $4,
-    participants = $5
-WHERE id = $1
+SET title = $1,
+    last_message_at = $2,
+    last_message = $3,
+    participants = $4
+WHERE id = $5
 RETURNING id, created_at, last_message_at, title, last_message, participants
 `
 
 type UpdateConversationParams struct {
-	ID            int64              `json:"id"`
 	Title         string             `json:"title"`
 	LastMessageAt pgtype.Timestamptz `json:"last_message_at"`
 	LastMessage   string             `json:"last_message"`
 	Participants  []int64            `json:"participants"`
+	ID            int64              `json:"id"`
 }
 
 func (q *Queries) UpdateConversation(ctx context.Context, arg UpdateConversationParams) (Conversation, error) {
 	row := q.db.QueryRow(ctx, UpdateConversation,
-		arg.ID,
 		arg.Title,
 		arg.LastMessageAt,
 		arg.LastMessage,
 		arg.Participants,
+		arg.ID,
 	)
 	var i Conversation
 	err := row.Scan(
@@ -166,18 +175,18 @@ func (q *Queries) UpdateConversation(ctx context.Context, arg UpdateConversation
 
 const UpdateConversationLastMessage = `-- name: UpdateConversationLastMessage :exec
 UPDATE conversations
-SET last_message_at = $2,
-    last_message = $3
-WHERE id = $1
+SET last_message_at = $1,
+    last_message = $2
+WHERE id = $3
 `
 
 type UpdateConversationLastMessageParams struct {
-	ID            int64              `json:"id"`
 	LastMessageAt pgtype.Timestamptz `json:"last_message_at"`
 	LastMessage   string             `json:"last_message"`
+	ID            int64              `json:"id"`
 }
 
 func (q *Queries) UpdateConversationLastMessage(ctx context.Context, arg UpdateConversationLastMessageParams) error {
-	_, err := q.db.Exec(ctx, UpdateConversationLastMessage, arg.ID, arg.LastMessageAt, arg.LastMessage)
+	_, err := q.db.Exec(ctx, UpdateConversationLastMessage, arg.LastMessageAt, arg.LastMessage, arg.ID)
 	return err
 }

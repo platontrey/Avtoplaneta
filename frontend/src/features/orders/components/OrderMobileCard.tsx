@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Edit, Trash2, CheckCircle2 } from 'lucide-react';
 import type { Order } from '@/lib/types';
 import { SOURCE_LABELS, PAYMENT_OPTIONS, WAREHOUSE_OPTIONS, DELIVERY_OPTIONS, normalizeWarehouseStatus } from '../constants';
-import { calcOrderTotal, renderOrderParts } from '../utils/orderHelpers';
+import { calcOrderTotal, formatOrderDateTime, formatOrderTimeAgo, renderOrderParts } from '../utils/orderHelpers';
 
 interface OrderMobileCardProps {
   order: Order;
@@ -31,6 +31,10 @@ export const OrderMobileCard: React.FC<OrderMobileCardProps> = ({
   userRole,
 }) => {
   const total = calcOrderTotal(order);
+  const dateLabel = formatOrderDateTime(
+    isCompleted && order.completed_at ? order.completed_at : order.created_at
+  );
+  const timeAgoLabel = !isCompleted ? formatOrderTimeAgo(order.created_at) : '';
 
   return (
     <div className="p-4 space-y-3">
@@ -49,12 +53,12 @@ export const OrderMobileCard: React.FC<OrderMobileCardProps> = ({
               </Badge>
             )}
           </div>
-          <div className="text-xs text-muted-foreground mt-0.5">
-            {isCompleted && order.completed_at_formatted
-              ? order.completed_at_formatted
-              : order.created_at_formatted}
-            {!isCompleted && ` (${order.time_ago})`}
-          </div>
+          {(dateLabel || timeAgoLabel) && (
+            <div className="text-xs text-muted-foreground mt-0.5">
+              {dateLabel}
+              {timeAgoLabel ? ` (${timeAgoLabel})` : ''}
+            </div>
+          )}
         </div>
 
         <div className="text-right">

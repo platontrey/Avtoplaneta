@@ -65,18 +65,20 @@ type PartTireSpecifications struct {
 	TireModel          string `json:"tire_model,omitempty"`
 }
 
-// PartDisplay содержит поля для отображения на фронтенде
-type PartDisplay struct {
-	ToDeleteAtFormatted string `json:"to_delete_at_formatted,omitempty"`
-	TimeUntilDeletion   string `json:"time_until_deletion,omitempty"`
-}
-
 // Part объединяет все части модели запчасти
 type Part struct {
 	PartCore
 	PartSpecifications
 	PartTireSpecifications
-	PartDisplay
+}
+
+// InventoryPage представляет страницу результатов инвентаря с keyset-курсором.
+type InventoryPage struct {
+	Parts      []Part `json:"parts"`
+	Total      int64  `json:"total"`
+	Limit      int    `json:"limit"`
+	NextCursor string `json:"next_cursor,omitempty"`
+	HasMore    bool   `json:"has_more"`
 }
 
 // IsTire проверяет, является ли запчасть шиной
@@ -146,7 +148,10 @@ func (p *Part) GetFullSpecifications() map[string]interface{} {
 // SetSpecifications устанавливает характеристики из карты
 func (p *Part) SetSpecifications(specs map[string]interface{}) {
 	for key, value := range specs {
-		strValue := value.(string)
+		strValue, ok := value.(string)
+		if !ok {
+			continue
+		}
 		switch key {
 		case "body_brand":
 			p.BodyBrand = strValue
@@ -208,7 +213,8 @@ func (p *Part) SetSpecifications(specs map[string]interface{}) {
 	}
 }
 
-type StatisticsResponse struct {
+// InventoryStatistics агрегированная доменная статистика по складу.
+type InventoryStatistics struct {
 	TotalParts     int             `json:"total_parts"`
 	TotalQuantity  int             `json:"total_quantity"`
 	TotalValue     float64         `json:"total_value"`
@@ -293,7 +299,7 @@ type InventoryQueryParams struct {
 	Offset             string
 	CenterHoleDiameter string
 	TireModel          string
-	Page               int
+	Cursor             string
 	Limit              int
 }
 

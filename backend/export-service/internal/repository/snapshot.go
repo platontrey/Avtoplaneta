@@ -93,7 +93,7 @@ func (r *BoltSnapshotRepository) SaveOffer(part domain.Part, sellerINN string, b
 
 	key := encodePartKey(part.ID)
 
-	// Если деталь не удовлетворяет критериям выгрузки на Drom (нет фото, quantity < 1, неактивна, удалена) —
+	// Если деталь не удовлетворяет критериям выгрузки на Drom (нет фото, quantity < 0, неактивна, удалена) —
 	// удаляем её из слепка
 	if !domain.IsEligibleForExport(part) {
 		return r.db.Update(func(tx *bbolt.Tx) error {
@@ -173,10 +173,15 @@ func (r *BoltSnapshotRepository) WriteFullXML(targetPath string) (int, error) {
 		return 0, fmt.Errorf("создать директорию: %w", err)
 	}
 
-	tmpPath := targetPath + ".tmp"
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	f, err := os.CreateTemp(dir, "."+filepath.Base(targetPath)+".*.tmp")
 	if err != nil {
 		return 0, fmt.Errorf("создать временный XML файл: %w", err)
+	}
+	tmpPath := f.Name()
+	if err := f.Chmod(0o644); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		return 0, fmt.Errorf("установить права на временный XML файл: %w", err)
 	}
 
 	bw := bufio.NewWriterSize(f, 64*1024)
@@ -232,6 +237,11 @@ func (r *BoltSnapshotRepository) WriteFullXML(targetPath string) (int, error) {
 		return 0, err
 	}
 
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		return 0, fmt.Errorf("сбросить буферы XML файла на диск: %w", err)
+	}
 	if err := f.Close(); err != nil {
 		_ = os.Remove(tmpPath)
 		return 0, err

@@ -43,14 +43,14 @@ func SetupRoutes(r *gin.Engine, h *Handler) {
 	r.PUT("/auth/profile", h.AuthMiddleware, h.UpdateProfileHandler)
 	r.PUT("/auth/me", h.AuthMiddleware, h.UpdateProfileHandler)
 	r.POST("/auth/change-password", h.AuthMiddleware, h.ChangePasswordHandler)
-	r.POST("/auth/avatar", h.UploadAvatarHandler)
-	r.DELETE("/auth/avatar", h.DeleteAvatarHandler)
+	r.POST("/auth/avatar", h.AuthMiddleware, h.UploadAvatarHandler)
+	r.DELETE("/auth/avatar", h.AuthMiddleware, h.DeleteAvatarHandler)
 
 	// Зеркалирование для API клиентов /api/users/me
 	r.PUT("/api/users/me", h.AuthMiddleware, h.UpdateProfileHandler)
-	r.POST("/api/users/me/password", h.ChangePasswordHandler)
-	r.POST("/api/users/me/avatar", h.UploadAvatarHandler)
-	r.DELETE("/api/users/me/avatar", h.DeleteAvatarHandler)
+	r.POST("/api/users/me/password", h.AuthMiddleware, h.ChangePasswordHandler)
+	r.POST("/api/users/me/avatar", h.AuthMiddleware, h.UploadAvatarHandler)
+	r.DELETE("/api/users/me/avatar", h.AuthMiddleware, h.DeleteAvatarHandler)
 
 	// Раздача статических аватаров
 	r.Static("/auth/avatars", "./uploads/avatars")
@@ -86,9 +86,11 @@ func SetupRoutes(r *gin.Engine, h *Handler) {
 	registerAdminRoutes("/api/admin")
 	registerAdminRoutes("/admin")
 
-	// Внутренний endpoint для логирования активности без аутентификации (только для внутренних сервисов)
-	r.POST("/internal/log-activity", h.InternalLogUserActivityHandler)
-
-	// Внутренний endpoint для получения пользователей без аутентификации (только для внутренних сервисов)
-	r.GET("/internal/users", h.InternalGetUsersHandler)
+	// Внутренние endpoints для межсервисных вызовов (только loopback и приватная сеть Docker)
+	internal := r.Group("/internal")
+	internal.Use(h.InternalOnlyMiddleware())
+	{
+		internal.POST("/log-activity", h.InternalLogUserActivityHandler)
+		internal.GET("/users", h.InternalGetUsersHandler)
+	}
 }
