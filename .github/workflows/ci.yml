@@ -67,8 +67,6 @@ jobs:
         run: npm ci --legacy-peer-deps
 
       - name: Lint
-        # В репозитории есть 14 легаси-ошибок eslint (no-explicit-any / no-empty); сделать блокирующим после их зачистки
-        continue-on-error: true
         run: npm run lint
 
       - name: Unit Tests

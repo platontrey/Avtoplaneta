@@ -29,6 +29,10 @@ interface ProfileModalProps {
   onClose: () => void;
 }
 
+function getErrorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
 export const ProfileModal: React.FC<ProfileModalProps> = ({ user, isOpen, onClose }) => {
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -91,8 +95,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ user, isOpen, onClos
       });
 
       setProfileMessage({ text: 'Данные профиля успешно сохранены', type: 'success' });
-    } catch (err: any) {
-      setProfileMessage({ text: err.message || 'Ошибка обновления профиля', type: 'error' });
+    } catch (err: unknown) {
+      setProfileMessage({ text: getErrorMessage(err, 'Ошибка обновления профиля'), type: 'error' });
     } finally {
       setIsUpdatingProfile(false);
     }
@@ -124,8 +128,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ user, isOpen, onClos
       setOldPassword('');
       setNewPassword('');
       setConfirmPassword('');
-    } catch (err: any) {
-      setPasswordMessage({ text: err.message || 'Ошибка смены пароля', type: 'error' });
+    } catch (err: unknown) {
+      setPasswordMessage({ text: getErrorMessage(err, 'Ошибка смены пароля'), type: 'error' });
     } finally {
       setIsChangingPassword(false);
     }
@@ -153,8 +157,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ user, isOpen, onClos
           avatar_url: res.avatar_url,
         };
       });
-    } catch (err: any) {
-      setAvatarError(err.message || 'Не удалось загрузить аватар');
+    } catch (err: unknown) {
+      setAvatarError(getErrorMessage(err, 'Не удалось загрузить аватар'));
     } finally {
       setIsUploadingAvatar(false);
       if (fileInputRef.current) {
@@ -178,8 +182,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ user, isOpen, onClos
           avatar_url: '',
         };
       });
-    } catch (err: any) {
-      setAvatarError(err.message || 'Не удалось удалить аватар');
+    } catch (err: unknown) {
+      setAvatarError(getErrorMessage(err, 'Не удалось удалить аватар'));
     } finally {
       setIsUploadingAvatar(false);
     }

@@ -45,8 +45,9 @@ export function useAuth(): UseAuthReturn {
           : '',
       });
       localStorage.setItem('userId', userData.id.toString());
-      if ((userData as any).csrf_token) {
-        setCsrfToken((userData as any).csrf_token);
+      const csrfToken = (userData as { csrf_token?: string }).csrf_token;
+      if (csrfToken) {
+        setCsrfToken(csrfToken);
       }
       await ensureCsrfToken();
 

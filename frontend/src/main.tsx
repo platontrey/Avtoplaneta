@@ -20,7 +20,9 @@ initGlobalErrorHandlers()
 // Сбрасываем флаг аварийной перезагрузки при успешном старте бандла
 try {
   sessionStorage.removeItem('avtoplaneta_asset_retry')
-} catch {}
+} catch {
+  // sessionStorage может быть недоступен в приватном режиме или ограниченных средах
+}
 
 // Auto-recover from stale cached chunk mismatches upon new deployments
 window.addEventListener('vite:preloadError', () => {
