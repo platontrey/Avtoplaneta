@@ -38,7 +38,9 @@ jobs:
       - name: Run go vet, migration sync & avtolint
         run: make vet
 
-      - name: Build All Services (sonic avx)
+      - name: Build All Services (sonic avx, standalone GOWORK=off)
+        env:
+          GOWORK: "off"
         run: make build-services
 
       - name: Run Unit Tests (-race)
@@ -62,7 +64,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install Dependencies
-        run: npm ci
+        run: npm ci --legacy-peer-deps
 
       - name: Lint
         # В репозитории есть 14 легаси-ошибок eslint (no-explicit-any / no-empty); сделать блокирующим после их зачистки
