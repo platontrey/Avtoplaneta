@@ -2,7 +2,7 @@
  * Copyright (c) 2025 Avtoplaneta. All rights reserved.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { copyToClipboard, formatPartCopyText } from './clipboard';
 import type { Part } from '@/features/parts/types';
 
@@ -53,11 +53,18 @@ describe('clipboard utils', () => {
   });
 
   describe('copyToClipboard', () => {
+    let mockDocument: {
+      createElement: ReturnType<typeof vi.fn>;
+      body: {
+        appendChild: ReturnType<typeof vi.fn>;
+        removeChild: ReturnType<typeof vi.fn>;
+      };
+      execCommand: ReturnType<typeof vi.fn>;
+    };
+
     beforeEach(() => {
       vi.restoreAllMocks();
-      (globalThis as any).window = { isSecureContext: true };
-      (globalThis as any).navigator = {};
-      (globalThis as any).document = {
+      mockDocument = {
         createElement: vi.fn(() => ({
           style: {},
           setAttribute: vi.fn(),
@@ -71,6 +78,13 @@ describe('clipboard utils', () => {
         },
         execCommand: vi.fn().mockReturnValue(true),
       };
+      vi.stubGlobal('window', { isSecureContext: true });
+      vi.stubGlobal('navigator', {});
+      vi.stubGlobal('document', mockDocument);
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
     });
 
     it('should return false when text is empty', async () => {
@@ -80,10 +94,10 @@ describe('clipboard utils', () => {
 
     it('should use navigator.clipboard if available and secure', async () => {
       const writeTextMock = vi.fn().mockResolvedValue(undefined);
-      (globalThis as any).navigator = {
+      vi.stubGlobal('navigator', {
         clipboard: { writeText: writeTextMock },
-      };
-      (globalThis as any).window = { isSecureContext: true };
+      });
+      vi.stubGlobal('window', { isSecureContext: true });
 
       const res = await copyToClipboard('test text');
       expect(res).toBe(true);
@@ -92,11 +106,11 @@ describe('clipboard utils', () => {
 
     it('should fallback to execCommand if navigator.clipboard fails', async () => {
       const writeTextMock = vi.fn().mockRejectedValue(new Error('Permission denied'));
-      (globalThis as any).navigator = {
+      vi.stubGlobal('navigator', {
         clipboard: { writeText: writeTextMock },
-      };
+      });
       const execCommandMock = vi.fn().mockReturnValue(true);
-      (globalThis as any).document.execCommand = execCommandMock;
+      mockDocument.execCommand = execCommandMock;
 
       const res = await copyToClipboard('fallback text');
       expect(res).toBe(true);
