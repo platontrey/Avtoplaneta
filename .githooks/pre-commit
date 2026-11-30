@@ -4,6 +4,7 @@
 # 1. Автогенерация и линтинг Protobuf/Swagger при изменении backend/proto/*.proto
 # 2. Быстрый Quality Gate (go vet + avtolint + миграции + сборка) для затронутых Go-модулей
 # 3. Проверка типов/линтинг фронтенда при изменении frontend/src/
+# 4. Проверка синхронизации и полноты документации (check_docs.sh)
 #
 
 set -e
@@ -70,6 +71,13 @@ if [ -n "$STAGED_FE_FILES" ] && [ -d "$REPO_ROOT/frontend/node_modules" ]; then
     cd "$REPO_ROOT/frontend"
     npx tsc --noEmit
     echo "✅ [pre-commit] TypeScript проверка пройдена."
+fi
+
+# 4. Проверка синхронизации и полноты документации
+STAGED_DOC_FILES=$(echo "$STAGED_FILES" | grep -E '^(\.agents/|docs/|frontend/src/docs/|backend/pkg/|backend/tools/|.*\.md$)' || true)
+if [ -n "$STAGED_DOC_FILES" ] && [ -f "$REPO_ROOT/scripts/check_docs.sh" ]; then
+    echo "📚 [pre-commit] Проверка документации и синхронизации зеркала frontend/src/docs..."
+    bash "$REPO_ROOT/scripts/check_docs.sh"
 fi
 
 exit 0

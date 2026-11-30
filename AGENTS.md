@@ -157,6 +157,7 @@
 - **`pkg/redisstream`**: `ConsumerGroupWorker` с надежным PEL-восстановлением (`XAutoClaim`) и DLQ.
 - **`pkg/authcontext`**: Извлечение данных пользователя из заголовков ForwardAuth (`X-User-ID`, `X-User-Role`).
 - **`pkg/httpcache`**: Хелперы валидации ETag и ответа `304 Not Modified`.
+- **`pkg/cursor`**: URL-safe Base64 курсоры keyset-пагинации (`EncodeTimeID`, `DecodeTimeID`, `EncodeJSON`, `DecodeJSON`).
 - **`pkg/userdirectory`**: Кэширующий gRPC-клиент каталога пользователей.
 - **`pkg/env`**: Безопасное чтение переменных окружения с типизированными fallback-значениями.
 - **`pkg/timeutil`**: Форматирование человекочитаемого времени на русском языке (`FormatPlural`, `FormatTimeUntil`).
@@ -238,15 +239,19 @@
        - Соблюден ли Bigint Standard (int64 и ParseInt(..., 64)), безопасные .Get...() и CEL?
        - Подключены pkg/ginmw.RequireAuth/RequireRole на всех защищённых маршрутах сервиса?
 [ ] 4. ВНУТРЕННЯЯ АРХИТЕКТУРА И РЕЗИЛЬЕНТНОСТЬ:
-       - Переиспользованы пакеты из backend/pkg/* (logger, postgres, outbox, metrics, env, timeutil)?
+       - Переиспользованы пакеты из backend/pkg/* (logger, postgres, outbox, metrics, env, timeutil, cursor)?
        - Логирование через slog.*Context(ctx) с пробросом OTel trace_id?
        - Соблюден доменный инвариант quantity >= 0 (включая export-service и stats)?
        - Использован Transactional Outbox (без Dual-Write и без удержания pgx.Tx поверх I/O)?
        - Обработана отмена контекста и Graceful Shutdown (без голых go func() вне errgroup)?
-[ ] 5. СБОРКА И ТЕСТИРОВАНИЕ (QUALITY GATE):
-       - make vet (стандартный go vet + avtolint + миграции) проходит без ошибок?
+[ ] 5. ФИКСАЦИЯ РЕШЕНИЙ И ДОКУМЕНТАЦИЯ:
+       - Новые паттерны, пакеты pkg/*, утилиты tools/*, инварианты и маршруты отражены в docs/DECISIONS.md и профильной документации (backend/ARCHITECTURE.md, backend/pkg/README.md, ORDERS_BUSINESS_LOGIC.md, TRAEFIK-README.md, MONITORING-README.md, README.md)?
+       - Выполнена синхронизация зеркала: cd frontend && npm run sync:docs?
+       - При правке AGENTS.md синхронизирована копия в .agents/AGENTS.md?
+[ ] 6. СБОРКА И ТЕСТИРОВАНИЕ (QUALITY GATE):
+       - make vet (check-migrations + check-docs + go vet + avtolint) проходит без ошибок?
        - make build-services (-tags="sonic avx") и make test (-race, включая goleak) проходят?
-[ ] 6. ЛОКАЛЬНЫЙ КОММИТ:
+[ ] 7. ЛОКАЛЬНЫЙ КОММИТ:
        - git add и git commit с осмысленным Conventional Commit сообщением.
        - СТРОГИЙ ЗАПРЕТ НА git push!
 ```
@@ -256,6 +261,7 @@
 ## 10. Коммуникация, Git и Workflow
 
 - **Язык общения:** **ИСКЛЮЧИТЕЛЬНО РУССКИЙ ЯЗЫК**. Все ответы, комментарии к коду и отчеты формулируются на русском языке.
+- **Фиксация решений и актуальность документации:** При добавлении нового паттерна, модуля в `backend/pkg/*`, утилиты в `backend/tools/*`, миграции с новым инвариантом, маршрута Traefik или изменении бизнес-логики агент **обязан** добавить запись в [`docs/DECISIONS.md`](docs/DECISIONS.md), обновить затронутую документацию, выполнить `cd frontend && npm run sync:docs` и проверить `cd backend && make check-docs` (`scripts/check_docs.sh`).
 - **Локальные коммиты:** Обязательна фиксация изменений через `git add` и `git commit` в формате Conventional Commits (`feat(...)`, `fix(...)`, `docs(...)`).
 - **СТРОГИЙ ЗАПРЕТ НА `git push`:** **НИКОГДА не выполнять `git push` от имени пользователя.** Пуш веток выполняет исключительно человек.
 - **Docker Compose:** Всегда использовать синтаксис `docker compose` (с пробелом). Команда `docker-compose` запрещена.

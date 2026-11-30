@@ -15,19 +15,19 @@
                                   ▼
    ┌──────────────────────────────────────────────────────────────┐
    │                       Traefik 3.x                            │
-   │            (Точка входа :80, роутер без HTTPS)               │
+   │     (Точка входа :80, роутер export-pricelist-http, p=1000)  │
    └──────────────────────────────┬───────────────────────────────┘
                                   │ /uploads/pricelist.xml
                                   ▼
    ┌──────────────────────────────────────────────────────────────┐
    │                     export-service (:8085)                   │
    │  ┌─────────────────────────┐  ┌───────────────────────────┐  │
-   │  │   bbolt (catalog.db)    │  │     pricelist.xml         │  │
-   │  │  (Инкрементальный кэш)  │  │  (Потоковый YML срез)     │  │
+   │  │   bbolt (catalog.db)    │  │  StartXMLFlusher +        │  │
+   │  │  (Инкрементальный кэш)  │  │  pricelist.xml (YML срез) │  │
    │  └─────────────────────────┘  └───────────────────────────┘  │
    └──────────────▲───────────────────────────────▲───────────────┘
-                  │ gRPC ListPartsForExport       │ Redis Streams
-                  │                               │ parts:stock_events
+                  │ gRPC ListPartsForExport       │ Redis Streams (XREADGROUP/XAUTOCLAIM)
+                  │                               │
    ┌──────────────┴─────────────┐  ┌──────────────┴───────────────┐
    │       parts-service        │  │         auth-service         │
    │     (PostgreSQL/Catalog)   │  │       (ИНН продавцов)        │
@@ -36,10 +36,11 @@
 
 ### 1.1. Транспортные требования Drom
 1. **Протокол:** Строго чистый HTTP (порт 80). Робот Drom не поддерживает TLS/HTTPS при считывании ссылки прайс-листа и завершает выгрузку ошибкой при 301/302 Redirect.
-2. **Публичный URL:** `http://backend-server.ru/uploads/pricelist.xml`.
-3. **Маршрутизация Traefik:** 
-   - На точке входа `web` (порт 80) настроен приоритетный роутер `export-pricelist-http` (priority 1000), направляющий запросы напрямую в контейнер `export-service`.
-   - Общий редирект на HTTPS для остальных адресов сайта действует с низким приоритетом (priority 1).
+2. **Публичный URL:** `http://avtoplaneta70.ru/uploads/pricelist.xml` (переменная `PUBLIC_DOMAIN` / `BASE_URL`).
+3. **Маршрутизация Traefik:**
+   - На точке входа `web` (порт 80) настроен приоритетный роутер `export-pricelist-http` (`priority=1000`), направляющий запросы `/uploads/pricelist.xml`, `/pricelist.xml` и legacy-алиас Joomla напрямую в `export-service`.
+   - Для HTTPS (`websecure`) действуют зеркальные роутеры `export-pricelist` и `export-pricelist-lan`.
+   - Общий редирект на HTTPS для остальных адресов сайта действует с низким приоритетом.
 
 ---
 
@@ -55,7 +56,7 @@ Drom использует профиль импорта YML каталога с 
   <shop>
     <name>АВТОПЛАНЕТА</name>
     <company>АВТОПЛАНЕТА</company>
-    <url>http://backend-server.ru/</url>
+    <url>https://avtoplaneta70.ru/</url>
     <platform>Avtoplaneta</platform>
     <email>Planeta.zap@mail.ru</email>
     <currencies>
@@ -82,12 +83,12 @@ Drom использует профиль импорта YML каталога с 
 ### 3.1. Структура оффера
 ```xml
 <offer id="40282" available="true" bid="3">
-  <url>http://backend-server.ru/parts/40282</url>
+  <url>https://avtoplaneta70.ru/parts/40282</url>
   <price>18500.50</price>
   <currencyId>РУБ</currencyId>
   <categoryId>1</categoryId>
-  <picture>http://backend-server.ru/uploads/parts/1.jpg</picture>
-  <picture>http://backend-server.ru/uploads/parts/2.jpg</picture>
+  <picture>https://avtoplaneta70.ru/uploads/parts/1.jpg</picture>
+  <picture>https://avtoplaneta70.ru/uploads/parts/2.jpg</picture>
   <store>true</store>
   <pickup>true</pickup>
   <delivery>true</delivery>
@@ -146,11 +147,11 @@ Drom использует профиль импорта YML каталога с 
 > [!CAUTION]
 > **Критическое бизнес-правило:**
 > В выгрузку **КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО** включать VIN-номера и серийные номера кузовов (Frame).
-> 
+>
 > - Тег `<vin>` **никогда не генерируется**.
 > - Параметры `<param name="VIN">` и `<param name="Номер кузова">` **запрещены**.
 > - Разрешен исключительно параметр `<param name="Марка кузова">`, содержащий модельный код поколения автомобиля (например, `XV70`, `E38`, `NZE121`).
-> 
+>
 > Запрет гарантирован автоматическим тестом: `TestGenerateXMLPriceListStrictlyExcludesVINAndFrameNumber`.
 
 ---
@@ -173,11 +174,11 @@ Drom использует профиль импорта YML каталога с 
 
 ---
 
-## 6. Производительность: Слепок bbolt и потоковая запись
+## 6. Производительность: Слепок `bbolt`, `StartXMLFlusher` и потоковая запись
 
-- Каталог содержит десятки тысяч позиций. Для исключения пиковой нагрузки на PostgreSQL и сеть, `export-service` хранит локальный слепок в базе `bbolt` (`/uploads/catalog.db`).
-- **Сборка XML (`WriteFullXML`):** Выполняется потоково через буферизованный I/O (`bufio.WriterSize 64KB`).
-- **Бенчмарк:** Запись 1000 офферов занимает **370 микросекунд** с 22 аллокациями памяти. Полный каталог на 50 000 позиций генерируется быстрее 20 мс.
+- Каталог содержит десятки тысяч позиций. Для исключения пиковой нагрузки на PostgreSQL и сеть, `export-service` хранит локальный слепок в базе `bbolt` (`/app/uploads/catalog.db`).
+- **Инкрементальное обновление + буферизованный flush (`StartXMLFlusher`):** при поступлении событий из Redis Streams (через `pkg/redisstream` Consumer Group с `XAUTOCLAIM`) точечно обновляется запись в `bbolt`, а пересборка итогового `pricelist.xml` выполняется асинхронно фоновым `StartXMLFlusher` под `errgroup` с дебаунсом. Это предотвращает лишние перезаписи файла на всплесках событий и гарантирует консистентную отдачу файла при graceful shutdown.
+- **Сборка XML (`WriteFullXML`):** выполняется потоково через буферизованный I/O (`bufio.WriterSize 64KB`) с атомарной заменой целевого файла.
 
 ---
 
@@ -186,7 +187,7 @@ Drom использует профиль импорта YML каталога с 
 ### Запуск тестов:
 ```bash
 cd backend/export-service
-go test -v ./...
+go test -race -tags="sonic avx" -v ./...
 ```
 
 ### Запуск бенчмарков:
@@ -195,13 +196,13 @@ cd backend/export-service
 go test -bench=. ./...
 ```
 
-### Ручной запуск пересборки прайс-листа через API:
+### Ручной запуск пересборки прайс-листа через API (admin):
 ```bash
-curl -X POST http://localhost:8085/api/export/xml
+curl http://localhost:8085/api/export/xml
 ```
 
 ### Проверка отдачи по HTTP:
 ```bash
-curl -s -I http://backend-server.ru/uploads/pricelist.xml
-curl -s http://backend-server.ru/uploads/pricelist.xml | head -n 35
+curl -s -I http://avtoplaneta70.ru/uploads/pricelist.xml
+curl -s http://avtoplaneta70.ru/uploads/pricelist.xml | head -n 35
 ```

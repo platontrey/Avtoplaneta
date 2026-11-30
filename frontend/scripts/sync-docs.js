@@ -12,6 +12,8 @@ const docMappings = [
   { src: 'operator-instructions.md', dest: 'operator-instructions.md' },
   { src: 'manager-instructions.md', dest: 'manager-instructions.md' },
   { src: 'backend/ARCHITECTURE.md', dest: 'ARCHITECTURE.md' },
+  { src: 'docs/DECISIONS.md', dest: 'DECISIONS.md' },
+  { src: 'ORDERS_BUSINESS_LOGIC.md', dest: 'ORDERS_BUSINESS_LOGIC.md' },
   { src: 'TRAEFIK-README.md', dest: 'TRAEFIK-README.md' },
   { src: 'MONITORING-README.md', dest: 'MONITORING-README.md' },
   { src: 'AvtoplanetaApp/README.md', dest: 'mobile-README.md' },

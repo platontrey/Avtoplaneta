@@ -12,7 +12,7 @@ on:
 
 jobs:
   backend-ci:
-    name: Backend CI (vet + avtolint + build + race test)
+    name: Backend CI (vet + docs + avtolint + build + race test)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -35,7 +35,7 @@ jobs:
       - name: Protobuf Lint
         run: make proto-lint
 
-      - name: Run go vet, migration sync & avtolint
+      - name: Run go vet, migration & docs sync, avtolint
         run: make vet
 
       - name: Build All Services (sonic avx, standalone GOWORK=off)

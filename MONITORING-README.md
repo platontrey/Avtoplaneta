@@ -1,154 +1,90 @@
-# Мониторинг Avtoplaneta
+# Наблюдаемость и мониторинг Avtoplaneta (`MONITORING-README.md`)
 
-## Обзор
+Актуальный стек наблюдаемости **Avtoplaneta** развёрнут в [`docker-compose.yml`](docker-compose.yml) и включает сбор метрик, распределённый трейсинг, централизованные логи и алертинг.
 
-Проект Avtoplaneta теперь имеет полную систему мониторинга на базе Prometheus и Grafana. Все микросервисы оснащены унифицированными метриками для отслеживания производительности, latency, throughput и ошибок.
+---
 
-## Архитектура Мониторинга
+## Архитектура стека наблюдаемости
 
 ```
-Сервисы -> Prometheus -> Grafana
-    |           |          |
-  Метрики   Сбор данных  Визуализация
+Микросервисы (auth, parts, orders, messaging, export)
+  ├── /metrics ────────────────────► Prometheus (:9090) ──► Alertmanager (:9093) ──► Telegram / Email
+  │                                        ▲
+  │   (Node Exporter :9100, cAdvisor :8080)┘
+  │
+  ├── OTLP gRPC (:4317) / HTTP (:4318) ──► Grafana Tempo 3.0 (:3200)
+  │
+  └── JSON-логи (log/slog + trace_id) ───► Promtail ──► Grafana Loki (:3100)
+                                                             │
+                                                             ▼
+                                                Grafana (:3000, provisioning)
 ```
 
-## Метрики
+---
 
-### Стандартные HTTP Метрики (все сервисы)
-- `avtoplaneta_http_requests_total{method, endpoint, status}` - Счетчик общего количества HTTP запросов
-- `avtoplaneta_http_request_duration_seconds{method, endpoint}` - Гистограмма времени выполнения запросов
-- `avtoplaneta_http_requests_errors_total{method, endpoint, status}` - Счетчик HTTP ошибок (4xx/5xx)
+## Компоненты стека в `docker-compose.yml`
 
-### Специфические Метрики Messaging Service
-- `avtoplaneta_db_errors_total{operation, service}` - Ошибки базы данных
-- `avtoplaneta_business_operations_total{operation, service, status}` - Бизнес операции
+| Сервис | Порт (localhost / внутр.) | Конфигурация | Назначение |
+| :--- | :--- | :--- | :--- |
+| **prometheus** | `127.0.0.1:9090` | `prometheus.yml`, `alert.rules.yml` | Сбор метрик сервисов, хоста и контейнеров (каждые `15s`) |
+| **alertmanager** | `127.0.0.1:9093` | `alertmanager/alertmanager.yml`, `entrypoint.sh` | Маршрутизация алертов в Telegram (`ALERT_TELEGRAM_*`) и Email (`ALERT_EMAIL_*`) |
+| **node-exporter** | `:9100` (внутр.) | — | CPU, RAM, диск, температура/RAPL (`--collector.rapl`) и ОС хоста |
+| **cadvisor** | `:8080` (внутр.) | `--docker_only=true`, `15s` | Потребление CPU/памяти/сети каждого Docker-контейнера |
+| **grafana** | `3000:3000` | `grafana/provisioning/` | Единый UI (`ru-RU`) для дашбордов Prometheus, логов Loki и трейсов Tempo |
+| **tempo** | `:3200` HTTP, `:4317` OTLP gRPC, `:4318` OTLP HTTP | `tempo/tempo.yaml` | Хранение и поиск распределённых трейсов (W3C Trace Context) |
+| **loki** | `127.0.0.1:3100` | `loki/loki-config.yaml` | Централизованное хранилище логов (schema v13 TSDB) |
+| **promtail** | (агент) | `promtail/promtail-config.yaml` | Сбор stdout-логов Docker-контейнеров в Loki |
 
-## Установка и Настройка
+> Все микросервисы подключают единую инструментацию из `backend/pkg/`: `pkg/metrics`, `pkg/logger` (`log/slog` с `trace_id`/`span_id`), `pkg/tracing` (OTLP) и `pkg/postgres` / `pkg/redisclient` / `pkg/grpcserver` / `pkg/grpcclient`.
 
-### 1. Prometheus
+---
+
+## Собираемые метрики и targets
+
+### 1. Targets в `prometheus.yml`
+Prometheus опрашивает эндпоинты `/metrics` следующих микросервисов и экспортеров:
+- `parts-service:8081` (`/metrics`)
+- `orders-service:8082` (`/metrics`)
+- `auth-service:8083` (`/metrics`)
+- `messaging-service:8084` (`/metrics`)
+- `export-service:8085` (`/metrics`)
+- `template-service:8090` (`/metrics`)
+- `node-exporter:9100`, `cadvisor:8080`, `localhost:9090`
+
+### 2. Ключевые группы метрик (`backend/pkg/metrics`)
+- **HTTP (`metrics.GinMiddleware`):**
+  - `avtoplaneta_http_requests_total{method, endpoint, status}` — маршруты нормализуются через `c.FullPath()` во избежание High Cardinality.
+  - `avtoplaneta_http_request_duration_seconds{method, endpoint}` — гистограмма задержек.
+  - `avtoplaneta_http_requests_errors_total{method, endpoint, status}` — ошибки `4xx`/`5xx`.
+- **Transactional Outbox (`metrics.NewOutboxMetrics`):**
+  - счётчики обработанных, ретраенных и зависших/failed событий `outbox_events` по каждому сервису и типу события.
+- **Health probes (`backend/pkg/health`):**
+  - `/health/live` (`/live`) — liveness процесса.
+  - `/health/ready` (`/ready`, `/health`) — readiness с параллельным опросом PostgreSQL, Redis и зависимых компонентов (`503 Service Unavailable` при деградации).
+
+---
+
+## Запуск и проверка стека
 
 ```bash
-# Скачайте и установите Prometheus
-wget https://github.com/prometheus/prometheus/releases/download/v2.45.0/prometheus-2.45.0.linux-amd64.tar.gz
-tar xvfz prometheus-2.45.0.linux-amd64.tar.gz
-cd prometheus-2.45.0.linux-amd64/
+# Поднять весь стек мониторинга через Docker Compose
+docker compose up -d prometheus alertmanager node-exporter cadvisor tempo loki promtail grafana
 
-# Запустите с нашей конфигурацией
-./prometheus --config.file=/path/to/avtoplaneta/prometheus.yml
+# Проверить статус контейнеров и targets Prometheus
+docker compose ps
+curl -s http://127.0.0.1:9090/api/v1/targets | jq '.data.activeTargets[] | {job: .labels.job, health: .health}'
+
+# Проверить готовность отдельных сервисов
+docker compose logs -f tempo loki prometheus alertmanager grafana
 ```
 
-Prometheus будет доступен на http://localhost:9090
+Доступ к **Grafana**: `http://localhost:3000` (учётные данные по умолчанию из `.env`: `GRAFANA_USER` / `GRAFANA_PASSWORD`, provisioning источников данных Prometheus/Loki/Tempo подключён автоматически из `grafana/provisioning/`).
 
-### 2. Grafana
+---
 
-```bash
-# Установите Grafana
-# Для Ubuntu/Debian:
-sudo apt-get install grafana
+## Быстрая диагностика (Troubleshooting)
 
-# Запустите сервис
-sudo systemctl start grafana-server
-
-# Или запустите вручную
-grafana-server
-```
-
-Grafana будет доступна на http://localhost:3000 (admin/admin)
-
-### 3. Настройка Grafana
-
-1. Войдите в Grafana (admin/admin)
-2. Добавьте источник данных:
-   - Configuration → Data Sources → Add data source
-   - Выберите Prometheus
-   - URL: http://localhost:9090
-   - Сохраните
-3. Импортируйте дашборд:
-   - Dashboards → Import
-   - Загрузите файл `grafana-dashboard.json`
-
-## Эндпоинты Метрик
-
-| Сервис | URL | Порт | Метрики |
-|--------|-----|------|---------|
-| API Gateway | http://localhost:8080/metrics | 8080 | HTTP метрики |
-| Messaging Service | http://localhost:8084/metrics | 8084 | HTTP + бизнес метрики |
-| Parts Service | http://localhost:8081/metrics | 8081 | HTTP метрики |
-| Orders Service | http://localhost:8082/metrics | 8082 | HTTP метрики |
-
-## Запуск Сервисов
-
-### Порядок запуска:
-
-1. **Базы данных** (PostgreSQL, Redis)
-2. **Сервисы** в любом порядке
-3. **Prometheus**
-4. **Grafana**
-
-```bash
-# Пример запуска сервисов
-cd backend
-
-# Gateway
-go run gateway.go &
-
-# Messaging Service
-cd messaging-service && go run . &
-
-# Parts Service
-cd ../parts-service && go run . &
-
-# Orders Service
-cd ../orders-service && go run . &
-```
-
-## Мониторинг Дашборда
-
-Дашборд включает следующие панели:
-
-1. **HTTP Request Rate** - Количество запросов в секунду по методам и эндпоинтам
-2. **HTTP Request Duration** - 50-й и 95-й перцентили latency
-3. **HTTP Error Rate** - Количество ошибок по типам
-4. **Database Errors** - Ошибки базы данных (Messaging Service)
-5. **Business Operations** - Бизнес операции с статусами
-
-## Алертинг
-
-Для настройки алертов в Prometheus добавьте правила в `prometheus.yml`:
-
-```yaml
-rule_files:
-  - "alert_rules.yml"
-
-# alert_rules.yml
-groups:
-  - name: avtoplaneta
-    rules:
-      - alert: HighErrorRate
-        expr: rate(avtoplaneta_http_requests_errors_total[5m]) > 0.1
-        for: 5m
-        labels:
-          severity: warning
-        annotations:
-          summary: "High error rate detected"
-```
-
-## Troubleshooting
-
-### Метрики не отображаются
-- Проверьте, что сервисы запущены и отвечают на /metrics
-- Проверьте конфигурацию scrape в prometheus.yml
-- Проверьте логи Prometheus
-
-### Grafana не подключается к Prometheus
-- Убедитесь, что Prometheus запущен на правильном порту
-- Проверьте настройки datasource в Grafana
-
-### Высокая latency
-- Проверьте нагрузку на сервисы
-- Мониторьте использование CPU/памяти
-- Проверьте подключения к базам данных
-
-## Производительность
-
-Метрики собираются каждые 15 секунд без значительного влияния на производительность сервисов. Гистограммы используют стандартные бакеты Prometheus для оптимального сжатия данных.
+- **Нет трейсов в Tempo:** проверьте переменную `OTEL_EXPORTER_OTLP_ENDPOINT=tempo:4317` у микросервисов и логи `docker compose logs tempo`.
+- **Логи в Loki не коррелируют с трейсами:** убедитесь, что в Go-коде логгер вызывается через `slog.*Context(ctx, ...)` (`avtolint` контролирует передачу `ctx`).
+- **Нет данных в Prometheus target:** проверьте, что сервис запущен в сети `avtoplaneta_network`, отдаёт `/metrics` и проходит `docker compose logs prometheus`.
+- **Растут ретраи Outbox:** проверьте таблицу `outbox_events` в соответствующей БД или запустите сухую проверку `cd backend && make reconcile-dry-run`.

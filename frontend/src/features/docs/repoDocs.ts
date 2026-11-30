@@ -7,6 +7,8 @@ import operatorMd from '../../docs/operator-instructions.md?raw';
 import managerMd from '../../docs/manager-instructions.md?raw';
 import archMd from '../../docs/ARCHITECTURE.md?raw';
 export { archMd };
+import decisionsMd from '../../docs/DECISIONS.md?raw';
+import ordersBizMd from '../../docs/ORDERS_BUSINESS_LOGIC.md?raw';
 import traefikMd from '../../docs/TRAEFIK-README.md?raw';
 import monitoringMd from '../../docs/MONITORING-README.md?raw';
 import mobileMd from '../../docs/mobile-README.md?raw';
@@ -24,6 +26,8 @@ import {
   Code2,
   Database,
   BookOpen,
+  FileCheck2,
+  ClipboardList,
 } from 'lucide-react';
 
 export interface RepoDocument {
@@ -69,22 +73,42 @@ export const REPO_DOCS: RepoDocument[] = [
     content: archMd,
   },
   {
+    id: 'decisions',
+    title: 'Журнал архитектурных решений (ADR)',
+    category: 'Архитектура и бэкенд',
+    filePath: 'docs/DECISIONS.md',
+    icon: FileCheck2,
+    summary: 'Реестр реализованных паттернов: CompleteOrder Outbox, processed_order_earnings, avtolint, token_version, reconcile.',
+    badge: 'ADR',
+    content: decisionsMd,
+  },
+  {
+    id: 'orders-business-logic',
+    title: 'Бизнес-логика системы заказов',
+    category: 'Архитектура и бэкенд',
+    filePath: 'ORDERS_BUSINESS_LOGIC.md',
+    icon: ClipboardList,
+    summary: 'Ролевая модель RBAC, трёхмерные статусы заказов, гарантированное списание остатков и возвраты.',
+    badge: 'Заказы',
+    content: ordersBizMd,
+  },
+  {
     id: 'traefik',
     title: 'Traefik Ingress, TLS и ForwardAuth',
     category: 'Инфраструктура и DevOps',
     filePath: 'TRAEFIK-README.md',
     icon: Shield,
-    summary: 'Маршрутизация HTTP трафика, SSL сертификаты Let\'s Encrypt, валидация сессий через ForwardAuth.',
+    summary: 'Маршрутизация HTTP/HTTPS трафика, method+priority правила, LAN ForwardAuth и SSL Let\'s Encrypt.',
     badge: 'DevOps',
     content: traefikMd,
   },
   {
     id: 'monitoring',
-    title: 'Мониторинг (Prometheus & Grafana)',
+    title: 'Мониторинг и наблюдаемость (Observability)',
     category: 'Инфраструктура и DevOps',
     filePath: 'MONITORING-README.md',
     icon: Activity,
-    summary: 'Сбор метрик со всех сервисов, дашборды Grafana, cAdvisor, Node Exporter и мониторинг latency.',
+    summary: 'Prometheus, Alertmanager, Grafana, Tempo 3.0 (OTLP), Loki/Promtail, cAdvisor и Node Exporter.',
     badge: 'DevOps',
     content: monitoringMd,
   },

@@ -3,7 +3,7 @@ export PATH := $(PATH):$(HOME)/go/bin:$(shell go env GOPATH 2>/dev/null)/bin
 .DEFAULT_GOAL := help
 .PHONY: help proto proto-lint proto-format proto-breaking proto-clean proto-deps proto-rebuild \
         build-all build-services build-binaries deps start-dev test test-integration \
-        lint vet check-migrations check vehicle-catalog setup-hooks new-service swagger-ui godoc \
+        lint vet check-migrations check-docs check vehicle-catalog setup-hooks new-service swagger-ui godoc \
         reconcile-dry-run reconcile-apply
 
 GO_MODULES := pkg auth-service orders-service parts-service messaging-service export-service template-service
@@ -17,6 +17,7 @@ help: ## Показать интерактивную справку по все�
 	@echo "  make proto                  - Скомпилировать protobuf и обновить OpenAPI"
 	@echo "  make swagger-ui             - Запустить локальный Swagger UI на http://localhost:8088"
 	@echo "  make lint                   - Запустить go vet, avtolint (AST-инварианты) и golangci-lint"
+	@echo "  make check-docs             - Проверить актуальность документации, ADR и зеркала frontend/src/docs"
 	@echo "  make check                  - Полная проверка: lint + build-services + test"
 	@echo "  make test                   - Запустить юнит-тесты всех микросервисов (-race)"
 	@echo "  make build-services         - Проверить компиляцию всех микросервисов"
@@ -89,8 +90,12 @@ check-migrations: ## Проверить синхронзацию db/migrations �
 	done
 	@echo "All service migrations are synchronized!"
 
-# Кастомный AST-анализатор (avtolint) + стандартный go vet + миграции
-vet: check-migrations ## Прогнать стандартный go vet и архитектурный AST-анализатор avtolint по всем модулям
+# Проверка актуальности и синхронизации документации (ADR, pkg/*, tools/*, зеркало frontend/src/docs)
+check-docs: ## Проверить актуальность документации и синхронизацию с frontend/src/docs
+	@bash ../scripts/check_docs.sh
+
+# Кастомный AST-анализатор (avtolint) + стандартный go vet + миграции + документация
+vet: check-migrations check-docs ## Прогнать go vet, avtolint, проверку миграций и документации
 	@echo "Building avtolint AST analyzer..."
 	@mkdir -p bin
 	cd tools/avtolint && go test ./... && go build -o ../../bin/avtolint .
