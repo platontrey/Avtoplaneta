@@ -70,10 +70,10 @@
   - В `export-service` добавлен фоновый `StartXMLFlusher` (debounced flush поверх инкрементального слепка `bbolt`) под управлением `errgroup` и graceful shutdown.
 
 ## ADR-008 — Метод-зависимая маршрутизация Traefik с приоритетами и LAN ForwardAuth
-- **Статус:** Принят (`2ff6aeb`, `4f3220b`)
-- **Контекст:** Роутеры без фильтра `Method(GET, HEAD)` и явных приоритетов перехватывали мутирующие запросы либо обходили `auth-forward` на LAN/IP-хостах (`192.168.1.108`, `83.172.6.190`).
+- **Статус:** Принят (`2ff6aeb`, `4f3220b`, исправлено в `6419f47`)
+- **Контекст:** Роутеры без фильтра метода и явных приоритетов перехватывали мутирующие запросы либо обходили `auth-forward` на LAN/IP-хостах (`192.168.1.108`, `83.172.6.190`).
 - **Решение:**
-  - В [`docker-compose.yml`](file:///run/media/platontrey/01D740DD76155AA0/Projects/Avtoplaneta/docker-compose.yml) публ. витрина `parts-public` ограничена `Method(GET, HEAD)` с `priority=500`, а все мутации, админ-эндпоинты и выручка вынесены в `parts-secure` (`priority=600`) с middleware `auth-forward@file`.
+  - В [`docker-compose.yml`](file:///run/media/platontrey/01D740DD76155AA0/Projects/Avtoplaneta/docker-compose.yml) публ. витрина `parts-public` ограничена `(Method(`GET`) || Method(`HEAD`))` (синтаксис Traefik v3) с `priority=500`, а в `orders` добавлен `/api/v1/monthly-sales`, а все мутации, админ-эндпоинты и выручка вынесены в `parts-secure` (`priority=600`) с middleware `auth-forward@file`.
   - Аналогичные правила `*-lan` приведены к единому контракту ForwardAuth, а домен переведён на `${PUBLIC_DOMAIN:-avtoplaneta70.ru}` (`d77492d`).
 
 ## ADR-009 — Полный стек наблюдаемости (Tempo 3.0 OTLP, Loki, Promtail, Alertmanager, cAdvisor)
@@ -88,3 +88,11 @@
 - **Решение:**
   - Реализована утилита [`backend/tools/reconcile`](file:///run/media/platontrey/01D740DD76155AA0/Projects/Avtoplaneta/backend/tools/reconcile/main.go) с целями `make reconcile-dry-run` (по умолчанию безопасный режим без записи) и `make reconcile-apply`.
   - Поддерживает детерминированную дедупликацию по `part_stock_operations` (`reconcile-order-<orderID>-part-<partID>`), эмиссию `part_updated` в `outbox_events`, заполнение `processed_order_earnings` и сброс зависших/failed событий Outbox в `pending`.
+
+## ADR-011 — Защита от SPA-fallback в Nginx (`503 JSON`) и синхронная остановка при деплое
+- **Статус:** Принят (`6419f47`)
+- **Контекст:** При несовпадении роутера Traefik или во время поочерёдного рестарта бэкенд-контейнеров запросы `/api/*` попадали во `frontend` Nginx, который отдавал `index.html` со статусом `200 OK` вместо ошибки API (`Ошибка маршрутизации API (200)`), а горячий рестарт вызывал рассинхрон версий фронта и бэкенда.
+- **Решение:**
+  - В [`frontend/nginx.conf`](file:///run/media/platontrey/01D740DD76155AA0/Projects/Avtoplaneta/frontend/nginx.conf) для `^/(api|auth|uploads)(/|$)` настроен принудительный ответ `503` с `application/json` и `Cache-Control: no-store`.
+  - В [`.github/workflows/deploy.yml`](file:///run/media/platontrey/01D740DD76155AA0/Projects/Avtoplaneta/.github/workflows/deploy.yml) после сборки всех образов прикладные сервисы (`frontend`, `auth-service`, `parts-service`, `orders-service`, `messaging-service`, `export-service`) останавливаются единым `docker compose stop` и поднимаются заново через `docker compose up -d --remove-orphans` (не затрагивая БД и Traefik).
+- **Контракты:** Nginx фронтенда никогда не должен возвращать `index.html` на путях `/api/*`, `/auth/*`, `/uploads/*`.

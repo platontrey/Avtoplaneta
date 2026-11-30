@@ -63,7 +63,7 @@ Avtoplaneta - это комплексная система управления 
 
 1. **Edge API Gateway & ForwardAuth (Traefik):**
    - Ни один микросервис не выставлен в интернет напрямую (порты закрыты внутри `avtoplaneta_network`).
-   - Публичная витрина `parts-public` ограничена `Method(GET, HEAD)` (`priority=500`), а защищённые операции (`/api/addpart`, `/api/updatepart`, `/api/v1/statistics/earnings`, `/orders/*`, `/admin/*`) защищены `auth-forward@file` / `auth-forward-admin@file` (`priority=600`) как на основном домене, так и на LAN-адресах. Traefik пробрасывает доверенные заголовки `X-User-ID`, `X-User-Role`, `X-User-Name`, `X-User-Email`.
+   - Публичная витрина `parts-public` ограничена `(Method(`GET`) || Method(`HEAD`))` (`priority=500`, синтаксис Traefik v3), а защищённые операции (`/api/addpart`, `/api/updatepart`, `/api/v1/statistics/earnings`, `/orders/*`, `/admin/*`) защищены `auth-forward@file` / `auth-forward-admin@file` (`priority=600`) как на основном домене, так и на LAN-адресах. Traefik пробрасывает доверенные заголовки `X-User-ID`, `X-User-Role`, `X-User-Name`, `X-User-Email`.
 2. **Двухконтурная модель коммуникации (HTTP/REST + gRPC HTTP/2):**
    - **Фасадный контур (HTTP/REST):** Gin (`pkg/httpserver`) для внешних клиентов — React, Flutter, робота Drom.ru (`GET /uploads/pricelist.xml`) и multipart-загрузок фото/Excel.
    - **Межсервисный контур (gRPC HTTP/2):** общение `service ↔ service` на 100% выполняется по gRPC (`backend/proto/`), с `int64` PK/FK (`Bigint Standard`), конвертерами `ToProto()` / `FromProto()` и валидацией `protovalidate` CEL.

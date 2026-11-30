@@ -39,9 +39,9 @@
                      ├──► frontend (:80)                         — React SPA (/ и /readme)
                      ├──► auth-service (:8083)                   — /auth/* (публичный/сессии), /admin/* (auth-forward-admin), ForwardAuth (/auth/verify)
                      ├──► parts-service (:8081)
-                     │      ├── parts-public (priority=500)      — строго Method(GET, HEAD) для витрины, /uploads/*, /api/v1/inventory, /api/v1/statistics
+                     │      ├── parts-public (priority=500)      — строго (Method(`GET`) || Method(`HEAD`)) для витрины, /uploads/*, /api/v1/inventory, /api/v1/statistics
                      │      └── parts-secure (priority=600)      — auth-forward: CRUD (/api/v1/parts, /api/addpart...), фото, дефектовки, админ/выручка
-                     ├──► orders-service (:8082)  (priority=200) — auth-forward: /orders*, /admin/orders*, /api/orders*, /api/v1/orders*, /api/v1/customers*
+                     ├──► orders-service (:8082)  (priority=200) — auth-forward: /orders*, /admin/orders*, /api/orders*, /api/v1/orders*, /api/v1/customers*, /api/v1/monthly-sales
                      ├──► messaging-service (:8084)              — auth-forward: /api/messaging*, /api/v1/messaging* (включая WebSocket)
                      ├──► export-service (:8085)
                      │      ├── export-pricelist-http (:80, 1000)— GET /uploads/pricelist.xml, /pricelist.xml без HTTPS-редиректа (для робота Drom)
@@ -51,7 +51,7 @@
 ```
 
 ### Ключевые правила из `docker-compose.yml` и `traefik/dynamic/middleware.yml`
-- **Разделение чтения и записи в `parts-service`:** роутер `parts-public` работает строго для `Method(GET, HEAD)` с `priority=500`, а защищённый `parts-secure` (исключая `/api/v1/parts/item`) имеет `priority=600` и обязательный middleware `auth-forward@file`.
+- **Разделение чтения и записи в `parts-service`:** роутер `parts-public` работает строго для `(Method(`GET`) || Method(`HEAD`))` (в Traefik v3 `Method(...)` принимает только 1 аргумент) с `priority=500`, а защищённый `parts-secure` (исключая `/api/v1/parts/item`) имеет `priority=600` и обязательный middleware `auth-forward@file`.
 - **Паритет внешнего домена и LAN/IP-хостов:** все сервисные роутеры продублированы для `${PUBLIC_DOMAIN:-avtoplaneta70.ru}` (`www.${PUBLIC_DOMAIN:-avtoplaneta70.ru}`) и LAN/IP-адресов (`192.168.1.108`, `83.172.6.190`) с тем же набором `auth-forward@file` / `auth-forward-admin@file` (на LAN Let's Encrypt отключается, используется TLS с локальным сертификатом).
 - **HTTP прайс-лист без 301-редиректа:** роутер `export-pricelist-http` слушает entrypoint `web` (`:80`) с `priority=1000`, чтобы робот Drom не падал на редиректах HTTP→HTTPS.
 - **Пробрасываемые заголовки ForwardAuth:** `auth-service /auth/verify` возвращает и инжектирует в downstream-сервисы доверенные `X-User-ID`, `X-User-Email`, `X-User-Name`, `X-User-Role`.
@@ -107,4 +107,5 @@ sudo ufw status
 
 - **401/403 на LAN-адресах или POST-запросах:** проверьте, что запрос попадает в ожидаемый `*-secure` / `*-lan` роутер с правильным `priority` (`500` для `GET/HEAD` public vs `600` для secure) и активную сессию / `token_version` в `auth-service`.
 - **SSL не выпускается:** проверьте права на `traefik/acme.json` (`chmod 600 traefik/acme.json`), DNS-записи `PUBLIC_DOMAIN` и логи `docker compose logs traefik`.
+- **Frontend Nginx вернул `503 JSON` на `/api/*` или `/auth/*`:** в [`frontend/nginx.conf`](frontend/nginx.conf) настроен явный запрет SPA-fallback (`index.html`) для префиксов `/api`, `/auth`, `/uploads` — проверьте, что целевой контейнер запущен и правило роутера в [`docker-compose.yml`](docker-compose.yml) соответствует синтаксису Traefik v3.
 - **Drom.ru не может скачать прайс:** проверьте `curl -v http://${PUBLIC_DOMAIN:-avtoplaneta70.ru}/uploads/pricelist.xml` — ответ должен быть `200 OK` без 301/302 редиректа.

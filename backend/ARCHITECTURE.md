@@ -100,7 +100,7 @@ make proto-format # buf format -w
 1. **Traefik ForwardAuth (`auth-service` `/auth/verify` и `/auth/verify-admin`):**
    - Возвращает `200 OK` с заголовками `X-User-ID`, `X-User-Role`, `X-User-Name`, `X-User-Email` (проверяются повторно внутри микросервисов через `pkg/ginmw.RequireAuth()` / `RequireRole()` — Zero-Trust).
 2. **Метод-зависимое разделение и LAN-паритет:**
-   - Публичный роутер витрины `parts-public` работает строго по `Method(GET, HEAD)` с `priority=500`.
+   - Публичный роутер витрины `parts-public` работает строго по `(Method(`GET`) || Method(`HEAD`))` (синтаксис Traefik v3) с `priority=500`.
    - Все мутирующие маршруты, загрузка фото, дефектовки, выручка (`/api/statistics/update-earnings`, `/api/v1/statistics/earnings`) и админ-маршруты (`/api/v1/admin/*`, `/api/admin/*`) обслуживаются через `parts-secure` с `priority=600` и middleware `auth-forward@file`.
    - Роутеры продублированы для внешнего домена (`${PUBLIC_DOMAIN:-avtoplaneta70.ru}`) и LAN/IP-адресов (`192.168.1.108`, `83.172.6.190`) с идентичной политикой ForwardAuth.
 
@@ -110,7 +110,7 @@ make proto-format # buf format -w
 | `/admin/*` | Auth (:8083) | `auth-forward-admin` | Управление пользователями и логами активности |
 | `GET/HEAD /uploads/*`, `/api/v1/inventory`, `/api/v1/statistics`, `/api/v1/parts/item/*` | Parts (:8081) | `parts-public` (`priority=500`) | Публичная витрина (с ETag/`If-None-Match`), справочники авто и полок |
 | `/api/v1/parts/*`, `/api/addpart`, `/api/defect-reports`, `/api/v1/statistics/earnings`, `/api/admin/*` | Parts (:8081) | `parts-secure` (`priority=600`, `auth-forward`) | Защищённые CRUD-операции склада, фото, выручка и массовые операции |
-| `/orders/*`, `/admin/orders/*`, `/api/v1/orders/*`, `/api/v1/customers/*` | Orders (:8082) | `auth-forward` (`priority=200`) | Управление заказами и CRM-клиентами |
+| `/orders/*`, `/admin/orders/*`, `/api/v1/orders/*`, `/api/v1/customers/*`, `/api/v1/monthly-sales` | Orders (:8082) | `auth-forward` (`priority=200`) | Управление заказами и CRM-клиентами |
 | `/api/messaging/*`, `/api/v1/messaging/*` | Messaging (:8084) | `auth-forward` | Чаты, реакции, WebSocket, интеграция Drom |
 | `GET /uploads/pricelist.xml`, `/pricelist.xml` | Export (:8085) | `export-pricelist-http` (`:80`, `priority=1000`) | Прямая отдача YML прайс-листа для робота Drom без 301-редиректа |
 | `/api/export/*` | Export (:8085) | `auth-forward-admin` | Статус очереди выгрузки и ручной запуск экспорта |
