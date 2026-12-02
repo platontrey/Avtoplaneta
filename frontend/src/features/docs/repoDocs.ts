@@ -8,6 +8,7 @@ import managerMd from '../../docs/manager-instructions.md?raw';
 import archMd from '../../docs/ARCHITECTURE.md?raw';
 export { archMd };
 import decisionsMd from '../../docs/DECISIONS.md?raw';
+import codeMapMd from '../../docs/CODE_MAP.md?raw';
 import ordersBizMd from '../../docs/ORDERS_BUSINESS_LOGIC.md?raw';
 import traefikMd from '../../docs/TRAEFIK-README.md?raw';
 import monitoringMd from '../../docs/MONITORING-README.md?raw';
@@ -28,6 +29,7 @@ import {
   BookOpen,
   FileCheck2,
   ClipboardList,
+  Layers,
 } from 'lucide-react';
 
 export interface RepoDocument {
@@ -81,6 +83,16 @@ export const REPO_DOCS: RepoDocument[] = [
     summary: 'Реестр реализованных паттернов: CompleteOrder Outbox, processed_order_earnings, avtolint, token_version, reconcile.',
     badge: 'ADR',
     content: decisionsMd,
+  },
+  {
+    id: 'code-map',
+    title: 'Карта паттернов и маршрутов (Auto)',
+    category: 'Архитектура и бэкенд',
+    filePath: 'docs/CODE_MAP.md',
+    icon: Layers,
+    summary: 'Автогенерируемая карта: где именно в коде применяются паттерны backend/pkg/*, SQL/frontend-подходы и маршруты Traefik.',
+    badge: 'Auto',
+    content: codeMapMd,
   },
   {
     id: 'orders-business-logic',

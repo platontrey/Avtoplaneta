@@ -4,7 +4,7 @@
 # 1. Автогенерация и линтинг Protobuf/Swagger при изменении backend/proto/*.proto
 # 2. Быстрый Quality Gate (go vet + avtolint + миграции + сборка) для затронутых Go-модулей
 # 3. Проверка типов/линтинг фронтенда при изменении frontend/src/
-# 4. Проверка синхронизации и полноты документации (check_docs.sh)
+# 4. Автообновление docs/CODE_MAP.md и проверка документации (check_docs.sh)
 #
 
 set -e
@@ -73,9 +73,19 @@ if [ -n "$STAGED_FE_FILES" ] && [ -d "$REPO_ROOT/frontend/node_modules" ]; then
     echo "✅ [pre-commit] TypeScript проверка пройдена."
 fi
 
-# 4. Проверка синхронизации и полноты документации
-STAGED_DOC_FILES=$(echo "$STAGED_FILES" | grep -E '^(\.agents/|docs/|frontend/src/docs/|backend/pkg/|backend/tools/|.*\.md$)' || true)
-if [ -n "$STAGED_DOC_FILES" ] && [ -f "$REPO_ROOT/scripts/check_docs.sh" ]; then
+# 4. Автообновление карты паттернов и проверка документации
+cd "$REPO_ROOT"
+STAGED_CODEMAP_INPUT=$(echo "$STAGED_FILES" | grep -E '^(backend/.*\.(go|sql)|frontend/src/.*\.(ts|tsx)|docker-compose\.yml|scripts/generate-code-map\.mjs)$' | grep -vE '^frontend/src/(docs|data)/' || true)
+if [ -n "$STAGED_CODEMAP_INPUT" ] && [ -f "$REPO_ROOT/scripts/generate-code-map.mjs" ] && command -v node >/dev/null 2>&1; then
+    echo "🗺️ [pre-commit] Автогенерация карты паттернов docs/CODE_MAP.md..."
+    node "$REPO_ROOT/scripts/generate-code-map.mjs"
+    mkdir -p "$REPO_ROOT/frontend/src/docs"
+    cp "$REPO_ROOT/docs/CODE_MAP.md" "$REPO_ROOT/frontend/src/docs/CODE_MAP.md"
+    git add "$REPO_ROOT/docs/CODE_MAP.md" "$REPO_ROOT/frontend/src/docs/CODE_MAP.md"
+fi
+
+STAGED_DOC_FILES=$(echo "$STAGED_FILES" | grep -E '^(\.agents/|docs/|frontend/src/docs/|backend/pkg/|backend/tools/|docker-compose\.yml$|.*\.md$)' || true)
+if { [ -n "$STAGED_DOC_FILES" ] || [ -n "$STAGED_CODEMAP_INPUT" ]; } && [ -f "$REPO_ROOT/scripts/check_docs.sh" ]; then
     echo "📚 [pre-commit] Проверка документации и синхронизации зеркала frontend/src/docs..."
     bash "$REPO_ROOT/scripts/check_docs.sh"
 fi

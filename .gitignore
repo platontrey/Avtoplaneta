@@ -26,6 +26,10 @@ logs/
 *.swp
 *.swo
 
+# Python cache
+__pycache__/
+*.pyc
+
 # OS
 .DS_Store
 Thumbs.db
@@ -47,6 +51,7 @@ scripts/ICatsParser/downloaded_files/
 
 # Go binaries
 **/bin/
+/backend/tools/avtolint/avtolint
 
 # Скомпилированные бинарники микросервисов (мусор от локальных сборок)
 /backend/main

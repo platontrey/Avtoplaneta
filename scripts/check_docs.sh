@@ -2,7 +2,7 @@
 # Проверка актуальности и синхронности документации Avtoplaneta:
 # 1. Паритет правил AGENTS.md <-> .agents/AGENTS.md
 # 2. Паритет документации с зеркалом frontend/src/docs/* (sync-docs.js)
-# 3. Наличие журнала ADR (docs/DECISIONS.md) и ссылок на него
+# 3. Наличие журнала ADR (docs/DECISIONS.md) и автокарты (docs/CODE_MAP.md)
 # 4. Покрытие всех пакетов backend/pkg/* и утилит backend/tools/* в документации
 
 set -euo pipefail
@@ -33,12 +33,18 @@ else
     grep -q "DECISIONS.md" "backend/ARCHITECTURE.md" || fail "backend/ARCHITECTURE.md не содержит ссылки на docs/DECISIONS.md"
 fi
 
+# 2.1. Проверка актуальности автогенерируемой карты паттернов и маршрутов (docs/CODE_MAP.md)
+if [ -f "scripts/generate-code-map.mjs" ] && command -v node >/dev/null 2>&1; then
+    node scripts/generate-code-map.mjs --check || fail "docs/CODE_MAP.md не актуален (выполните: cd frontend && npm run sync:docs)"
+fi
+
 # 3. Проверка синхронизации зеркала frontend/src/docs/*
 DOC_PAIRS=(
     "operator-instructions.md:frontend/src/docs/operator-instructions.md"
     "manager-instructions.md:frontend/src/docs/manager-instructions.md"
     "backend/ARCHITECTURE.md:frontend/src/docs/ARCHITECTURE.md"
     "docs/DECISIONS.md:frontend/src/docs/DECISIONS.md"
+    "docs/CODE_MAP.md:frontend/src/docs/CODE_MAP.md"
     "ORDERS_BUSINESS_LOGIC.md:frontend/src/docs/ORDERS_BUSINESS_LOGIC.md"
     "TRAEFIK-README.md:frontend/src/docs/TRAEFIK-README.md"
     "MONITORING-README.md:frontend/src/docs/MONITORING-README.md"

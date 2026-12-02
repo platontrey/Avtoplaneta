@@ -13,6 +13,7 @@ const docMappings = [
   { src: 'manager-instructions.md', dest: 'manager-instructions.md' },
   { src: 'backend/ARCHITECTURE.md', dest: 'ARCHITECTURE.md' },
   { src: 'docs/DECISIONS.md', dest: 'DECISIONS.md' },
+  { src: 'docs/CODE_MAP.md', dest: 'CODE_MAP.md' },
   { src: 'ORDERS_BUSINESS_LOGIC.md', dest: 'ORDERS_BUSINESS_LOGIC.md' },
   { src: 'TRAEFIK-README.md', dest: 'TRAEFIK-README.md' },
   { src: 'MONITORING-README.md', dest: 'MONITORING-README.md' },
@@ -24,6 +25,20 @@ const docMappings = [
 
 if (!fs.existsSync(targetDocsDir)) {
   fs.mkdirSync(targetDocsDir, { recursive: true });
+}
+
+// Автогенерация карты паттернов и маршрутов перед копированием (если доступен корень репо)
+const codeMapToolPath = path.resolve(projectRoot, 'scripts/generate-code-map.mjs');
+if (fs.existsSync(codeMapToolPath) && fs.existsSync(path.resolve(projectRoot, 'backend'))) {
+  try {
+    const { execFileSync } = await import('node:child_process');
+    execFileSync(process.execPath, [codeMapToolPath], {
+      cwd: projectRoot,
+      stdio: 'inherit',
+    });
+  } catch (err) {
+    console.warn('[sync-docs] Warning: Could not regenerate docs/CODE_MAP.md:', err.message);
+  }
 }
 
 // Автогенерация мобильной документации перед копированием (если доступен Dart)
