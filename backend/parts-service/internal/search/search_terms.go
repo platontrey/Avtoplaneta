@@ -316,7 +316,7 @@ func buildSearchRelevanceBoosts(searchStr string, searchableFields []string) []m
 		// Точное/префиксное совпадение марки и модели
 		{
 			"match_phrase_prefix": map[string]interface{}{
-				"brand": map[string]interface{}{
+				"brand.text": map[string]interface{}{
 					"query": searchStr,
 					"boost": 45.0,
 				},
@@ -324,7 +324,7 @@ func buildSearchRelevanceBoosts(searchStr string, searchableFields []string) []m
 		},
 		{
 			"match_phrase_prefix": map[string]interface{}{
-				"model": map[string]interface{}{
+				"model.text": map[string]interface{}{
 					"query": searchStr,
 					"boost": 45.0,
 				},

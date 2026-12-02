@@ -323,7 +323,8 @@ func TestBuildSearchRelevanceBoosts_PrioritizesOriginalAndExcludesTranslit(t *te
 	assert.NotContains(t, foStr, `"ащ"`)
 	assert.Contains(t, foStr, `"type":"bool_prefix"`)
 	assert.Contains(t, foStr, `"boost":40`)
-	assert.Contains(t, foStr, `"match_phrase_prefix":{"brand":{"boost":45,"query":"Fo"}}`)
+	assert.Contains(t, foStr, `"match_phrase_prefix":{"brand.text":{"boost":45,"query":"Fo"}}`)
+	assert.Contains(t, foStr, `"match_phrase_prefix":{"model.text":{"boost":45,"query":"Fo"}}`)
 
 	shouldCam := buildSearchRelevanceBoosts("toyota camry", defaultSearchableFields)
 	camJSON, err := json.Marshal(shouldCam)
@@ -331,4 +332,44 @@ func TestBuildSearchRelevanceBoosts_PrioritizesOriginalAndExcludesTranslit(t *te
 	camStr := string(camJSON)
 	assert.NotContains(t, camStr, `"тойота"`)
 	assert.Contains(t, camStr, `"boost":2`) // мягкий QWERTY-буст не перебивает оригинал
+}
+
+func TestMatchPhrasePrefixTargetsOnlyTextFieldsInSchema(t *testing.T) {
+	mappingJSON, err := buildPartsIndexMapping()
+	require.NoError(t, err)
+
+	type propDef struct {
+		Type   string             `json:"type"`
+		Fields map[string]propDef `json:"fields"`
+	}
+	var parsed struct {
+		Mappings struct {
+			Properties map[string]propDef `json:"properties"`
+		} `json:"mappings"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(mappingJSON), &parsed))
+
+	fieldType := func(field string) string {
+		parts := strings.Split(field, ".")
+		def, ok := parsed.Mappings.Properties[parts[0]]
+		if !ok {
+			return ""
+		}
+		if len(parts) == 1 {
+			return def.Type
+		}
+		sub, ok := def.Fields[parts[1]]
+		if !ok {
+			return ""
+		}
+		return sub.Type
+	}
+
+	for _, clause := range buildSearchRelevanceBoosts("Fo", defaultSearchableFields) {
+		if mpp, ok := clause["match_phrase_prefix"].(map[string]interface{}); ok {
+			for field := range mpp {
+				assert.Equal(t, "text", fieldType(field), "match_phrase_prefix requires a text field, got %q for %s", fieldType(field), field)
+			}
+		}
+	}
 }
