@@ -186,7 +186,7 @@ export const FILTER_DESCRIPTORS: FilterDescriptor[] = [
   { key: 'salesman', getLabel: (v) => `Продавец: ${v}` },
   { key: 'season', getLabel: (v) => `Сезонность: ${v}` },
   { key: 'status', getLabel: (v) => `Статус: ${v === 'true' ? 'Доступно' : 'Недоступно'}` },
-  { key: 'supplierCode', getLabel: (v) => `Код поставщика: ${v}` },
+  { key: 'supplierCode', getLabel: (v) => `Код поставки: ${v}` },
   { key: 'tireQuantity', getLabel: (v) => `Количество шин: ${v} шт` },
   { key: 'topBottom', getLabel: (v) => `Положение: ${v}` },
   { key: 'transmission', getLabel: (v) => `КПП: ${v}` },

@@ -85,7 +85,7 @@
     },
     {
       "code": "supplier_code",
-      "label": "Код поставщика",
+      "label": "Код поставки",
       "input_type": "text",
       "sort_order": 13
     },

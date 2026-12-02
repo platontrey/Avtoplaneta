@@ -35,14 +35,17 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     textArea.style.boxShadow = 'none';
     textArea.style.background = 'transparent';
     textArea.setAttribute('readonly', '');
-    document.body.appendChild(textArea);
+
+    const dialogContainer = document.activeElement?.closest?.('[role="dialog"]') as HTMLElement | null;
+    const targetContainer = dialogContainer || document.body;
+    targetContainer.appendChild(textArea);
 
     textArea.focus();
     textArea.select();
     textArea.setSelectionRange(0, textArea.value.length);
 
     const successful = document.execCommand('copy');
-    document.body.removeChild(textArea);
+    targetContainer.removeChild(textArea);
     return successful;
   } catch (err) {
     console.error('Ошибка копирования в буфер обмена:', err);

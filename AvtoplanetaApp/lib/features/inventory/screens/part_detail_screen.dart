@@ -10,7 +10,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/api/api_endpoints.dart';
+import '../../../core/utils/drom_search.dart';
 import '../../../core/utils/qr_signer.dart';
+import '../widgets/part_context_sheet.dart';
 import '../widgets/photo_viewer_dialog.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../../app/theme.dart';
@@ -194,6 +196,8 @@ class _PartDetailScreenState extends ConsumerState<PartDetailScreen> {
             if (upper == 'R') return 'R (Право)';
             return v;
           }
+
+          final partDromQuery = buildBazaDromPartQuery(part);
 
           return RefreshIndicator(
             onRefresh: () async {
@@ -398,24 +402,69 @@ class _PartDetailScreenState extends ConsumerState<PartDetailScreen> {
                       ),
                     ),
                   const SizedBox(height: 16),
-                  SelectableText(
-                    part.name,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => showPartContextSheet(
+                      context,
+                      part: part,
+                      target: PartPropertyTarget(
+                        label: 'Название',
+                        value: part.name,
+                        code: 'name',
+                      ),
+                    ),
+                    onLongPress: () => showPartContextSheet(
+                      context,
+                      part: part,
+                      target: PartPropertyTarget(
+                        label: 'Название',
+                        value: part.name,
+                        code: 'name',
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Text(
+                        part.name,
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 10),
                   Row(
                     children: [
-                      Text(
-                        part.price > 0
-                            ? '${part.price.toStringAsFixed(0)} ₽'
-                            : 'отсутствует',
-                        style: TextStyle(
-                          color: part.price > 0 ? AppTheme.primaryColor : AppTheme.warningColor,
-                          fontSize: part.price > 0 ? 26 : 18,
-                          fontWeight: FontWeight.w800,
+                      InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: part.price > 0
+                            ? () => _copyFieldValue('Цена', part.price.toStringAsFixed(0))
+                            : null,
+                        onLongPress: part.price > 0
+                            ? () => showPartContextSheet(
+                                  context,
+                                  part: part,
+                                  target: PartPropertyTarget(
+                                    label: 'Цена',
+                                    value: part.price.toStringAsFixed(0),
+                                    code: 'price',
+                                    searchable: false,
+                                  ),
+                                )
+                            : null,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
+                          child: Text(
+                            part.price > 0
+                                ? '${part.price.toStringAsFixed(0)} ₽'
+                                : 'отсутствует',
+                            style: TextStyle(
+                              color: part.price > 0 ? AppTheme.primaryColor : AppTheme.warningColor,
+                              fontSize: part.price > 0 ? 26 : 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
                         ),
                       ),
                       const Spacer(),
@@ -424,30 +473,30 @@ class _PartDetailScreenState extends ConsumerState<PartDetailScreen> {
                   ),
                   const SizedBox(height: 16),
                   _section('Основная информация', [
-                    if (part.category.isNotEmpty) _row('Категория', part.category),
-                    if (part.brand != null) _row('Бренд', part.brand!),
-                    if (part.model != null) _row('Модель', part.model!),
-                    if (part.bodyBrand != null) _row('Марка кузова', part.bodyBrand!),
+                    if (part.category.isNotEmpty) _row(part, 'Категория', part.category, code: 'category'),
+                    if (part.brand != null) _row(part, 'Бренд', part.brand!, code: 'brand'),
+                    if (part.model != null) _row(part, 'Модель', part.model!, code: 'model'),
+                    if (part.bodyBrand != null) _row(part, 'Марка кузова', part.bodyBrand!, code: 'body_brand'),
                   ]),
                   _section('Автомобиль', [
-                    if (_notEmpty(part.engineBrand)) _row('Марка двигателя', part.engineBrand!),
-                    if (_notEmpty(part.carReleaseDate)) _row('Год выпуска', part.carReleaseDate!),
-                    if (_notEmpty(part.vin)) _row('VIN / Кузов', part.vin!),
-                    if (_notEmpty(part.carReleasePeriod)) _row('Период выпуска', part.carReleasePeriod!),
-                    if (_notEmpty(part.transmission)) _row('Тип трансмиссии', part.transmission!),
-                    if (_notEmpty(part.transmissionModel)) _row('Модель трансмиссии', part.transmissionModel!),
-                    if (_notEmpty(part.drive)) _row('Привод', part.drive!),
+                    if (_notEmpty(part.engineBrand)) _row(part, 'Марка двигателя', part.engineBrand!, code: 'engine_brand'),
+                    if (_notEmpty(part.carReleaseDate)) _row(part, 'Год выпуска', part.carReleaseDate!, code: 'car_release_date'),
+                    if (_notEmpty(part.vin)) _row(part, 'VIN / Кузов', part.vin!, code: 'vin'),
+                    if (_notEmpty(part.carReleasePeriod)) _row(part, 'Период выпуска', part.carReleasePeriod!, code: 'car_release_period'),
+                    if (_notEmpty(part.transmission)) _row(part, 'Тип трансмиссии', part.transmission!, code: 'transmission'),
+                    if (_notEmpty(part.transmissionModel)) _row(part, 'Модель трансмиссии', part.transmissionModel!, code: 'transmission_model'),
+                    if (_notEmpty(part.drive)) _row(part, 'Привод', part.drive!, code: 'drive'),
                   ]),
                   _section('Параметры детали', [
-                    if (_notEmpty(part.frontRear)) _row('Перед / зад', formatFrontRear(part.frontRear)),
-                    if (_notEmpty(part.leftRight)) _row('Лево / право', formatLeftRight(part.leftRight)),
-                    if (_notEmpty(part.topBottom)) _row('Верх / низ', part.topBottom!),
-                    if (_notEmpty(part.number)) _row('Номер детали', part.number!),
-                    if (_notEmpty(part.manufacturer)) _row('Производитель', part.manufacturer!),
-                    if (_notEmpty(part.manufacturerCode)) _row('Код производителя', part.manufacturerCode!),
-                    if (_notEmpty(part.color)) _row('Цвет', part.color!),
-                    if (_notEmpty(part.condition)) _row('Состояние', part.condition!),
-                    if (_notEmpty(part.defect)) _row('Дефект', part.defect!),
+                    if (_notEmpty(part.frontRear)) _row(part, 'Перед / зад', formatFrontRear(part.frontRear), code: 'front_rear'),
+                    if (_notEmpty(part.leftRight)) _row(part, 'Лево / право', formatLeftRight(part.leftRight), code: 'left_right'),
+                    if (_notEmpty(part.topBottom)) _row(part, 'Верх / низ', part.topBottom!, code: 'top_bottom'),
+                    if (_notEmpty(part.number)) _row(part, 'Номер детали', part.number!, code: 'number'),
+                    if (_notEmpty(part.manufacturer)) _row(part, 'Производитель', part.manufacturer!, code: 'manufacturer'),
+                    if (_notEmpty(part.manufacturerCode)) _row(part, 'Код производителя', part.manufacturerCode!, code: 'manufacturer_code'),
+                    if (_notEmpty(part.color)) _row(part, 'Цвет', part.color!, code: 'color'),
+                    if (_notEmpty(part.condition)) _row(part, 'Состояние', part.condition!, code: 'condition'),
+                    if (_notEmpty(part.defect)) _row(part, 'Дефект', part.defect!, code: 'defect'),
                   ]),
                   if (_notEmpty(part.wearPercentage) ||
                       _notEmpty(part.season) ||
@@ -460,35 +509,48 @@ class _PartDetailScreenState extends ConsumerState<PartDetailScreen> {
                       _notEmpty(part.centerHoleDiameter) ||
                       _notEmpty(part.tireModel))
                     _section('Колеса и шины', [
-                      if (_notEmpty(part.wearPercentage)) _row('Износ', '${part.wearPercentage}%'),
-                      if (_notEmpty(part.season)) _row('Сезон', part.season!),
-                      if (_notEmpty(part.diameter)) _row('Диаметр', part.diameter!),
-                      if (_notEmpty(part.width)) _row('Ширина', part.width!),
-                      if (_notEmpty(part.profile)) _row('Профиль', part.profile!),
-                      if (_notEmpty(part.tireQuantity)) _row('Количество шин', part.tireQuantity!),
-                      if (_notEmpty(part.drilling)) _row('Сверловка', part.drilling!),
-                      if (_notEmpty(part.offset)) _row('Вылет', part.offset!),
-                      if (_notEmpty(part.centerHoleDiameter)) _row('ЦО', part.centerHoleDiameter!),
-                      if (_notEmpty(part.tireModel)) _row('Модель шины', part.tireModel!),
+                      if (_notEmpty(part.wearPercentage)) _row(part, 'Износ', '${part.wearPercentage}%', code: 'wear_percentage'),
+                      if (_notEmpty(part.season)) _row(part, 'Сезон', part.season!, code: 'season'),
+                      if (_notEmpty(part.diameter)) _row(part, 'Диаметр', part.diameter!, code: 'diameter'),
+                      if (_notEmpty(part.width)) _row(part, 'Ширина', part.width!, code: 'width'),
+                      if (_notEmpty(part.profile)) _row(part, 'Профиль', part.profile!, code: 'profile'),
+                      if (_notEmpty(part.tireQuantity)) _row(part, 'Количество шин', part.tireQuantity!, code: 'tire_quantity'),
+                      if (_notEmpty(part.drilling)) _row(part, 'Сверловка', part.drilling!, code: 'drilling'),
+                      if (_notEmpty(part.offset)) _row(part, 'Вылет', part.offset!, code: 'offset'),
+                      if (_notEmpty(part.centerHoleDiameter)) _row(part, 'ЦО', part.centerHoleDiameter!, code: 'center_hole_diameter'),
+                      if (_notEmpty(part.tireModel)) _row(part, 'Модель шины', part.tireModel!, code: 'tire_model'),
                     ]),
                 if (_notEmpty(part.oemCode) || _notEmpty(part.supplierCode))
                   _section('Коды', [
-                    if (_notEmpty(part.oemCode)) _row('OEM код', part.oemCode!),
+                    if (_notEmpty(part.oemCode)) _row(part, 'OEM код', part.oemCode!, code: 'oem_code'),
                     if (_notEmpty(part.supplierCode))
-                      _row('Код поставки', part.supplierCode!),
+                      _row(part, 'Код поставки', part.supplierCode!, code: 'supplier_code'),
                   ]),
                 _section('Расположение', [
-                  if (part.location.isNotEmpty) _row('Место', part.location),
-                  if (part.address.isNotEmpty) _row('Адрес склада', part.address),
-                  if (part.salesman != null) _row('Продавец', part.salesman!),
+                  if (part.location.isNotEmpty) _row(part, 'Место', part.location, code: 'location'),
+                  if (part.address.isNotEmpty) _row(part, 'Адрес склада', part.address, code: 'address'),
+                  if (part.salesman != null) _row(part, 'Продавец', part.salesman!, code: 'salesman'),
                 ]),
                 if (part.description != null && part.description!.isNotEmpty)
                   _section('Описание', [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: SelectableText(
-                        part.description!,
-                        style: const TextStyle(color: Colors.white, height: 1.45, fontSize: 13),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => _copyFieldValue('Описание', part.description!),
+                      onLongPress: () => showPartContextSheet(
+                        context,
+                        part: part,
+                        target: PartPropertyTarget(
+                          label: 'Описание',
+                          value: part.description!,
+                          code: 'description',
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
+                        child: Text(
+                          part.description!,
+                          style: const TextStyle(color: Colors.white, height: 1.45, fontSize: 13),
+                        ),
                       ),
                     ),
                   ]),
@@ -546,6 +608,18 @@ class _PartDetailScreenState extends ConsumerState<PartDetailScreen> {
                   )
                 else
                   const SizedBox(height: 12),
+                if (partDromQuery.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () => openBazaDromSearch(partDromQuery, context),
+                        icon: const Icon(LucideIcons.search, size: 18),
+                        label: const Text('Найти запчасть в Базе Дром'),
+                      ),
+                    ),
+                  ),
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: SizedBox(
@@ -639,42 +713,8 @@ class _PartDetailScreenState extends ConsumerState<PartDetailScreen> {
 
   bool _notEmpty(String? value) => value != null && value.trim().isNotEmpty && value.trim() != '—';
 
-  String _formatPartText(Part part) {
-    final buffer = StringBuffer();
-    buffer.writeln(part.name);
-    if (part.price > 0) {
-      buffer.writeln('Цена: ${part.price.toStringAsFixed(0)} ₽');
-    }
-    buffer.writeln(part.quantity > 0 ? 'В наличии: ${part.quantity} шт.' : 'Нет в наличии');
-    if (part.category.isNotEmpty) buffer.writeln('Категория: ${part.category}');
-    if (_notEmpty(part.brand)) buffer.writeln('Бренд: ${part.brand}');
-    if (_notEmpty(part.model)) buffer.writeln('Модель: ${part.model}');
-    if (_notEmpty(part.bodyBrand)) buffer.writeln('Марка кузова: ${part.bodyBrand}');
-    if (_notEmpty(part.engineBrand)) buffer.writeln('Двигатель: ${part.engineBrand}');
-    if (_notEmpty(part.carReleaseDate)) buffer.writeln('Год выпуска: ${part.carReleaseDate}');
-    if (_notEmpty(part.vin)) buffer.writeln('VIN / Кузов: ${part.vin}');
-    if (_notEmpty(part.number)) buffer.writeln('Номер: ${part.number}');
-    if (_notEmpty(part.oemCode)) buffer.writeln('OEM: ${part.oemCode}');
-    if (_notEmpty(part.manufacturerCode)) buffer.writeln('Код производителя: ${part.manufacturerCode}');
-    if (_notEmpty(part.manufacturer)) buffer.writeln('Производитель: ${part.manufacturer}');
-    if (_notEmpty(part.condition)) buffer.writeln('Состояние: ${part.condition}');
-    if (_notEmpty(part.defect)) buffer.writeln('Дефект: ${part.defect}');
-    if (_notEmpty(part.transmission)) buffer.writeln('Трансмиссия: ${part.transmission}');
-    if (_notEmpty(part.transmissionModel)) buffer.writeln('Модель КПП: ${part.transmissionModel}');
-    if (_notEmpty(part.drive)) buffer.writeln('Привод: ${part.drive}');
-    if (_notEmpty(part.color)) buffer.writeln('Цвет: ${part.color}');
-    if (_notEmpty(part.supplierCode)) buffer.writeln('Код поставки: ${part.supplierCode}');
-    if (part.location.isNotEmpty) {
-      buffer.writeln('Склад: ${part.location}${part.address.isNotEmpty ? ' (${part.address})' : ''}');
-    }
-    if (part.description != null && part.description!.trim().isNotEmpty) {
-      buffer.writeln('\nОписание:\n${part.description!.trim()}');
-    }
-    return buffer.toString().trim();
-  }
-
   void _copyPartDetails(Part part) {
-    final text = _formatPartText(part);
+    final text = formatPartInfoForClipboard(part);
     Clipboard.setData(ClipboardData(text: text));
     HapticFeedback.lightImpact();
     if (mounted) {
@@ -809,43 +849,76 @@ class _PartDetailScreenState extends ConsumerState<PartDetailScreen> {
           ),
         );
 
-  Widget _row(String label, String value) => InkWell(
-    onTap: () => _copyFieldValue(label, value),
-    borderRadius: BorderRadius.circular(8),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 140,
-            child: Text(
-              label,
-              style: const TextStyle(color: AppTheme.mutedColor, fontSize: 13),
-            ),
+  Widget _row(
+    Part part,
+    String label,
+    String value, {
+    String? code,
+    bool searchable = true,
+  }) =>
+      InkWell(
+        onTap: () => _copyFieldValue(label, value),
+        onLongPress: () => showPartContextSheet(
+          context,
+          part: part,
+          target: PartPropertyTarget(
+            label: label,
+            value: value,
+            code: code,
+            searchable: searchable,
           ),
-          Expanded(
-            child: Row(
-              children: [
-                Expanded(
-                  child: SelectableText(
-                    value,
-                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
-                  ),
+        ),
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 140,
+                child: Text(
+                  label,
+                  style: const TextStyle(color: AppTheme.mutedColor, fontSize: 13),
                 ),
-                const SizedBox(width: 4),
-                const Icon(
-                  LucideIcons.copy,
-                  size: 13,
-                  color: AppTheme.mutedColor,
+              ),
+              Expanded(
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        value,
+                        style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: () => showPartContextSheet(
+                        context,
+                        part: part,
+                        target: PartPropertyTarget(
+                          label: label,
+                          value: value,
+                          code: code,
+                          searchable: searchable,
+                        ),
+                      ),
+                      child: const Padding(
+                        padding: EdgeInsets.all(4),
+                        child: Icon(
+                          LucideIcons.ellipsis_vertical,
+                          size: 14,
+                          color: AppTheme.mutedColor,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
-      ),
-    ),
-  );
+        ),
+      );
 
   Future<void> _addPhoto(Part part) async {
     final filter = ref.read(inventoryFilterProvider);
@@ -912,4 +985,3 @@ class _PartDetailScreenState extends ConsumerState<PartDetailScreen> {
     }
   }
 }
-

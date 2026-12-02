@@ -18,7 +18,7 @@ import { safeFetchJson, API_BASE_URL } from "@/lib/api";
 import { formatCarReleasePeriod } from "@/lib/utils";
 import { logUserActivity } from "@/features/admin/api/adminApi";
 import { useQueryClient } from '@tanstack/react-query';
-import { partsKeys } from '@/hooks/useParts';
+import { invalidatePartsQueries } from '@/hooks/useParts';
 import { usePartCatalog } from '@/features/catalog/usePartCatalog';
 import { useVehicleOptions } from '@/features/vehicles/useVehicleCatalog';
 import { useShelves } from '@/hooks/useShelves';
@@ -158,7 +158,7 @@ const FIELD_METAS: FieldMeta[] = [
   { key: 'color', label: 'Цвет деталей', section: 'specs', keywords: 'цвет краска оттенок' },
   { key: 'condition', label: 'Состояние', section: 'specs', keywords: 'состояние бу б/у новое новый' },
   { key: 'defect', label: 'Дефект', section: 'specs', keywords: 'дефект повреждение царапина вмятина' },
-  { key: 'supplier_code', label: 'Код поставщика / партии', section: 'specs', keywords: 'код поставщика партия ведомость поставка' },
+  { key: 'supplier_code', label: 'Код поставки / партии', section: 'specs', keywords: 'код поставки партия ведомость поставка код поставщика' },
   { key: 'front_rear', label: 'Перед / зад', section: 'specs', keywords: 'перед зад расположение f r' },
   { key: 'left_right', label: 'Право / лево', section: 'specs', keywords: 'право лево сторона l r' },
   { key: 'top_bottom', label: 'Верх / низ', section: 'specs', keywords: 'верх низ' },
@@ -511,7 +511,7 @@ export default function BulkEditDialog({
         details: `Массовое обновление запчастей (${scopeType === 'filter' ? 'по фильтру' : `${selectedPartIds.length} шт.`}). Изменения: ${Object.keys(operations).join(', ')}`,
       }).catch(console.warn);
 
-      queryClient.invalidateQueries({ queryKey: partsKeys.lists() });
+      invalidatePartsQueries(queryClient, { bulk: true });
       alert(`Успешно обновлено запчастей: ${result.updated_count ?? selectedPartIds.length}`);
       onSuccess();
     } catch (error) {
@@ -838,7 +838,7 @@ export default function BulkEditDialog({
       case 'supplier_code':
         return (
           <Input
-            placeholder="Код поставщика / партии"
+            placeholder="Код поставки / партии"
             value={values.supplier_code}
             onChange={(e) => updateValue('supplier_code', e.target.value)}
           />

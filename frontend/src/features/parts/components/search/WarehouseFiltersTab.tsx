@@ -109,15 +109,15 @@ export const WarehouseFiltersTab: React.FC<WarehouseFiltersTabProps> = ({
         />
       </div>
 
-      {/* Код поставщика */}
+      {/* Код поставки */}
       <div>
-        <Label htmlFor="supplier-code-filter">Код поставщика</Label>
+        <Label htmlFor="supplier-code-filter">Код поставки</Label>
         <Input
           id="supplier-code-filter"
           type="text"
           value={filters.supplierCode}
           onChange={(e) => onChange('supplierCode', e.target.value)}
-          placeholder="Код поставщика..."
+          placeholder="Код поставки..."
           className="mt-1.5 bg-transparent border border-gray-300"
         />
       </div>

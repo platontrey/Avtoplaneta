@@ -294,10 +294,10 @@ const List<BulkFieldMeta> allBulkFields = [
   ),
   BulkFieldMeta(
     key: 'supplier_code',
-    label: 'Код поставщика / партии',
+    label: 'Код поставки / партии',
     section: FieldSection.specs,
     keywords: 'код поставщика партия ведомость поставка',
-    hint: 'Код партии или поставщика',
+    hint: 'Код поставки / партии',
   ),
   BulkFieldMeta(
     key: 'front_rear',

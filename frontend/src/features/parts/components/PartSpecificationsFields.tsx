@@ -177,10 +177,10 @@ export function PartSpecificationsFields({ brand: propBrand, model: propModel }:
                 </FormRow>
             )}
 
-            {/* Код поставщика */}
+            {/* Код поставки */}
             {shows("supplier_code") && (
-                <FormRow label="Код поставщика" htmlFor="supplier_code">
-                    <Input id="supplier_code" {...register("supplier_code")} placeholder="Код поставщика" />
+                <FormRow label="Код поставки" htmlFor="supplier_code">
+                    <Input id="supplier_code" {...register("supplier_code")} placeholder="Код поставки" />
                 </FormRow>
             )}
 
