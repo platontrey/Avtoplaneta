@@ -93,15 +93,18 @@ type inventoryService struct {
 // NewInventoryService создает новый сервис инвентаря
 func NewInventoryService(repo repository.PartRepository, es search.ElasticsearchClient, config *config.Config, users *userdirectory.Directory) InventoryService {
 	// Инициализация Redis клиента с настройками для IPv4
-	rdb := redis.NewClient(&redis.Options{
-		Addr:         config.RedisURL,
-		Password:     config.RedisPassword,
-		Network:      "tcp", // Явно указываем TCP для IPv4
-		DialTimeout:  5 * time.Second,
-		ReadTimeout:  3 * time.Second,
-		WriteTimeout: 3 * time.Second,
-	})
-	redisclient.Instrument(rdb)
+	var rdb *redis.Client
+	if config != nil && config.RedisURL != "" {
+		rdb = redis.NewClient(&redis.Options{
+			Addr:         config.RedisURL,
+			Password:     config.RedisPassword,
+			Network:      "tcp", // Явно указываем TCP для IPv4
+			DialTimeout:  5 * time.Second,
+			ReadTimeout:  3 * time.Second,
+			WriteTimeout: 3 * time.Second,
+		})
+		redisclient.Instrument(rdb)
+	}
 
 	service := &inventoryService{
 		repo:  repo,

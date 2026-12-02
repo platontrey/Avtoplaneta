@@ -1,7 +1,10 @@
 node_modules
 dist
+*.tar.gz
 .git
 .gitignore
+.idea
+.vscode
 *.md
 .env
 .env.*

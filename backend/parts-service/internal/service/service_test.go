@@ -277,7 +277,7 @@ type ServiceTestSuite struct {
 func (suite *ServiceTestSuite) SetupTest() {
 	suite.mockRepo = new(MockPartRepository)
 	suite.mockES = new(MockElasticsearchClient)
-	cfg := &config.Config{RedisURL: "127.0.0.1:6379"}
+	cfg := &config.Config{}
 	// Настраиваем mock для GetTotalEarnings, который вызывается в NewInventoryService
 	suite.mockRepo.On("GetTotalEarnings", mock.Anything).Return(500.0, nil)
 

@@ -15,12 +15,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend-ci:
-    name: Backend CI (vet + docs + avtolint + build + race test)
+  quality:
+    name: Quality Gate (Backend + Frontend)
     runs-on: self-hosted
-    defaults:
-      run:
-        working-directory: backend
     steps:
       - name: Checkout Code (preserve caches)
         uses: actions/checkout@v4
@@ -28,7 +25,6 @@ jobs:
           clean: false
 
       - name: Sync workspace without wiping caches
-        working-directory: .
         run: |
           git sparse-checkout disable 2>/dev/null || true
           git checkout HEAD -- . 2>/dev/null || true
@@ -43,45 +39,31 @@ jobs:
       - name: Setup Buf CLI
         uses: bufbuild/buf-setup-action@v1
 
-      - name: Protobuf Lint
-        run: make proto-lint
-
-      - name: Run go vet, migration & docs sync, avtolint
-        run: make vet
-
-      - name: Build All Services (sonic avx, standalone GOWORK=off)
-        env:
-          GOWORK: "off"
-        run: make build-services
-
-      - name: Run Unit Tests (-race)
-        run: make test
-
-  frontend-ci:
-    name: Frontend CI (lint + test + build)
-    runs-on: self-hosted
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - name: Checkout Code (preserve caches)
-        uses: actions/checkout@v4
-        with:
-          clean: false
-
-      - name: Sync workspace without wiping caches
-        working-directory: .
-        run: |
-          git sparse-checkout disable 2>/dev/null || true
-          git checkout HEAD -- . 2>/dev/null || true
-          git clean -fd
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
 
-      - name: Install Dependencies (incremental)
+      - name: Backend Protobuf Lint
+        working-directory: backend
+        run: make proto-lint
+
+      - name: Backend Vet, Migrations, Docs & Avtolint
+        working-directory: backend
+        run: make vet
+
+      - name: Backend Build All Services (sonic avx, GOWORK=off)
+        working-directory: backend
+        env:
+          GOWORK: "off"
+        run: make build-services
+
+      - name: Backend Unit Tests (-race)
+        working-directory: backend
+        run: make test
+
+      - name: Frontend Install Dependencies (incremental)
+        working-directory: frontend
         run: |
           LOCK_HASH="$(sha256sum package-lock.json | awk '{print $1}')"
           PREV_HASH="$(cat node_modules/.ci_lock_hash 2>/dev/null || true)"
@@ -92,11 +74,14 @@ jobs:
             echo "✅ node_modules актуален (package-lock.json не менялся)"
           fi
 
-      - name: Lint
+      - name: Frontend Lint
+        working-directory: frontend
         run: npm run lint
 
-      - name: Unit Tests
+      - name: Frontend Unit Tests
+        working-directory: frontend
         run: npm run test
 
-      - name: Typecheck & Build
+      - name: Frontend Typecheck & Build
+        working-directory: frontend
         run: npm run build
