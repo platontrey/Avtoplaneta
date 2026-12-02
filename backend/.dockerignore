@@ -54,3 +54,6 @@ messaging-service/messaging-service-test
 *.out
 coverage.txt
 coverage.html
+**/*_test.go
+**/testdata/
+tools/

@@ -5,17 +5,19 @@ RUN apk add --no-cache git ca-certificates tzdata
 
 WORKDIR /app
 
-COPY gen ../gen
-COPY pkg ../pkg
+COPY gen/go.mod gen/go.sum ../gen/
+COPY pkg/go.mod pkg/go.sum ../pkg/
 COPY export-service/go.mod export-service/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
 
+COPY gen ../gen
+COPY pkg ../pkg
 COPY export-service/ .
 
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    GOMAXPROCS=16 CGO_ENABLED=0 GOOS=linux go build -tags="sonic avx" -ldflags="-w -s" -o /export-service .
+    CGO_ENABLED=0 GOOS=linux go build -tags="sonic avx" -ldflags="-w -s" -o /export-service .
 
 FROM alpine:3.19
 

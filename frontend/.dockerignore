@@ -5,3 +5,10 @@ dist
 *.md
 .env
 .env.*
+**/*.test.ts
+**/*.test.tsx
+**/*.test.js
+**/*.test.jsx
+**/*.spec.ts
+**/*.spec.tsx
+vitest.config.*

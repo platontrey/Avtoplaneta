@@ -34,16 +34,21 @@ jobs:
     name: Deploy to Production
     if: github.event_name == 'push'
     runs-on: self-hosted
+    env:
+      DOCKER_BUILDKIT: "1"
+      COMPOSE_DOCKER_CLI_BUILD: "1"
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
         with:
-          clean: true
+          clean: false
+          fetch-depth: 0
 
       - name: Ensure Full Repository Checkout
         run: |
           git sparse-checkout disable 2>/dev/null || true
           git checkout HEAD -- . 2>/dev/null || true
+          git clean -fd
 
       - name: Pull and Restart Services
         run: |
@@ -61,15 +66,61 @@ jobs:
                 /opt/avtoplaneta/backend/app_update_test.go \
                 /opt/avtoplaneta/docker-compose.override.yml
 
-          # 2. Синхронизация с удалением старых файлов, исключая переменные окружения, SSL-сертификаты, APK-файлы и git
+          # 2. Синхронизация с удалением старых файлов, исключая переменные окружения, SSL-сертификаты, APK-файлы, кэши раннера и git
           rsync -av --delete \
             --exclude=.git \
             --exclude='.env*' \
+            --exclude='.deployed_sha' \
             --exclude=docker-compose.override.yml \
             --exclude=traefik/acme.json \
             --exclude=backend/downloads \
             --exclude=backend/config/app_version.json \
+            --exclude=backend/bin \
+            --exclude=frontend/node_modules \
+            --exclude=frontend/dist \
+            --exclude=AvtoplanetaApp/build \
+            --exclude=AvtoplanetaApp/.dart_tool \
+            --exclude=AvtoplanetaApp/android/.gradle \
+            --exclude=AvtoplanetaApp/android/.kotlin \
+            --exclude=AvtoplanetaApp/release \
             ./ /opt/avtoplaneta/
+
+          TARGET_SHA="$(git rev-parse HEAD)"
+          LAST_DEPLOYED_SHA="$(cat /opt/avtoplaneta/.deployed_sha 2>/dev/null || true)"
+          CHANGED_FILES=""
+          FULL_REBUILD=0
+
+          if [ -n "$LAST_DEPLOYED_SHA" ] && git cat-file -e "${LAST_DEPLOYED_SHA}^{commit}" 2>/dev/null; then
+            CHANGED_FILES="$(git diff --name-only "$LAST_DEPLOYED_SHA" "$TARGET_SHA")"
+            echo "Инкрементальный деплой: $LAST_DEPLOYED_SHA -> $TARGET_SHA"
+          else
+            FULL_REBUILD=1
+            echo "Предыдущий успешный коммит деплоя не найден — полная сборка всех сервисов"
+          fi
+
+          if echo "$CHANGED_FILES" | grep -qE '^\.github/workflows/deploy\.yml$'; then
+            FULL_REBUILD=1
+          fi
+
+          should_build_backend() {
+            local svc="$1"
+            local extra_pattern="${2:-}"
+            if [ "$FULL_REBUILD" -eq 1 ] || ! docker image inspect "avtoplaneta-${svc}:latest" >/dev/null 2>&1; then
+              return 0
+            fi
+            local pattern="^backend/(pkg/|gen/|\.dockerignore$|${svc}/)"
+            if [ -n "$extra_pattern" ]; then
+              pattern="^backend/(pkg/|gen/|\.dockerignore$|${svc}/|${extra_pattern})"
+            fi
+            echo "$CHANGED_FILES" | grep -E "$pattern" | grep -qvE '(_test\.go|/testdata/|\.md)$'
+          }
+
+          should_build_frontend() {
+            if [ "$FULL_REBUILD" -eq 1 ] || ! docker image inspect "avtoplaneta-frontend:latest" >/dev/null 2>&1; then
+              return 0
+            fi
+            echo "$CHANGED_FILES" | grep -E '^frontend/' | grep -qvE '(\.test\.(ts|tsx|js|jsx)|\.spec\.(ts|tsx|js|jsx)|vitest\.config\..*)$'
+          }
 
           cd /opt/avtoplaneta
 
@@ -77,16 +128,33 @@ jobs:
           touch /opt/avtoplaneta/traefik/acme.json
           chmod 600 /opt/avtoplaneta/traefik/acme.json
 
-          # КРИТИЧНО: Сервер имеет аппаратную проблему (MCE PCIe error) при 100% нагрузке на все 80 потоков.
-          # КРИТИЧНО: Используем docker build с жестким ограничением ядер для предотвращения MCE PCIe
-          docker build --cpuset-cpus="0-15" -t avtoplaneta-auth-service:latest ./backend -f ./backend/auth-service/Dockerfile
-          docker build --cpuset-cpus="0-15" -t avtoplaneta-parts-service:latest ./backend -f ./backend/parts-service/Dockerfile
-          docker build --cpuset-cpus="0-15" -t avtoplaneta-orders-service:latest ./backend -f ./backend/orders-service/Dockerfile
-          docker build --cpuset-cpus="0-15" -t avtoplaneta-messaging-service:latest ./backend -f ./backend/messaging-service/Dockerfile
-          docker build --cpuset-cpus="0-15" -t avtoplaneta-export-service:latest ./backend -f ./backend/export-service/Dockerfile
-          docker build --cpuset-cpus="0-15" -t avtoplaneta-frontend:latest ./frontend -f ./frontend/Dockerfile
+          TO_BUILD=()
+          for svc in auth-service parts-service orders-service messaging-service export-service; do
+            extra=""
+            if [ "$svc" = "auth-service" ]; then
+              extra="config/"
+            fi
+            if should_build_backend "$svc" "$extra"; then
+              echo "🔨 К сборке: $svc"
+              TO_BUILD+=("$svc")
+            else
+              echo "⏭️ Пропуск $svc (изменений нет)"
+            fi
+          done
 
-          # Останавливаем прикладные сервисы вместе в самом конце и сразу поднимаем обновлённый стек
-          docker compose stop frontend auth-service parts-service orders-service messaging-service export-service
+          if should_build_frontend; then
+            echo "🔨 К сборке: frontend"
+            TO_BUILD+=("frontend")
+          else
+            echo "⏭️ Пропуск frontend (изменений нет)"
+          fi
+
+          # Собираем и перезапускаем только изменившиеся сервисы (параллельно на всех доступных ядрах)
+          if [ "${#TO_BUILD[@]}" -gt 0 ]; then
+            echo "🚀 Параллельная сборка образов: ${TO_BUILD[*]}"
+            docker compose build --parallel "${TO_BUILD[@]}"
+            docker compose stop "${TO_BUILD[@]}"
+          fi
           docker compose up -d --remove-orphans
           docker image prune -f
+          echo "$TARGET_SHA" > /opt/avtoplaneta/.deployed_sha
