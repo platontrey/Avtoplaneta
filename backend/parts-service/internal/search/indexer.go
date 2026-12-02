@@ -62,6 +62,13 @@ func partToESPart(part *domain.Part) ElasticsearchPart {
 	}
 }
 
+func (c *Client) ensureIndexReady(ctx context.Context) error {
+	if c == nil || c.indexed.Load() {
+		return nil
+	}
+	return c.EnsurePartsIndex(ctx)
+}
+
 func (c *Client) IndexPart(ctx context.Context, part *domain.Part) error {
 	es := c.getES()
 	if es == nil {
@@ -69,6 +76,9 @@ func (c *Client) IndexPart(ctx context.Context, part *domain.Part) error {
 			return errESNotConnected
 		}
 		return nil
+	}
+	if err := c.ensureIndexReady(ctx); err != nil {
+		return err
 	}
 
 	esPart := partToESPart(part)
@@ -109,6 +119,9 @@ func (c *Client) BulkIndexParts(ctx context.Context, parts []domain.Part) error 
 	}
 	if len(parts) == 0 {
 		return nil
+	}
+	if err := c.ensureIndexReady(ctx); err != nil {
+		return err
 	}
 
 	const batchSize = 2000

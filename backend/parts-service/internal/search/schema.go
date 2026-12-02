@@ -34,7 +34,11 @@ func (c *Client) EnsurePartsIndex(ctx context.Context) error {
 	if es == nil {
 		return nil
 	}
-	return ensurePartsIndexWithClient(ctx, es)
+	if err := ensurePartsIndexWithClient(ctx, es); err != nil {
+		return err
+	}
+	c.indexed.Store(true)
+	return nil
 }
 
 func ensurePartsIndexWithClient(ctx context.Context, es *elasticsearch.Client) error {
@@ -69,6 +73,8 @@ func (c *Client) RecreatePartsIndex(ctx context.Context) error {
 		return nil
 	}
 
+	c.indexed.Store(false)
+
 	existsReq := esapi.IndicesExistsRequest{
 		Index: []string{"parts"},
 	}
@@ -89,7 +95,11 @@ func (c *Client) RecreatePartsIndex(ctx context.Context) error {
 		_ = existsRes.Body.Close()
 	}
 
-	return createPartsIndexWithMapping(ctx, es)
+	if err := createPartsIndexWithMapping(ctx, es); err != nil {
+		return err
+	}
+	c.indexed.Store(true)
+	return nil
 }
 
 func createPartsIndexWithMapping(ctx context.Context, es *elasticsearch.Client) error {

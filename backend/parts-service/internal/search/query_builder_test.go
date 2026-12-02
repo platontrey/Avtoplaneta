@@ -260,16 +260,38 @@ func TestBuildElasticsearchQuery_ExcludesToDeleteAtAndCaseInsensitiveFilters(t *
 	assert.True(t, foundStatusTrue, "status=ACTIVE must resolve to boolean true")
 }
 
-func TestBuildTermQueries_SubstringWildcardsWithoutTopTermsTruncation(t *testing.T) {
+func TestBuildTermQueries_NoTranslitHijackingAndPrioritizedPrefixes(t *testing.T) {
 	for _, field := range nonNgramPrefixFields {
 		assert.False(t, strings.Contains(field, ".ngram"), "nonNgramPrefixFields must not contain .ngram field: %s", field)
 	}
-	for _, field := range textSubstringWildcardFields {
-		assert.False(t, strings.Contains(field, ".ngram"), "textSubstringWildcardFields must not contain .ngram field: %s", field)
-	}
+	assert.Contains(t, nonNgramPrefixFields, "brand^8")
+	assert.Contains(t, nonNgramPrefixFields, "model^8")
 
-	// 3-символьный фрагмент (например, кузов W202 -> "202" или артикул "336") должен искать подстроку
-	// и по текстовым/ключевым полям (name, body_brand, model), и по нормализованным кодам без top_terms_50.
+	// Запрос "Fo" не должен транслитерироваться в "фо" (Фонарь/Форсунка) или в QWERTY "ащ",
+	// а должен искать префиксы по brand/model (Ford, Focus).
+	qFo := buildTermQueries("Fo", defaultSearchableFields)
+	foJSON, err := json.Marshal(qFo)
+	require.NoError(t, err)
+	foStr := string(foJSON)
+
+	assert.NotContains(t, foStr, `"фо"`, "latin prefix Fo must not be transliterated to Cyrillic фо")
+	assert.NotContains(t, foStr, `"ащ"`, "short 2-char latin input must not trigger QWERTY fallback")
+	assert.Contains(t, foStr, `"prefix":{"brand":{"boost":16,"case_insensitive":true,"value":"fo"}}`)
+	assert.Contains(t, foStr, `"prefix":{"model":{"boost":15,"case_insensitive":true,"value":"fo"}}`)
+
+	// Запрос "mer" (3 символа) даёт префиксный буст 16 для Mercedes выше подстроки *mer* (2.5) в Primera,
+	// а вес name (4) в подстрочном wildcard выше description (0.4).
+	qMer := buildTermQueries("mer", defaultSearchableFields)
+	merJSON, err := json.Marshal(qMer)
+	require.NoError(t, err)
+	merStr := string(merJSON)
+
+	assert.Contains(t, merStr, `"prefix":{"brand":{"boost":16,"case_insensitive":true,"value":"mer"}}`)
+	assert.Contains(t, merStr, `"wildcard":{"name":{"boost":4,"case_insensitive":true,"value":"*mer*"}}`)
+	assert.Contains(t, merStr, `"wildcard":{"description":{"boost":0.4,"case_insensitive":true,"value":"*mer*"}}`)
+	assert.NotContains(t, merStr, `"мер"`, "latin input must not be transliterated to Cyrillic")
+
+	// 3-символьный фрагмент (например, кузов W202 -> "202" или артикул "336") ищет подстроку без top_terms_50.
 	q202 := buildTermQueries("202", defaultSearchableFields)
 	rawJSON, err := json.Marshal(q202)
 	require.NoError(t, err)
@@ -277,23 +299,36 @@ func TestBuildTermQueries_SubstringWildcardsWithoutTopTermsTruncation(t *testing
 
 	assert.NotContains(t, jsonStr, "top_terms_50", "wildcard must not truncate matches at 50 terms")
 	assert.Contains(t, jsonStr, `"body_brand":{"boost":1.5,"case_insensitive":true,"value":"*202*"}`)
-	assert.Contains(t, jsonStr, `"name":{"boost":1.5,"case_insensitive":true,"value":"*202*"}`)
+	assert.Contains(t, jsonStr, `"name":{"boost":4,"case_insensitive":true,"value":"*202*"}`)
 	assert.Contains(t, jsonStr, `"oem_code.normalized":{"boost":2,"case_insensitive":true,"value":"*202*"}`)
 
-	// Неверная раскладка QWERTY ("gjlm" -> "подь") также формирует подстрочный wildcard
+	// Неверная раскладка QWERTY ("gjlm" -> "подь") поддерживается от 3 символов с низким бустом 0.25
 	qQwerty := buildTermQueries("gjlm", defaultSearchableFields)
 	qwertyJSON, err := json.Marshal(qQwerty)
 	require.NoError(t, err)
-	assert.Contains(t, string(qwertyJSON), `*подь*`)
+	qwertyStr := string(qwertyJSON)
+	assert.Contains(t, qwertyStr, `"wildcard":{"name":{"boost":0.25,"case_insensitive":true,"value":"*подь*"}}`)
 
 	// Спецсимволы wildcard экранируются безопасно
 	assert.Equal(t, `3s\*fe\?\\1`, escapeWildcardTerm(`3s*fe?\1`))
 }
 
-func TestBuildSearchRelevanceBoosts_IncludesBoolPrefixBoost(t *testing.T) {
-	should := buildSearchRelevanceBoosts("toyota camry", defaultSearchableFields)
-	rawJSON, err := json.Marshal(should)
+func TestBuildSearchRelevanceBoosts_PrioritizesOriginalAndExcludesTranslit(t *testing.T) {
+	shouldFo := buildSearchRelevanceBoosts("Fo", defaultSearchableFields)
+	foJSON, err := json.Marshal(shouldFo)
 	require.NoError(t, err)
-	assert.Contains(t, string(rawJSON), `"type":"bool_prefix"`)
-	assert.Contains(t, string(rawJSON), `"boost":40`)
+	foStr := string(foJSON)
+
+	assert.NotContains(t, foStr, `"фо"`)
+	assert.NotContains(t, foStr, `"ащ"`)
+	assert.Contains(t, foStr, `"type":"bool_prefix"`)
+	assert.Contains(t, foStr, `"boost":40`)
+	assert.Contains(t, foStr, `"match_phrase_prefix":{"brand":{"boost":45,"query":"Fo"}}`)
+
+	shouldCam := buildSearchRelevanceBoosts("toyota camry", defaultSearchableFields)
+	camJSON, err := json.Marshal(shouldCam)
+	require.NoError(t, err)
+	camStr := string(camJSON)
+	assert.NotContains(t, camStr, `"тойота"`)
+	assert.Contains(t, camStr, `"boost":2`) // мягкий QWERTY-буст не перебивает оригинал
 }

@@ -72,51 +72,83 @@ var defaultSearchableFields = []string{
 	"description^1",
 }
 
-// nonNgramPrefixFields покрывает базовые текстовые и .text-поля без edge_ngram (исключает взрыв >1024 клауз).
+// nonNgramPrefixFields покрывает базовые и .text-поля без edge_ngram (исключает взрыв >1024 клауз
+// и корректно работает даже при стандартном маппинге без .text/.ngram подполей).
 var nonNgramPrefixFields = []string{
 	"name^10",
-	"brand.text^4",
-	"model.text^4",
-	"body_brand.text^3",
-	"engine_brand.text^3",
-	"category.text^3",
-	"car_release_date.text^3",
-	"car_release_period.text^3",
-	"tire_model.text^3",
-	"manufacturer.text^2",
-	"transmission_model.text^3",
-	"transmission.text^3",
-	"drive.text^3",
-	"condition.text^2",
-	"color.text^3",
-	"front_rear.text^3",
-	"left_right.text^3",
-	"top_bottom.text^3",
-	"season.text^3",
-	"defect^2",
+	"brand^8", "brand.text^8",
+	"model^8", "model.text^8",
+	"body_brand^5", "body_brand.text^5",
+	"engine_brand^5", "engine_brand.text^5",
+	"category^4", "category.text^4",
+	"car_release_date^3", "car_release_date.text^3",
+	"car_release_period^3", "car_release_period.text^3",
+	"tire_model^4", "tire_model.text^4",
+	"manufacturer^3", "manufacturer.text^3",
+	"transmission_model^3", "transmission_model.text^3",
+	"transmission^3", "transmission.text^3",
+	"drive^3", "drive.text^3",
+	"condition^2", "condition.text^2",
+	"color^3", "color.text^3",
+	"front_rear^3", "front_rear.text^3",
+	"left_right^3", "left_right.text^3",
+	"top_bottom^3", "top_bottom.text^3",
+	"season^3", "season.text^3",
+	"defect^1",
 	"description^1",
-	"location.text^1",
-	"address.text^1",
-	"salesman.text^1",
+	"location^1", "location.text^1",
+	"address^1", "address.text^1",
+	"salesman^1", "salesman.text^1",
 }
 
-// textSubstringWildcardFields — базовые не-.ngram поля для точного подстрочного поиска *term* (середины слов, кузовы W202 -> 202 и т.д.).
-var textSubstringWildcardFields = []string{
+type fieldBoost struct {
+	field string
+	boost float64
+}
+
+// prefixBoostFields задаёт приоритет префиксному совпадению от 2 символов (Fo -> Ford/Focus, mer -> Mercedes),
+// чтобы префикс марки/модели/названия всегда обгонял случайную подстроку в середине другого слова (Primera).
+var prefixBoostFields = []fieldBoost{
+	{field: "name", boost: 18.0},
+	{field: "brand", boost: 16.0},
+	{field: "brand.text", boost: 16.0},
+	{field: "model", boost: 15.0},
+	{field: "model.text", boost: 15.0},
+	{field: "body_brand", boost: 8.0},
+	{field: "body_brand.text", boost: 8.0},
+	{field: "engine_brand", boost: 8.0},
+	{field: "engine_brand.text", boost: 8.0},
+	{field: "category", boost: 6.0},
+	{field: "category.text", boost: 6.0},
+}
+
+// textSubstringWildcardFields — базовые не-.ngram поля с дифференцированными весами для подстрочного поиска *term*,
+// чтобы совпадение в названии/марке/модели всегда ранжировалось выше описания и дефектов.
+var textSubstringWildcardFields = []fieldBoost{
+	{field: "name", boost: 4.0},
+	{field: "brand", boost: 2.5},
+	{field: "model", boost: 2.5},
+	{field: "body_brand", boost: 1.5},
+	{field: "engine_brand", boost: 1.5},
+	{field: "category", boost: 1.5},
+	{field: "transmission_model", boost: 1.5},
+	{field: "tire_model", boost: 1.5},
+	{field: "supplier_code", boost: 1.5},
+	{field: "vin", boost: 1.5},
+	{field: "car_release_date", boost: 1.0},
+	{field: "car_release_period", boost: 1.0},
+	{field: "manufacturer", boost: 1.0},
+	{field: "defect", boost: 0.6},
+	{field: "description", boost: 0.4},
+}
+
+var qwertyWildcardFields = []string{
 	"name",
-	"description",
-	"defect",
 	"brand",
 	"model",
 	"body_brand",
 	"engine_brand",
 	"category",
-	"car_release_date",
-	"car_release_period",
-	"manufacturer",
-	"transmission_model",
-	"tire_model",
-	"supplier_code",
-	"vin",
 }
 
 var codeWildcardFields = []string{"oem_code.normalized", "manufacturer_code.normalized", "number.normalized"}
@@ -126,58 +158,93 @@ func escapeWildcardTerm(s string) string {
 }
 
 func buildTermQueries(term string, searchableFields []string) []map[string]interface{} {
-	variants := make([]string, 1, 3)
-	variants[0] = term
+	termRunes := len([]rune(term))
+	termQueries := make([]map[string]interface{}, 0, 36)
+
+	// 1. Точное / edge_ngram (.ngram, part_number_analyzer) / стеммированное совпадение по всем полям
+	termQueries = append(termQueries, map[string]interface{}{
+		"multi_match": map[string]interface{}{
+			"query":  term,
+			"fields": searchableFields,
+			"type":   "best_fields",
+		},
+	})
+
+	// 2. Префиксный поиск по базовым и .text-полям (без дублирования .ngram полей)
+	termQueries = append(termQueries, map[string]interface{}{
+		"multi_match": map[string]interface{}{
+			"query":  term,
+			"fields": nonNgramPrefixFields,
+			"type":   "bool_prefix",
+		},
+	})
+
+	// 3. Явный префиксный буст от 2 символов (constant_score) по ключевым полям (Fo -> Ford/Focus, mer -> Mercedes)
+	if termRunes >= 2 {
+		lowerTerm := strings.ToLower(term)
+		for _, fb := range prefixBoostFields {
+			termQueries = append(termQueries, map[string]interface{}{
+				"prefix": map[string]interface{}{
+					fb.field: map[string]interface{}{
+						"value":            lowerTerm,
+						"case_insensitive": true,
+						"boost":            fb.boost,
+					},
+				},
+			})
+		}
+	}
+
+	// 4. Подстрочный поиск (*term*) от 3 символов с дифференцированными весами полей (без top_terms_50)
+	if termRunes >= 3 {
+		escaped := escapeWildcardTerm(term)
+		for _, fb := range textSubstringWildcardFields {
+			termQueries = append(termQueries, map[string]interface{}{
+				"wildcard": map[string]interface{}{
+					fb.field: map[string]interface{}{
+						"value":            "*" + escaped + "*",
+						"case_insensitive": true,
+						"boost":            fb.boost,
+					},
+				},
+			})
+		}
+	}
+
+	// 5. Позиционные синонимы (F/R/L и перед/зад/право/лево/верх/низ)
+	if posQueries := GetPositionTermQueries(term); len(posQueries) > 0 {
+		termQueries = append(termQueries, posQueries...)
+	}
+
+	// 6. Резервный вариант для неверной QWERTY-раскладки (afhf -> фара, gjlm -> подь) —
+	// только от 3 символов и с низким бустом 0.25, чтобы никогда не вытеснять реальный латинский ввод (Fo -> Ford).
 	termLower := strings.ToLower(term)
-	tTrans := TransliterateLatinToCyrillic(termLower)
-	if tTrans != termLower {
-		variants = append(variants, tTrans)
-	}
-	tQwerty := ConvertQwertyToRussian(termLower)
-	if tQwerty != termLower && tQwerty != tTrans {
-		variants = append(variants, tQwerty)
-	}
-
-	termQueries := make([]map[string]interface{}, 0, len(variants)*20)
-	for _, variant := range variants {
-		// 1. Точное / edge_ngram (.ngram, part_number_analyzer) / стеммированное совпадение по всем полям
-		termQueries = append(termQueries, map[string]interface{}{
-			"multi_match": map[string]interface{}{
-				"query":  variant,
-				"fields": searchableFields,
-				"type":   "best_fields",
-			},
-		})
-
-		// 2. Префиксный поиск по текстовым и .text-полям (без дублирования .ngram полей)
-		termQueries = append(termQueries, map[string]interface{}{
-			"multi_match": map[string]interface{}{
-				"query":  variant,
-				"fields": nonNgramPrefixFields,
-				"type":   "bool_prefix",
-			},
-		})
-
-		// 3. Подстрочный поиск (*variant*) от 3 символов по базовым полям без top_terms_50,
-		// чтобы не терять совпадения в середине слов/моделей (стеклоподъемник -> подъемник, W202 -> 202).
-		if len([]rune(variant)) >= 3 {
-			escaped := escapeWildcardTerm(variant)
-			for _, field := range textSubstringWildcardFields {
+	if termRunes >= 3 {
+		tQwerty := ConvertQwertyToRussian(termLower)
+		if tQwerty != termLower {
+			termQueries = append(termQueries, map[string]interface{}{
+				"multi_match": map[string]interface{}{
+					"query":  tQwerty,
+					"fields": searchableFields,
+					"type":   "best_fields",
+					"boost":  0.25,
+				},
+			})
+			escapedQwerty := escapeWildcardTerm(tQwerty)
+			for _, field := range qwertyWildcardFields {
 				termQueries = append(termQueries, map[string]interface{}{
 					"wildcard": map[string]interface{}{
 						field: map[string]interface{}{
-							"value":            "*" + escaped + "*",
+							"value":            "*" + escapedQwerty + "*",
 							"case_insensitive": true,
-							"boost":            1.5,
+							"boost":            0.25,
 						},
 					},
 				})
 			}
-		}
-
-		// 4. Позиционные синонимы (F/R/L и перед/зад/право/лево/верх/низ)
-		if posQueries := GetPositionTermQueries(variant); len(posQueries) > 0 {
-			termQueries = append(termQueries, posQueries...)
+			if posQueries := GetPositionTermQueries(tQwerty); len(posQueries) > 0 {
+				termQueries = append(termQueries, posQueries...)
+			}
 		}
 	}
 
@@ -209,7 +276,7 @@ func buildTermQueries(term string, searchableFields []string) []map[string]inter
 				},
 			},
 		)
-		// Подстрочный поиск фрагментов артикулов от 3 символов с дефолтным constant_score rewrite (без отсечения на 50 термах)
+		// Подстрочный поиск фрагментов артикулов от 3 символов с дефолтным constant_score rewrite
 		for _, field := range codeWildcardFields {
 			termQueries = append(termQueries, map[string]interface{}{
 				"wildcard": map[string]interface{}{
@@ -227,9 +294,6 @@ func buildTermQueries(term string, searchableFields []string) []map[string]inter
 }
 
 func buildSearchRelevanceBoosts(searchStr string, searchableFields []string) []map[string]interface{} {
-	transliteratedSearch := TransliterateLatinToCyrillic(searchStr)
-	qwertySearch := ConvertQwertyToRussian(searchStr)
-
 	should := []map[string]interface{}{
 		// Точное совпадение в названии (Максимальный приоритет 100.0)
 		{
@@ -246,6 +310,23 @@ func buildSearchRelevanceBoosts(searchStr string, searchableFields []string) []m
 				"name": map[string]interface{}{
 					"query": searchStr,
 					"boost": 50.0,
+				},
+			},
+		},
+		// Точное/префиксное совпадение марки и модели
+		{
+			"match_phrase_prefix": map[string]interface{}{
+				"brand": map[string]interface{}{
+					"query": searchStr,
+					"boost": 45.0,
+				},
+			},
+		},
+		{
+			"match_phrase_prefix": map[string]interface{}{
+				"model": map[string]interface{}{
+					"query": searchStr,
+					"boost": 45.0,
 				},
 			},
 		},
@@ -299,53 +380,37 @@ func buildSearchRelevanceBoosts(searchStr string, searchableFields []string) []m
 		)
 	}
 
-	if transliteratedSearch != strings.ToLower(searchStr) {
-		should = append(should,
-			map[string]interface{}{
-				"match": map[string]interface{}{
-					"name": map[string]interface{}{
-						"query": transliteratedSearch,
-						"boost": 80.0,
+	// Мягкий буст только для неверной QWERTY-раскладки от 3 символов (без агрессивного перебивания оригинала)
+	trimmedLower := strings.ToLower(strings.TrimSpace(searchStr))
+	if len([]rune(trimmedLower)) >= 3 {
+		qwertySearch := ConvertQwertyToRussian(trimmedLower)
+		if qwertySearch != trimmedLower {
+			should = append(should,
+				map[string]interface{}{
+					"match": map[string]interface{}{
+						"name": map[string]interface{}{
+							"query": qwertySearch,
+							"boost": 2.0,
+						},
 					},
 				},
-			},
-			map[string]interface{}{
-				"multi_match": map[string]interface{}{
-					"query":  transliteratedSearch,
-					"fields": searchableFields,
-					"type":   "best_fields",
-					"boost":  10.0,
-				},
-			},
-		)
-	}
-
-	if qwertySearch != strings.ToLower(searchStr) && qwertySearch != transliteratedSearch {
-		should = append(should,
-			map[string]interface{}{
-				"match": map[string]interface{}{
-					"name": map[string]interface{}{
-						"query": qwertySearch,
-						"boost": 70.0,
+				map[string]interface{}{
+					"multi_match": map[string]interface{}{
+						"query":  qwertySearch,
+						"fields": searchableFields,
+						"type":   "best_fields",
+						"boost":  0.5,
 					},
 				},
-			},
-			map[string]interface{}{
-				"multi_match": map[string]interface{}{
-					"query":  qwertySearch,
-					"fields": searchableFields,
-					"type":   "best_fields",
-					"boost":  8.0,
-				},
-			},
-		)
+			)
+		}
 	}
 
 	// Нечёткий поиск для компенсации опечаток
 	should = append(should, map[string]interface{}{
 		"multi_match": map[string]interface{}{
 			"query":                searchStr,
-			"fields":               []string{"name^2", "brand.text^1", "model.text^1", "car_release_date.text^1", "car_release_period.text^1", "front_rear.text^1", "color.text^1", "transmission.text^1"},
+			"fields":               []string{"name^2", "brand^1", "brand.text^1", "model^1", "model.text^1", "car_release_date.text^1", "car_release_period.text^1", "front_rear.text^1", "color.text^1", "transmission.text^1"},
 			"type":                 "best_fields",
 			"fuzziness":            "AUTO:4,7",
 			"prefix_length":        2,

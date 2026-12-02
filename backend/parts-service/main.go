@@ -32,7 +32,8 @@ import (
 )
 
 func main() {
-	reindexFlag := flag.Bool("reindex", false, "Переиндексировать все видимые запчасти в Elasticsearch при старте")
+	reindexFlag := flag.Bool("reindex", false, "Пересоздать схему и переиндексировать все видимые запчасти в Elasticsearch при старте")
+	reindexOnlyFlag := flag.Bool("reindex-only", false, "Пересоздать схему, переиндексировать все видимые запчасти в Elasticsearch и завершить работу")
 	flag.Parse()
 
 	runtime.GOMAXPROCS(runtime.NumCPU())
@@ -101,10 +102,15 @@ func main() {
 	svc := service.NewInventoryService(repo, esClient, cfg, userDir)
 	svc.SetMonthlySalesProvider(grpc.GetMonthlySalesGRPC)
 
-	if *reindexFlag && lazyES != nil && lazyES.IsConnected() {
-		slog.Info("Running explicit Elasticsearch reindex due to -reindex flag")
-		if err := svc.ReindexAllParts(ctx); err != nil {
-			slog.Warn("Failed to reindex parts", logger.Err(err))
+	if *reindexFlag || *reindexOnlyFlag {
+		if err := runExplicitReindex(ctx, lazyES, svc); err != nil {
+			slog.Error("Explicit Elasticsearch reindex failed", logger.Err(err))
+			if *reindexOnlyFlag {
+				os.Exit(1)
+			}
+		} else if *reindexOnlyFlag {
+			slog.Info("Explicit Elasticsearch reindex completed, exiting cleanly")
+			return
 		}
 	}
 
@@ -203,4 +209,15 @@ func main() {
 		slog.Error("parts-service stopped with error", logger.Err(err))
 		os.Exit(1)
 	}
+}
+
+func runExplicitReindex(ctx context.Context, lazyES *search.Client, svc service.InventoryService) error {
+	if lazyES == nil || !lazyES.IsConnected() {
+		return errors.New("elasticsearch client is not connected")
+	}
+	slog.Info("Running explicit Elasticsearch index recreation and full reindex")
+	if err := lazyES.RecreatePartsIndex(ctx); err != nil {
+		return err
+	}
+	return svc.ReindexAllParts(ctx)
 }

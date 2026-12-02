@@ -123,6 +123,47 @@ func TestBulkIndexParts_MockServer(t *testing.T) {
 	assert.Contains(t, receivedBody, `"name":"Фара правая"`)
 }
 
+func TestIndexPart_EnsuresSchemaBeforeIndexing(t *testing.T) {
+	var createCalled atomic.Bool
+	var docCalled atomic.Bool
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-elastic-product", "Elasticsearch")
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case (r.Method == http.MethodHead || r.Method == http.MethodGet) && r.URL.Path == "/parts":
+			w.WriteHeader(http.StatusNotFound)
+		case r.Method == http.MethodPut && r.URL.Path == "/parts":
+			createCalled.Store(true)
+			bodyBytes, _ := io.ReadAll(r.Body)
+			assert.Contains(t, string(bodyBytes), "custom_russian_index")
+			assert.Contains(t, string(bodyBytes), "code_normalizer")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"acknowledged":true}`))
+		case strings.HasPrefix(r.URL.Path, "/parts/_doc/"):
+			assert.True(t, createCalled.Load(), "index with schema must be created before indexing a document")
+			docCalled.Store(true)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"result":"created"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	es, err := elasticsearch.NewClient(elasticsearch.Config{Addresses: []string{ts.URL}})
+	require.NoError(t, err)
+
+	client := NewLazyClient(ts.URL)
+	client.esPtr.Store(es) // имитируем подключение до завершения EnsurePartsIndex (indexed == false)
+
+	err = client.IndexPart(context.Background(), &domain.Part{PartCore: domain.PartCore{ID: 55, Name: "Фара"}})
+	require.NoError(t, err)
+	assert.True(t, createCalled.Load())
+	assert.True(t, docCalled.Load())
+	assert.True(t, client.IsConnected())
+}
+
 func TestSearchParts_UsesDeterministicSortAndSearchAfter(t *testing.T) {
 	var receivedQuery map[string]interface{}
 
