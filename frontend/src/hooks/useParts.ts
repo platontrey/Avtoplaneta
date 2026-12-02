@@ -83,6 +83,54 @@ function isPartResponse(value: unknown): value is Part {
     typeof value.id === 'number'
   );
 }
+
+const followUpInvalidationTimers = new Set<ReturnType<typeof setTimeout>>();
+
+function clearFollowUpInvalidationTimers() {
+  for (const timer of followUpInvalidationTimers) {
+    clearTimeout(timer);
+  }
+  followUpInvalidationTimers.clear();
+}
+
+export interface InvalidatePartsOptions {
+  partId?: number;
+  updatedPart?: Partial<Part> & { id: number };
+  bulk?: boolean;
+}
+
+export function invalidatePartsQueries(
+  queryClient: QueryClient,
+  options?: InvalidatePartsOptions,
+) {
+  if (options?.updatedPart) {
+    replacePartInCache(queryClient, options.updatedPart);
+  }
+
+  const runInvalidation = () => {
+    void queryClient.invalidateQueries({ queryKey: partsKeys.lists() });
+    if (options?.partId && options.partId > 0) {
+      void queryClient.invalidateQueries({ queryKey: partsKeys.detail(options.partId) });
+    } else {
+      void queryClient.invalidateQueries({ queryKey: partsKeys.details() });
+    }
+  };
+
+  runInvalidation();
+
+  // Outbox асинхронно обновляет Elasticsearch после коммита в PostgreSQL:
+  // дедуплицированная повторная ревалидация не даёт устаревшему ES-ответу застрять в кэше на 60с.
+  clearFollowUpInvalidationTimers();
+  const delays = options?.bulk ? [700, 2500] : [450, 1600];
+  for (const delay of delays) {
+    const timer = setTimeout(() => {
+      followUpInvalidationTimers.delete(timer);
+      runInvalidation();
+    }, delay);
+    followUpInvalidationTimers.add(timer);
+  }
+}
+
 export interface PartFilters {
   /** Строка поиска */
   search?: string;
@@ -144,7 +192,7 @@ export interface PartFilters {
   top_bottom?: string;
   /** Код производителя */
   manufacturer_code?: string;
-  /** Код поставщика */
+  /** Код поставки */
   supplier_code?: string;
   /** Модель КПП */
   transmission_model?: string;
@@ -237,8 +285,10 @@ export function useCreatePart() {
 
   return useMutation({
     mutationFn: partsApi.create,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: partsKeys.lists() });
+    onSuccess: (createdPart) => {
+      invalidatePartsQueries(queryClient, {
+        partId: isPartResponse(createdPart) ? createdPart.id : undefined,
+      });
     },
   });
 }
@@ -254,10 +304,11 @@ export function useUpdatePart() {
     mutationFn: ({ id, data }: { id: number; data: Partial<Part> }) =>
       partsApi.update(id, data),
     onSuccess: (updatedPart, { id, data }) => {
-      replacePartInCache(queryClient, isPartResponse(updatedPart) ? updatedPart : { ...data, id } as Part);
-      void queryClient.invalidateQueries({ queryKey: partsKeys.lists() });
-      // Also refetch immediately to ensure UI updates
-      void queryClient.refetchQueries({ queryKey: partsKeys.lists() });
+      const resolved = isPartResponse(updatedPart) ? updatedPart : ({ ...data, id } as Part);
+      invalidatePartsQueries(queryClient, {
+        partId: id,
+        updatedPart: resolved,
+      });
     },
   });
 }
@@ -271,9 +322,8 @@ export function useDeletePart() {
 
   return useMutation({
     mutationFn: partsApi.delete,
-    onSuccess: () => {
-      console.log('useDeletePart: onSuccess called, invalidating queries');
-      queryClient.invalidateQueries({ queryKey: partsKeys.lists() });
+    onSuccess: (_data, id) => {
+      invalidatePartsQueries(queryClient, { partId: id });
     },
     onError: (error) => {
       console.error('useDeletePart: onError called:', error);
@@ -291,10 +341,8 @@ export function useUploadPartPhoto() {
   return useMutation({
     mutationFn: ({ id, file }: { id: number; file: File }) =>
       partsApi.uploadPhoto(id, file),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: partsKeys.lists() });
-        // Также немедленное повторение загрузки, что бы обеспечить обновление UI
-      queryClient.refetchQueries({ queryKey: partsKeys.lists() });
+    onSuccess: (_photos, { id }) => {
+      invalidatePartsQueries(queryClient, { partId: id });
     },
   });
 }
@@ -308,8 +356,10 @@ export function useDuplicatePart() {
 
   return useMutation({
     mutationFn: (id: number) => partsApi.duplicate(id),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: partsKeys.lists() });
+    onSuccess: (duplicated) => {
+      invalidatePartsQueries(queryClient, {
+        partId: isPartResponse(duplicated) ? duplicated.id : undefined,
+      });
     },
     onError: (error) => {
       console.error('useDuplicatePart: onError called:', error);

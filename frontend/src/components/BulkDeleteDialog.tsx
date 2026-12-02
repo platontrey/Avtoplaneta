@@ -9,7 +9,7 @@ import { AlertTriangle } from "lucide-react";
 import { getAuthHeaders } from "@/lib/csrf";
 import { logUserActivity } from "@/features/admin/api/adminApi";
 import { useQueryClient } from '@tanstack/react-query';
-import { partsKeys } from '@/hooks/useParts';
+import { invalidatePartsQueries } from '@/hooks/useParts';
 import { API_BASE_URL } from '@/lib/api';
 
 interface BulkDeleteDialogProps {
@@ -86,7 +86,7 @@ export default function BulkDeleteDialog({
       }
 
       // Обновляем кэш
-      queryClient.invalidateQueries({ queryKey: partsKeys.lists() });
+      invalidatePartsQueries(queryClient, { bulk: true });
 
       alert(`Успешно удалено ${result.deleted_count ?? selectedPartIds.length} запчастей`);
       onSuccess();

@@ -13,9 +13,8 @@ import { PartBasicFields } from "@/features/parts/components/PartBasicFields";
 import { PartSpecificationsFields } from "@/features/parts/components/PartSpecificationsFields";
 import { partSchema, type PartFormData } from "@/features/parts/schemas/partSchema";
 import { useQueryClient } from "@tanstack/react-query";
-import { partsKeys } from "@/hooks/useParts";
+import { invalidatePartsQueries, useUpdatePart } from "@/hooks/useParts";
 import { partsApi } from "@/features/parts/api/partsApi";
-import { getAuthHeaders } from "@/lib/csrf";
 import { copyPhotoToClipboard } from "@/lib/photoUtils";
 import { API_BASE_URL } from "@/lib/api";
 import type { UsePartEditReturn } from "@/hooks/usePartEdit";
@@ -39,6 +38,7 @@ export default function EditPartDialog({
     originalFile,
 }: EditPartDialogProps) {
     const queryClient = useQueryClient();
+    const updatePartMutation = useUpdatePart();
     const [isSaving, setIsSaving] = useState(false);
     const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
 
@@ -107,30 +107,21 @@ export default function EditPartDialog({
             const updatePayload = {
                 ...values,
                 seller_id: values.seller_id ? Number(values.seller_id) : undefined,
-                price: values.price ? Number(values.price) : 0,
-                quantity: Number(values.quantity) || 0,
+                price: values.price !== undefined && values.price !== null && String(values.price).trim() !== ""
+                    ? Number(values.price)
+                    : 0,
+                quantity: Number.isFinite(Number(values.quantity)) ? Number(values.quantity) : 0,
             };
 
-            const response = await fetch(`${API_BASE_URL}/api/v1/parts/${part.id}`, {
-                method: "PUT",
-                headers: {
-                    ...getAuthHeaders(),
-                    "Content-Type": "application/json",
-                },
-                credentials: "include",
-                body: JSON.stringify(updatePayload),
+            await updatePartMutation.mutateAsync({
+                id: part.id,
+                data: updatePayload as Partial<Part>,
             });
-
-            if (!response.ok) {
-                const text = await response.text();
-                throw new Error(`HTTP ${response.status}: ${text}`);
-            }
 
             if (originalFile) {
                 await partsApi.uploadPhoto(part.id, originalFile);
+                invalidatePartsQueries(queryClient, { partId: part.id });
             }
-
-            void queryClient.invalidateQueries({ queryKey: partsKeys.lists() });
             partEdit.setIsEditing(false);
         } catch (err) {
             console.error("Ошибка сохранения запчасти:", err);

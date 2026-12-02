@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useSwipeGesture } from '@/hooks/useSwipeGesture';
 import { useOrders } from '@/hooks/useOrders';
-import { useDeletePart, useDuplicatePart, partsKeys } from '@/hooks/useParts';
+import { useDeletePart, useDuplicatePart, invalidatePartsQueries } from '@/hooks/useParts';
 import { usePartEdit } from '@/hooks/usePartEdit';
 import { partsApi } from '@/features/parts/api/partsApi';
 import { useQueryClient } from '@tanstack/react-query';
@@ -103,7 +103,7 @@ function EditPartModal({ part, onClose, onCrop }: EditPartModalProps) {
             }
 
             partEdit.updateFormField('photo', '');
-            void queryClient.invalidateQueries({ queryKey: partsKeys.lists() });
+            invalidatePartsQueries(queryClient, { partId: part.id });
         } catch (error) {
             console.error('Ошибка при удалении фото:', error);
             alert('Не удалось удалить фото. Попробуйте еще раз.');
@@ -293,7 +293,7 @@ function PartsList({ parts, isLoading, error, onLoadMore, hasMore, isInfiniteScr
         }
         try {
             await partsApi.uploadPhoto(part.id, file);
-            void queryClient.invalidateQueries({ queryKey: partsKeys.lists() });
+            invalidatePartsQueries(queryClient, { partId: part.id });
         } catch (error) {
             console.error('Ошибка при загрузке фото:', error);
             alert('Не удалось загрузить фото. Попробуйте еще раз.');
@@ -309,7 +309,7 @@ function PartsList({ parts, isLoading, error, onLoadMore, hasMore, isInfiniteScr
                 credentials: 'include',
             });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            void queryClient.invalidateQueries({ queryKey: partsKeys.lists() });
+            invalidatePartsQueries(queryClient, { partId: part.id });
         } catch (error) {
             console.error('Ошибка удаления фото:', error);
             alert('Не удалось удалить фото.');
@@ -668,7 +668,7 @@ function PartsList({ parts, isLoading, error, onLoadMore, hasMore, isInfiniteScr
                                     console.warn('Не удалось удалить старое фото:', delErr);
                                 }
                             }
-                            void queryClient.invalidateQueries({ queryKey: partsKeys.lists() });
+                            invalidatePartsQueries(queryClient, { partId: cropperState.part.id });
                         } catch (err) {
                             console.error('Ошибка сохранения фото:', err);
                             alert('Не удалось сохранить отредактированное фото');

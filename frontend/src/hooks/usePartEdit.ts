@@ -4,7 +4,7 @@
 
 import { useState, useCallback, useEffect } from 'react';
 import { useUpdatePart } from './useParts';
-import { partsKeys } from './useParts';
+import { invalidatePartsQueries } from './useParts';
 import { usePhotoUpload } from './usePhotoUpload';
 import { useQueryClient } from '@tanstack/react-query';
 import { logUserActivity } from '@/features/admin/api/adminApi';
@@ -181,8 +181,7 @@ export function usePartEdit(options: UsePartEditOptions): UsePartEditReturn {
     initialPhoto: initialPart.photo || (initialPart.photos && initialPart.photos.length > 0 ? initialPart.photos[0] : undefined),
     onUploadComplete: () => {
       // Invalidate parts list cache when photo upload completes
-      queryClient.invalidateQueries({ queryKey: partsKeys.lists() });
-      queryClient.refetchQueries({ queryKey: partsKeys.lists() });
+      invalidatePartsQueries(queryClient, { partId: initialPart.id });
     },
   });
 
@@ -323,12 +322,6 @@ export function usePartEdit(options: UsePartEditOptions): UsePartEditReturn {
         // Don't fail the operation if logging fails
       }
 
-      // Force immediate cache invalidation and refetch to ensure UI updates
-      console.log('DEBUG: Invalidating and refetching parts cache');
-      queryClient.invalidateQueries({ queryKey: partsKeys.lists() });
-      await queryClient.refetchQueries({ queryKey: partsKeys.lists() });
-      console.log('DEBUG: Cache invalidation completed');
-
       console.log('Part update completed, closing dialog');
       setIsEditing(false);
       setShouldDeletePhoto(false); // Reset flag
@@ -338,7 +331,7 @@ export function usePartEdit(options: UsePartEditOptions): UsePartEditReturn {
       setIsEditing(false);
       setShouldDeletePhoto(false); // Reset flag on error
     }
-  }, [editForm, initialPart, updatePartMutation, queryClient, photoUpload]);
+  }, [editForm, initialPart, updatePartMutation, photoUpload]);
 
 
   return {
