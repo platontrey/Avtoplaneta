@@ -49,6 +49,7 @@ type fieldSpec struct {
 type compiledFieldConfig struct {
 	searchableFields []string
 	relevanceFields  []string
+	relevancePrefix  []string
 	nonNgramPrefix   []string
 	prefixBoosts     []weightedField
 	wildcardBoosts   []weightedField
@@ -121,9 +122,14 @@ func buildFieldConfig(specs []fieldSpec) compiledFieldConfig {
 		}
 
 		if s.boolPrefixBoost > 0 {
-			cfg.nonNgramPrefix = append(cfg.nonNgramPrefix, weight(s.name, s.boolPrefixBoost))
+			var prefixPerField []string
+			prefixPerField = append(prefixPerField, weight(s.name, s.boolPrefixBoost))
 			if s.textBoost > 0 {
-				cfg.nonNgramPrefix = append(cfg.nonNgramPrefix, weight(s.name+".text", s.boolPrefixBoost))
+				prefixPerField = append(prefixPerField, weight(s.name+".text", s.boolPrefixBoost))
+			}
+			cfg.nonNgramPrefix = append(cfg.nonNgramPrefix, prefixPerField...)
+			if !s.excludeRelevance {
+				cfg.relevancePrefix = append(cfg.relevancePrefix, prefixPerField...)
 			}
 		}
 		if s.exactPrefixBoost > 0 {
@@ -241,7 +247,7 @@ func buildSearchRelevanceBoosts(searchStr string) []esClause {
 		esMatchPhrasePrefix("name", searchStr, 50),
 		esMatchPhrasePrefix("brand.text", searchStr, 12),
 		esMatchPhrasePrefix("model.text", searchStr, 12),
-		esMultiMatchBoost(searchStr, nonNgramPrefixFields, "bool_prefix", 40),
+		esMultiMatchBoost(searchStr, searchConfig.relevancePrefix, "bool_prefix", 40),
 		esMultiMatchBoost(searchStr, searchConfig.relevanceFields, "best_fields", 15),
 	}
 

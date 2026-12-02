@@ -316,6 +316,8 @@ func TestBuildTermQueries_NoTranslitHijackingAndPrioritizedPrefixes(t *testing.T
 func TestBuildSearchRelevanceBoosts_PrioritizesOriginalAndExcludesTranslit(t *testing.T) {
 	assert.NotContains(t, searchConfig.relevanceFields, "description^1")
 	assert.NotContains(t, searchConfig.relevanceFields, "defect^2")
+	assert.NotContains(t, searchConfig.relevancePrefix, "description^1")
+	assert.NotContains(t, searchConfig.relevancePrefix, "defect^1")
 
 	shouldFo := buildSearchRelevanceBoosts("Fo")
 	foJSON, err := json.Marshal(shouldFo)
