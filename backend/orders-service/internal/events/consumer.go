@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -48,8 +49,8 @@ func (c *RedisEventConsumer) Start(ctx context.Context) error {
 
 func (c *RedisEventConsumer) processMessage(ctx context.Context, msg redis.XMessage) error {
 	eventType, ok := msg.Values["type"].(string)
-	if !ok {
-		return nil
+	if !ok || strings.TrimSpace(eventType) == "" {
+		return redisstream.Permanent(fmt.Errorf("missing or empty event type in message %s", msg.ID))
 	}
 
 	switch eventType {
@@ -75,7 +76,7 @@ func (c *RedisEventConsumer) handleSellerRenamed(ctx context.Context, msg redis.
 	sellerID, err := strconv.ParseInt(strings.TrimSpace(sellerIDRaw), 10, 64)
 	if err != nil || sellerID <= 0 || strings.TrimSpace(name) == "" {
 		slog.WarnContext(ctx, "Invalid seller_renamed event received in orders-service", slog.String("message_id", msg.ID))
-		return nil
+		return redisstream.Permanent(fmt.Errorf("invalid seller_renamed payload in message %s", msg.ID))
 	}
 
 	if err := c.orderRepo.UpdateSellerName(ctx, sellerID, name); err != nil {

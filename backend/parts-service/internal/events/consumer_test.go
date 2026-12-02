@@ -11,17 +11,18 @@ import (
 
 	partsv1 "avtoplaneta/gen/parts/v1"
 	"avtoplaneta/pkg/constants"
+	"avtoplaneta/pkg/redisstream"
 	"parts-service/internal/domain"
 )
 
 type mockInventoryService struct {
-	updatedEarnings   float64
-	lastOrderID       int64
-	reversedOrderIDs  []int64
-	renamedSellerID   int64
-	renamedName       string
-	getPartCalls      int
-	partByID          *domain.Part
+	updatedEarnings  float64
+	lastOrderID      int64
+	reversedOrderIDs []int64
+	renamedSellerID  int64
+	renamedName      string
+	getPartCalls     int
+	partByID         *domain.Part
 }
 
 func (m *mockInventoryService) GetInventory(context.Context, domain.InventoryQueryParams) ([]domain.Part, error) {
@@ -74,7 +75,9 @@ func (m *mockInventoryService) GetSupplierCodes(context.Context) ([]string, erro
 func (m *mockInventoryService) GetNextSupplierCode(context.Context) (string, error) { return "1", nil }
 func (m *mockInventoryService) PeekNextSupplierCode(context.Context) (string, error) { return "1", nil }
 func (m *mockInventoryService) GetShelves(context.Context) ([]domain.Shelf, error) { return nil, nil }
-func (m *mockInventoryService) CreateShelf(context.Context, string) (*domain.Shelf, error) { return nil, nil }
+func (m *mockInventoryService) CreateShelf(context.Context, string) (*domain.Shelf, error) {
+	return nil, nil
+}
 func (m *mockInventoryService) DeleteShelf(context.Context, int64) error { return nil }
 func (m *mockInventoryService) UploadPartPhoto(context.Context, int64, *gin.Context) (string, error) {
 	return "", nil
@@ -257,4 +260,49 @@ func TestProcessMessageUnknownAndIgnored(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
+}
+
+func TestProcessMessagePoisonPillsReturnPermanent(t *testing.T) {
+	consumer := &RedisEventConsumer{service: &mockInventoryService{}}
+
+	cases := []struct {
+		name   string
+		values map[string]interface{}
+	}{
+		{
+			name:   "missing type",
+			values: map[string]interface{}{"order_id": "1"},
+		},
+		{
+			name:   "order_completed missing order_id",
+			values: map[string]interface{}{"type": constants.EventOrderCompleted, "amount": "10"},
+		},
+		{
+			name:   "order_completed invalid order_id",
+			values: map[string]interface{}{"type": constants.EventOrderCompleted, "order_id": "bad", "amount": "10"},
+		},
+		{
+			name:   "order_completed invalid amount",
+			values: map[string]interface{}{"type": constants.EventOrderCompleted, "order_id": "10", "amount": "NaN-bad"},
+		},
+		{
+			name:   "seller_renamed invalid payload",
+			values: map[string]interface{}{"type": constants.EventSellerRenamed, "seller_id": "0", "name": ""},
+		},
+		{
+			name:   "part_index_requested invalid part_id",
+			values: map[string]interface{}{"type": constants.EventPartIndexRequested, "part_id": "xyz"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := consumer.processMessage(context.Background(), redis.XMessage{
+				ID:     "9-0",
+				Values: tc.values,
+			})
+			require.Error(t, err)
+			require.True(t, redisstream.IsPermanent(err))
+		})
+	}
 }

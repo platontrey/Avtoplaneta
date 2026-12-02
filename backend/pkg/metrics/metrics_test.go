@@ -92,3 +92,29 @@ func TestOutboxMetrics_RecordEvents(t *testing.T) {
 	assert.Contains(t, body, `event_type="part_updated"`)
 	assert.Contains(t, body, "outbox_processing_duration_seconds")
 }
+
+func TestStreamMetrics_RecordEvents(t *testing.T) {
+	sm := NewStreamMetrics()
+	require.NotNil(t, sm)
+
+	sm.RecordMessageProcessed("events:orders", "parts-service-group", 0.012)
+	sm.RecordMessageFailed("events:orders", "parts-service-group", "permanent", 0.002)
+	sm.RecordDLQMessage("events:orders", "parts-service-group", "permanent")
+
+	router := gin.New()
+	router.GET("/metrics", Handler())
+
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest(http.MethodGet, "/metrics", nil)
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	body := w.Body.String()
+	assert.Contains(t, body, "redisstream_messages_processed_total")
+	assert.Contains(t, body, "redisstream_messages_failed_total")
+	assert.Contains(t, body, "redisstream_dlq_messages_total")
+	assert.Contains(t, body, "redisstream_processing_duration_seconds")
+	assert.Contains(t, body, `stream="events:orders"`)
+	assert.Contains(t, body, `group="parts-service-group"`)
+	assert.Contains(t, body, `reason="permanent"`)
+}

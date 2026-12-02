@@ -212,14 +212,14 @@ func (q *ExportQueue) localWorker(ctx context.Context) error {
 
 func (q *ExportQueue) handleStreamMessage(ctx context.Context, msg redis.XMessage) error {
 	payload, ok := msg.Values["payload"].(string)
-	if !ok {
-		return nil
+	if !ok || payload == "" {
+		return redisstream.Permanent(fmt.Errorf("export job missing payload in message %s", msg.ID))
 	}
 
 	var task domain.ExportTask
 	if err := json.Unmarshal([]byte(payload), &task); err != nil {
 		slog.ErrorContext(ctx, "Некорректный JSON задачи экспорта в Redis Stream", logger.Err(err), slog.String("message_id", msg.ID))
-		return nil
+		return redisstream.Permanent(fmt.Errorf("invalid export job JSON: %w", err))
 	}
 
 	return q.executeTask(ctx, task)

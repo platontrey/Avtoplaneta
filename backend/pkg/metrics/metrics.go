@@ -167,3 +167,80 @@ func (m *OutboxMetrics) RecordEventFailed(eventType string, durationSec float64)
 		m.ProcessingDuration.WithLabelValues(m.serviceName, eventType).Observe(durationSec)
 	}
 }
+
+// StreamMetrics хранит Prometheus-метрики для консьюмеров Redis Streams и DLQ.
+type StreamMetrics struct {
+	MessagesProcessed  *prometheus.CounterVec
+	MessagesFailed     *prometheus.CounterVec
+	DLQMessages        *prometheus.CounterVec
+	ProcessingDuration *prometheus.HistogramVec
+}
+
+var (
+	streamOnce              sync.Once
+	streamMessagesProcessed = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "redisstream_messages_processed_total",
+			Help: "Общее количество успешно обработанных сообщений Redis Streams",
+		},
+		[]string{"stream", "group"},
+	)
+	streamMessagesFailed = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "redisstream_messages_failed_total",
+			Help: "Общее количество ошибок обработки сообщений Redis Streams",
+		},
+		[]string{"stream", "group", "kind"},
+	)
+	streamDLQMessages = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "redisstream_dlq_messages_total",
+			Help: "Общее количество сообщений, отправленных в Dead Letter Queue Redis Streams",
+		},
+		[]string{"stream", "group", "reason"},
+	)
+	streamProcessingDuration = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Name:    "redisstream_processing_duration_seconds",
+			Help:    "Длительность обработки сообщений Redis Streams в секундах",
+			Buckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
+		},
+		[]string{"stream", "group"},
+	)
+)
+
+// NewStreamMetrics создает и регистрирует метрики Redis Streams и DLQ.
+func NewStreamMetrics() *StreamMetrics {
+	streamOnce.Do(func() {
+		prometheus.MustRegister(
+			streamMessagesProcessed,
+			streamMessagesFailed,
+			streamDLQMessages,
+			streamProcessingDuration,
+		)
+	})
+
+	return &StreamMetrics{
+		MessagesProcessed:  streamMessagesProcessed,
+		MessagesFailed:     streamMessagesFailed,
+		DLQMessages:        streamDLQMessages,
+		ProcessingDuration: streamProcessingDuration,
+	}
+}
+
+// RecordMessageProcessed фиксирует успешную обработку сообщения Redis Streams.
+func (m *StreamMetrics) RecordMessageProcessed(stream, group string, durationSec float64) {
+	m.MessagesProcessed.WithLabelValues(stream, group).Inc()
+	m.ProcessingDuration.WithLabelValues(stream, group).Observe(durationSec)
+}
+
+// RecordMessageFailed фиксирует ошибку обработки сообщения Redis Streams (kind: transient | permanent).
+func (m *StreamMetrics) RecordMessageFailed(stream, group, kind string, durationSec float64) {
+	m.MessagesFailed.WithLabelValues(stream, group, kind).Inc()
+	m.ProcessingDuration.WithLabelValues(stream, group).Observe(durationSec)
+}
+
+// RecordDLQMessage фиксирует отправку сообщения в DLQ (reason: max_attempts | permanent).
+func (m *StreamMetrics) RecordDLQMessage(stream, group, reason string) {
+	m.DLQMessages.WithLabelValues(stream, group, reason).Inc()
+}

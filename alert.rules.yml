@@ -48,6 +48,24 @@ groups:
           summary: "Высокая задержка обработки Outbox в {{ $labels.service }}"
           description: "95-й перцентиль времени обработки outbox-событий в {{ $labels.service }} превышает 2 секунды ({{ $value }}s)."
 
+      - alert: RedisStreamDLQMessagesDetected
+        expr: rate(redisstream_dlq_messages_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Попали сообщения в DLQ ({{ $labels.group }})"
+          description: "Консьюмер группы {{ $labels.group }} (стрим {{ $labels.stream }}) отправил сообщения в Dead Letter Queue по причине {{ $labels.reason }}."
+
+      - alert: RedisStreamHighFailureRate
+        expr: rate(redisstream_messages_failed_total[5m]) > 0.1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Частые сбои обработки Redis Streams в {{ $labels.group }}"
+          description: "Группа {{ $labels.group }} (стрим {{ $labels.stream }}) фиксирует повышенный уровень ошибок ({{ $labels.kind }})."
+
   - name: avtoplaneta_http_and_grpc
     rules:
       - alert: HighHttpErrorRate

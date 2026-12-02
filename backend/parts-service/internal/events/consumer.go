@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -74,9 +75,9 @@ func (c *RedisEventConsumer) Start(ctx context.Context) error {
 // processMessage обрабатывает отдельное входящее сообщение
 func (c *RedisEventConsumer) processMessage(ctx context.Context, msg redis.XMessage) error {
 	eventType, ok := msg.Values["type"].(string)
-	if !ok {
+	if !ok || strings.TrimSpace(eventType) == "" {
 		slog.WarnContext(ctx, "Invalid message format: missing type", slog.String("message_id", msg.ID))
-		return nil
+		return redisstream.Permanent(fmt.Errorf("missing or empty event type in message %s", msg.ID))
 	}
 
 	switch eventType {
@@ -106,27 +107,27 @@ func (c *RedisEventConsumer) processMessage(ctx context.Context, msg redis.XMess
 // handleOrderCompleted обрабатывает событие завершения заказа
 func (c *RedisEventConsumer) handleOrderCompleted(ctx context.Context, msg redis.XMessage) error {
 	orderIDStr, ok := msg.Values["order_id"].(string)
-	if !ok {
+	if !ok || strings.TrimSpace(orderIDStr) == "" {
 		slog.WarnContext(ctx, "Invalid order_completed event: missing order_id", slog.String("message_id", msg.ID))
-		return nil
+		return redisstream.Permanent(fmt.Errorf("order_completed missing order_id in message %s", msg.ID))
 	}
 
-	orderID, err := strconv.ParseInt(orderIDStr, 10, 64)
+	orderID, err := strconv.ParseInt(strings.TrimSpace(orderIDStr), 10, 64)
 	if err != nil || orderID <= 0 {
 		slog.ErrorContext(ctx, "Invalid order_id format", logger.Err(err), slog.String("order_id", orderIDStr))
-		return err
+		return redisstream.Permanent(fmt.Errorf("invalid order_id %q: %v", orderIDStr, err))
 	}
 
 	amountStr, ok := msg.Values["amount"].(string)
-	if !ok {
+	if !ok || strings.TrimSpace(amountStr) == "" {
 		slog.WarnContext(ctx, "Invalid order_completed event: missing amount", slog.String("message_id", msg.ID))
-		return nil
+		return redisstream.Permanent(fmt.Errorf("order_completed missing amount in message %s", msg.ID))
 	}
 
-	amount, err := strconv.ParseFloat(amountStr, 64)
+	amount, err := strconv.ParseFloat(strings.TrimSpace(amountStr), 64)
 	if err != nil {
 		slog.ErrorContext(ctx, "Invalid amount format", logger.Err(err), slog.String("amount", amountStr))
-		return err
+		return redisstream.Permanent(fmt.Errorf("invalid amount %q: %w", amountStr, err))
 	}
 
 	// Идемпотентно обновляем статистику доходов по order_id
@@ -150,15 +151,15 @@ func (c *RedisEventConsumer) handleOrderReversed(ctx context.Context, msg redis.
 	}
 
 	orderIDStr, ok := msg.Values["order_id"].(string)
-	if !ok {
+	if !ok || strings.TrimSpace(orderIDStr) == "" {
 		slog.WarnContext(ctx, "Invalid order reversal event: missing order_id", slog.String("message_id", msg.ID))
-		return nil
+		return redisstream.Permanent(fmt.Errorf("order reversal missing order_id in message %s", msg.ID))
 	}
 
-	orderID, err := strconv.ParseInt(orderIDStr, 10, 64)
+	orderID, err := strconv.ParseInt(strings.TrimSpace(orderIDStr), 10, 64)
 	if err != nil || orderID <= 0 {
 		slog.ErrorContext(ctx, "Invalid order_id format in reversal event", logger.Err(err), slog.String("order_id", orderIDStr))
-		return err
+		return redisstream.Permanent(fmt.Errorf("invalid order_id %q in reversal event: %v", orderIDStr, err))
 	}
 
 	if err := c.service.ReverseEarningsForOrder(ctx, orderID); err != nil {
@@ -173,15 +174,15 @@ func (c *RedisEventConsumer) handleOrderReversed(ctx context.Context, msg redis.
 // handleUserAction обрабатывает событие действия пользователя
 func (c *RedisEventConsumer) handleUserAction(ctx context.Context, msg redis.XMessage) error {
 	userID, ok := msg.Values["user_id"].(string)
-	if !ok {
+	if !ok || strings.TrimSpace(userID) == "" {
 		slog.WarnContext(ctx, "Invalid user_action event: missing user_id", slog.String("message_id", msg.ID))
-		return nil
+		return redisstream.Permanent(fmt.Errorf("user_action missing user_id in message %s", msg.ID))
 	}
 
 	action, ok := msg.Values["action"].(string)
-	if !ok {
+	if !ok || strings.TrimSpace(action) == "" {
 		slog.WarnContext(ctx, "Invalid user_action event: missing action", slog.String("message_id", msg.ID))
-		return nil
+		return redisstream.Permanent(fmt.Errorf("user_action missing action in message %s", msg.ID))
 	}
 
 	slog.InfoContext(ctx, "User action logged via Redis Streams",
@@ -199,15 +200,15 @@ func (c *RedisEventConsumer) handlePartIndexRequested(ctx context.Context, msg r
 	}
 
 	partIDStr, ok := msg.Values["part_id"].(string)
-	if !ok {
+	if !ok || strings.TrimSpace(partIDStr) == "" {
 		slog.WarnContext(ctx, "Invalid part_index_requested event: missing part_id", slog.String("message_id", msg.ID))
-		return nil
+		return redisstream.Permanent(fmt.Errorf("part_index_requested missing part_id in message %s", msg.ID))
 	}
 
-	partID, err := strconv.ParseInt(partIDStr, 10, 64)
-	if err != nil {
+	partID, err := strconv.ParseInt(strings.TrimSpace(partIDStr), 10, 64)
+	if err != nil || partID <= 0 {
 		slog.ErrorContext(ctx, "Invalid part_id format in part_index_requested", logger.Err(err), slog.String("part_id", partIDStr))
-		return err
+		return redisstream.Permanent(fmt.Errorf("invalid part_id %q in part_index_requested: %v", partIDStr, err))
 	}
 
 	part, err := c.service.GetPartByID(ctx, partID)
@@ -246,15 +247,15 @@ func (c *RedisEventConsumer) handlePartDeleteRequested(ctx context.Context, msg 
 	}
 
 	partIDStr, ok := msg.Values["part_id"].(string)
-	if !ok {
+	if !ok || strings.TrimSpace(partIDStr) == "" {
 		slog.WarnContext(ctx, "Invalid part_delete_requested event: missing part_id", slog.String("message_id", msg.ID))
-		return nil
+		return redisstream.Permanent(fmt.Errorf("part_delete_requested missing part_id in message %s", msg.ID))
 	}
 
-	partID, err := strconv.ParseInt(partIDStr, 10, 64)
-	if err != nil {
+	partID, err := strconv.ParseInt(strings.TrimSpace(partIDStr), 10, 64)
+	if err != nil || partID <= 0 {
 		slog.ErrorContext(ctx, "Invalid part_id format in part_delete_requested", logger.Err(err), slog.String("part_id", partIDStr))
-		return err
+		return redisstream.Permanent(fmt.Errorf("invalid part_id %q in part_delete_requested: %v", partIDStr, err))
 	}
 
 	if c.es == nil {
@@ -278,7 +279,7 @@ func (c *RedisEventConsumer) handleSellerRenamed(ctx context.Context, msg redis.
 	sellerID, err := strconv.ParseInt(strings.TrimSpace(sellerIDRaw), 10, 64)
 	if err != nil || sellerID <= 0 || strings.TrimSpace(name) == "" {
 		slog.WarnContext(ctx, "Invalid seller_renamed event", slog.String("message_id", msg.ID))
-		return nil
+		return redisstream.Permanent(fmt.Errorf("invalid seller_renamed payload in message %s", msg.ID))
 	}
 
 	updated, err := c.service.RenameSeller(ctx, sellerID, name)
