@@ -275,11 +275,11 @@ func (s *inventoryService) buildDatabaseFilters(params domain.InventoryQueryPara
 	if params.Model != "" {
 		filters["model_ilike"] = params.Model
 	}
-	if params.Location != "" {
-		filters["location_ilike"] = params.Location
+	if v := strings.TrimSpace(params.Location); v != "" {
+		filters["location_exact"] = v
 	}
-	if params.Address != "" {
-		filters["address_ilike"] = params.Address
+	if v := strings.TrimSpace(params.Address); v != "" {
+		filters["address_exact"] = v
 	}
 	if params.Salesman != "" {
 		filters["salesman_ilike"] = params.Salesman
@@ -296,11 +296,11 @@ func (s *inventoryService) buildDatabaseFilters(params domain.InventoryQueryPara
 		}
 		filters["has_photo"] = hasPhotoBool
 	}
-	if params.Number != "" {
-		filters["number_ilike"] = params.Number
+	if v := strings.TrimSpace(params.Number); v != "" {
+		filters["number_exact"] = v
 	}
-	if params.OEMCode != "" {
-		filters["oem_code_ilike"] = params.OEMCode
+	if v := strings.TrimSpace(params.OEMCode); v != "" {
+		filters["oem_code_exact"] = v
 	}
 	if params.VIN != "" {
 		filters["vin_ilike"] = params.VIN
@@ -317,11 +317,11 @@ func (s *inventoryService) buildDatabaseFilters(params domain.InventoryQueryPara
 	if params.CarReleasePeriod != "" {
 		filters["car_release_period_ilike"] = params.CarReleasePeriod
 	}
-	if params.Transmission != "" {
-		filters["transmission_ilike"] = params.Transmission
+	if v := strings.TrimSpace(params.Transmission); v != "" {
+		filters["transmission_exact"] = v
 	}
-	if params.Drive != "" {
-		filters["drive_ilike"] = params.Drive
+	if v := strings.TrimSpace(params.Drive); v != "" {
+		filters["drive_exact"] = v
 	}
 	if params.Condition != "" {
 		filters["condition_ilike"] = params.Condition
@@ -332,8 +332,8 @@ func (s *inventoryService) buildDatabaseFilters(params domain.InventoryQueryPara
 	if params.Defect != "" {
 		filters["defect_ilike"] = params.Defect
 	}
-	if params.Color != "" {
-		filters["color_ilike"] = params.Color
+	if v := strings.TrimSpace(params.Color); v != "" {
+		filters["color_exact"] = v
 	}
 	if params.MinPrice != "" {
 		if val, err := strconv.ParseFloat(params.MinPrice, 64); err == nil {
@@ -355,23 +355,23 @@ func (s *inventoryService) buildDatabaseFilters(params domain.InventoryQueryPara
 			filters["max_quantity"] = val
 		}
 	}
-	if params.FrontRear != "" {
-		filters["front_rear_ilike"] = params.FrontRear
+	if v := strings.TrimSpace(params.FrontRear); v != "" {
+		filters["front_rear_exact"] = v
 	}
-	if params.LeftRight != "" {
-		filters["left_right_ilike"] = params.LeftRight
+	if v := strings.TrimSpace(params.LeftRight); v != "" {
+		filters["left_right_exact"] = v
 	}
-	if params.TopBottom != "" {
-		filters["top_bottom_ilike"] = params.TopBottom
+	if v := strings.TrimSpace(params.TopBottom); v != "" {
+		filters["top_bottom_exact"] = v
 	}
-	if params.ManufacturerCode != "" {
-		filters["manufacturer_code_ilike"] = params.ManufacturerCode
+	if v := strings.TrimSpace(params.ManufacturerCode); v != "" {
+		filters["manufacturer_code_exact"] = v
 	}
-	if params.SupplierCode != "" {
-		filters["supplier_code_ilike"] = params.SupplierCode
+	if v := strings.TrimSpace(params.SupplierCode); v != "" {
+		filters["supplier_code_exact"] = v
 	}
-	if params.TransmissionModel != "" {
-		filters["transmission_model_ilike"] = params.TransmissionModel
+	if v := strings.TrimSpace(params.TransmissionModel); v != "" {
+		filters["transmission_model_exact"] = v
 	}
 	if params.WearPercentage != "" {
 		filters["wear_percentage_ilike"] = params.WearPercentage

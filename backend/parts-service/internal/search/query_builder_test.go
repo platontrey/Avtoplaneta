@@ -155,8 +155,9 @@ func TestCleanPartNumber(t *testing.T) {
 
 func TestBuildElasticsearchQuery_ExactCodes(t *testing.T) {
 	params := domain.InventoryQueryParams{
-		OEMCode:          "86280-60321",
-		ManufacturerCode: "DENSO-001",
+		Number:           "  12345-AB ",
+		OEMCode:          " 86280-60321 ",
+		ManufacturerCode: " DENSO-001 ",
 	}
 
 	query := BuildElasticsearchQuery(params)
@@ -169,41 +170,159 @@ func TestBuildElasticsearchQuery_ExactCodes(t *testing.T) {
 	require.True(t, ok)
 	require.NotEmpty(t, filterList)
 
-	// Проверяем наличие фильтров по oem_code и manufacturer_code
-	foundOEM := false
-	foundMfr := false
+	expected := map[string]string{
+		"number":            "12345-AB",
+		"oem_code":          "86280-60321",
+		"manufacturer_code": "DENSO-001",
+	}
+	found := map[string]bool{}
 
 	for _, f := range filterList {
-		subBool, ok := f["bool"].(map[string]interface{})
+		termQ, ok := f["term"].(map[string]interface{})
 		if !ok {
 			continue
 		}
-		shouldList, ok := subBool["should"].([]map[string]interface{})
-		if !ok {
-			continue
+		for field, expVal := range expected {
+			if cfg, exists := termQ[field].(map[string]interface{}); exists {
+				found[field] = true
+				assert.Equal(t, expVal, cfg["value"])
+				assert.Equal(t, true, cfg["case_insensitive"])
+			}
 		}
-		for _, s := range shouldList {
-			if termQ, ok := s["term"].(map[string]interface{}); ok {
-				if _, ok := termQ["oem_code"]; ok {
-					foundOEM = true
-				}
-				if _, ok := termQ["manufacturer_code"]; ok {
-					foundMfr = true
+	}
+
+	for field := range expected {
+		assert.True(t, found[field], "Точный keyword-фильтр по %s должен присутствовать", field)
+	}
+
+	rawJSON, err := json.Marshal(filterList)
+	require.NoError(t, err)
+	jsonStr := string(rawJSON)
+	assert.NotContains(t, jsonStr, ".text", "коды должны искаться строго по полному keyword-полю без .text")
+	assert.NotContains(t, jsonStr, ".normalized", "коды должны искаться строго без .normalized")
+}
+
+func TestBuildElasticsearchQuery_ExactMatch13Fields(t *testing.T) {
+	params := domain.InventoryQueryParams{
+		Number:            "  ART-001  ",
+		Color:             " Черный ",
+		SupplierCode:      " SUP-42 ",
+		OEMCode:           " OEM-777 ",
+		Transmission:      " АКПП ",
+		FrontRear:         " F ",
+		LeftRight:         " Левый ",
+		TransmissionModel: " U660E ",
+		Drive:             " Полный ",
+		TopBottom:         " Верх ",
+		Location:          " Стеллаж A-1 ",
+		Address:           " Томск, Профсоюзная 2/11 ",
+		ManufacturerCode:  " MFR-999 ",
+	}
+
+	query := BuildElasticsearchQuery(params)
+	require.NotNil(t, query)
+
+	boolQ := query["bool"].(map[string]interface{})
+	filterList := boolQ["filter"].([]map[string]interface{})
+
+	// quantity >= 0 + 10 exact keyword fields + 3 exact synonym fields = 14 clauses
+	assert.Len(t, filterList, 14)
+
+	keywordExpected := map[string]string{
+		"number":             "ART-001",
+		"color":              "Черный",
+		"supplier_code":      "SUP-42",
+		"oem_code":           "OEM-777",
+		"transmission":       "АКПП",
+		"transmission_model": "U660E",
+		"drive":              "Полный",
+		"location":           "Стеллаж A-1",
+		"address":            "Томск, Профсоюзная 2/11",
+		"manufacturer_code":  "MFR-999",
+	}
+
+	foundKeyword := make(map[string]bool, len(keywordExpected))
+	foundPosition := make(map[string]int, 3)
+
+	for _, f := range filterList {
+		if termQ, ok := f["term"].(map[string]interface{}); ok {
+			for field, expVal := range keywordExpected {
+				if cfg, exists := termQ[field].(map[string]interface{}); exists {
+					foundKeyword[field] = true
+					assert.Equal(t, expVal, cfg["value"])
+					assert.Equal(t, true, cfg["case_insensitive"])
 				}
 			}
-			if matchQ, ok := s["match"].(map[string]interface{}); ok {
-				if m, ok := matchQ["oem_code.text"].(map[string]interface{}); ok {
-					assert.Equal(t, "AND", m["operator"])
-				}
-				if m, ok := matchQ["manufacturer_code.text"].(map[string]interface{}); ok {
-					assert.Equal(t, "AND", m["operator"])
+		}
+		if subBool, ok := f["bool"].(map[string]interface{}); ok {
+			assert.Equal(t, 1, subBool["minimum_should_match"])
+			shouldList := subBool["should"].([]map[string]interface{})
+			seenLower := make(map[string]struct{})
+			for _, s := range shouldList {
+				termQ, ok := s["term"].(map[string]interface{})
+				require.True(t, ok, "синонимичный фильтр должен содержать только term clauses, без match/text")
+				for field, rawCfg := range termQ {
+					cfg := rawCfg.(map[string]interface{})
+					assert.Equal(t, true, cfg["case_insensitive"])
+					valLower := strings.ToLower(cfg["value"].(string))
+					_, dup := seenLower[valLower]
+					assert.False(t, dup, "синонимы для %s не должны дублироваться без учёта регистра: %s", field, valLower)
+					seenLower[valLower] = struct{}{}
+					foundPosition[field]++
 				}
 			}
 		}
 	}
 
-	assert.True(t, foundOEM, "Фильтр по OEM коду должен присутствовать")
-	assert.True(t, foundMfr, "Фильтр по коду производителя должен присутствовать")
+	for field := range keywordExpected {
+		assert.True(t, foundKeyword[field], "не найден точный фильтр для поля %s", field)
+	}
+	assert.Greater(t, foundPosition["front_rear"], 1)
+	assert.Greater(t, foundPosition["left_right"], 1)
+	assert.Greater(t, foundPosition["top_bottom"], 1)
+
+	rawJSON, err := json.Marshal(filterList)
+	require.NoError(t, err)
+	assert.NotContains(t, string(rawJSON), ".text")
+	assert.NotContains(t, string(rawJSON), ".ngram")
+	assert.NotContains(t, string(rawJSON), "wildcard")
+
+	t.Run("whitespace-only exact fields are ignored", func(t *testing.T) {
+		blankParams := domain.InventoryQueryParams{
+			Number:            "   ",
+			Color:             "\t",
+			SupplierCode:      "  ",
+			OEMCode:           "  ",
+			Transmission:      " ",
+			FrontRear:         "  ",
+			LeftRight:         " ",
+			TransmissionModel: " ",
+			Drive:             " ",
+			TopBottom:         " ",
+			Location:          " ",
+			Address:           " ",
+			ManufacturerCode:  " ",
+		}
+		q := BuildElasticsearchQuery(blankParams)
+		bq := q["bool"].(map[string]interface{})
+		// Остаётся только обязательный range quantity >= 0
+		assert.Len(t, bq["filter"].([]map[string]interface{}), 1)
+	})
+
+	t.Run("unknown custom position value collapses to single term", func(t *testing.T) {
+		customParams := domain.InventoryQueryParams{
+			FrontRear: "  Центр ",
+		}
+		q := BuildElasticsearchQuery(customParams)
+		bq := q["bool"].(map[string]interface{})
+		filters := bq["filter"].([]map[string]interface{})
+		require.Len(t, filters, 2)
+		termQ, ok := filters[1]["term"].(map[string]interface{})
+		require.True(t, ok)
+		cfg := termQ["front_rear"].(map[string]interface{})
+		assert.Equal(t, "Центр", cfg["value"])
+		assert.Equal(t, true, cfg["case_insensitive"])
+	})
 }
 
 func TestBuildElasticsearchQuery_ExcludesToDeleteAtAndCaseInsensitiveFilters(t *testing.T) {

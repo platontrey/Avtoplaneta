@@ -75,3 +75,78 @@ func TestBuildSearchPredicates_UsesTrgmIndexedColumns(t *testing.T) {
 	assert.NotContains(t, sqlStr, "wear_percentage ILIKE")
 	assert.NotContains(t, sqlStr, "center_hole_diameter ILIKE")
 }
+
+func TestBuildFilterPredicates_ExactMatchFields(t *testing.T) {
+	repo := &partRepository{
+		psq: squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar),
+	}
+
+	exactColumns := []struct {
+		filterKey string
+		column    string
+		rawVal    string
+		trimmed   string
+	}{
+		{"number_exact", "number", "  123-AB ", "123-AB"},
+		{"color_exact", "color", " Черный ", "Черный"},
+		{"supplier_code_exact", "supplier_code", " SUP-1 ", "SUP-1"},
+		{"oem_code_exact", "oem_code", " 52119-33939 ", "52119-33939"},
+		{"transmission_exact", "transmission", " АКПП ", "АКПП"},
+		{"transmission_model_exact", "transmission_model", " U660E ", "U660E"},
+		{"drive_exact", "drive", " Полный ", "Полный"},
+		{"location_exact", "location", " Полка 4 ", "Полка 4"},
+		{"address_exact", "address", " Томск, Профсоюзная 2/11 ", "Томск, Профсоюзная 2/11"},
+		{"manufacturer_code_exact", "manufacturer_code", " DENSO-001 ", "DENSO-001"},
+	}
+
+	for _, tc := range exactColumns {
+		t.Run(tc.filterKey, func(t *testing.T) {
+			preds := repo.buildFilterPredicates(map[string]interface{}{tc.filterKey: tc.rawVal})
+			require.Len(t, preds, 1)
+
+			sqlStr, args, err := repo.psq.Select("id").From("parts").Where(preds[0]).ToSql()
+			require.NoError(t, err)
+			assert.Contains(t, sqlStr, "LOWER(BTRIM("+tc.column+")) = LOWER($1)")
+			assert.NotContains(t, sqlStr, "ILIKE")
+			assert.Equal(t, []interface{}{tc.trimmed}, args)
+		})
+
+		t.Run(tc.filterKey+"_whitespace_ignored", func(t *testing.T) {
+			preds := repo.buildFilterPredicates(map[string]interface{}{tc.filterKey: "  \t "})
+			assert.Empty(t, preds)
+		})
+	}
+
+	positionTests := []struct {
+		filterKey string
+		column    string
+		value     string
+		expected  string
+	}{
+		{"front_rear_exact", "front_rear", " F ", "перед"},
+		{"left_right_exact", "left_right", " Левый ", "левый"},
+		{"top_bottom_exact", "top_bottom", " Верх ", "верх"},
+	}
+
+	for _, tc := range positionTests {
+		t.Run(tc.filterKey, func(t *testing.T) {
+			preds := repo.buildFilterPredicates(map[string]interface{}{tc.filterKey: tc.value})
+			require.Len(t, preds, 1)
+
+			sqlStr, args, err := repo.psq.Select("id").From("parts").Where(preds[0]).ToSql()
+			require.NoError(t, err)
+			assert.Contains(t, sqlStr, "LOWER(BTRIM("+tc.column+")) IN (")
+			assert.NotContains(t, sqlStr, "ILIKE")
+			assert.Contains(t, args, tc.expected)
+		})
+	}
+
+	t.Run("custom position value uses exact equality", func(t *testing.T) {
+		preds := repo.buildFilterPredicates(map[string]interface{}{"front_rear_exact": "  Центр  "})
+		require.Len(t, preds, 1)
+		sqlStr, args, err := repo.psq.Select("id").From("parts").Where(preds[0]).ToSql()
+		require.NoError(t, err)
+		assert.Contains(t, sqlStr, "LOWER(BTRIM(front_rear)) = $1")
+		assert.Equal(t, []interface{}{"центр"}, args)
+	})
+}

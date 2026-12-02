@@ -856,34 +856,34 @@ func (suite *ServiceTestSuite) TestBuildDatabaseFilters() {
 	assert.Contains(suite.T(), filters["category_ilike"], "Трансмиссия")
 	assert.Equal(suite.T(), "Honda", filters["brand_ilike"])
 	assert.Equal(suite.T(), "Civic", filters["model_ilike"])
-	assert.Equal(suite.T(), "Стеллаж 5", filters["location_ilike"])
-	assert.Equal(suite.T(), "Центральный склад", filters["address_ilike"])
+	assert.Equal(suite.T(), "Стеллаж 5", filters["location_exact"])
+	assert.Equal(suite.T(), "Центральный склад", filters["address_exact"])
 	assert.Equal(suite.T(), "Петров", filters["salesman_ilike"])
 	assert.Equal(suite.T(), "true", filters["status"])
 	assert.Equal(suite.T(), true, filters["has_photo"])
-	assert.Equal(suite.T(), "12345", filters["number_ilike"])
-	assert.Equal(suite.T(), "OEM123", filters["oem_code_ilike"])
+	assert.Equal(suite.T(), "12345", filters["number_exact"])
+	assert.Equal(suite.T(), "OEM123", filters["oem_code_exact"])
 	assert.Equal(suite.T(), "VIN123", filters["vin_ilike"])
 	assert.Equal(suite.T(), "EK3", filters["body_brand_ilike"])
 	assert.Equal(suite.T(), "D15B", filters["engine_brand_ilike"])
 	assert.Equal(suite.T(), "1999", filters["car_release_date_ilike"])
 	assert.Equal(suite.T(), "1995-2000", filters["car_release_period_ilike"])
-	assert.Equal(suite.T(), "МКПП", filters["transmission_ilike"])
-	assert.Equal(suite.T(), "Передний", filters["drive_ilike"])
+	assert.Equal(suite.T(), "МКПП", filters["transmission_exact"])
+	assert.Equal(suite.T(), "Передний", filters["drive_exact"])
 	assert.Equal(suite.T(), "Б/у", filters["condition_ilike"])
 	assert.Equal(suite.T(), "Honda", filters["manufacturer_ilike"])
 	assert.Equal(suite.T(), "Нет", filters["defect_ilike"])
-	assert.Equal(suite.T(), "Черный", filters["color_ilike"])
+	assert.Equal(suite.T(), "Черный", filters["color_exact"])
 	assert.Equal(suite.T(), float64(1000), filters["min_price"])
 	assert.Equal(suite.T(), float64(50000), filters["max_price"])
 	assert.Equal(suite.T(), 1, filters["min_quantity"])
 	assert.Equal(suite.T(), 10, filters["max_quantity"])
-	assert.Equal(suite.T(), "Передний", filters["front_rear_ilike"])
-	assert.Equal(suite.T(), "Левый", filters["left_right_ilike"])
-	assert.Equal(suite.T(), "Верхний", filters["top_bottom_ilike"])
-	assert.Equal(suite.T(), "MF123", filters["manufacturer_code_ilike"])
-	assert.Equal(suite.T(), "SUP456", filters["supplier_code_ilike"])
-	assert.Equal(suite.T(), "W58", filters["transmission_model_ilike"])
+	assert.Equal(suite.T(), "Передний", filters["front_rear_exact"])
+	assert.Equal(suite.T(), "Левый", filters["left_right_exact"])
+	assert.Equal(suite.T(), "Верхний", filters["top_bottom_exact"])
+	assert.Equal(suite.T(), "MF123", filters["manufacturer_code_exact"])
+	assert.Equal(suite.T(), "SUP456", filters["supplier_code_exact"])
+	assert.Equal(suite.T(), "W58", filters["transmission_model_exact"])
 	assert.Equal(suite.T(), "15%", filters["wear_percentage_ilike"])
 	assert.Equal(suite.T(), "Зима", filters["season_ilike"])
 	assert.Equal(suite.T(), "R16", filters["diameter_ilike"])
@@ -894,6 +894,15 @@ func (suite *ServiceTestSuite) TestBuildDatabaseFilters() {
 	assert.Equal(suite.T(), "45", filters["offset_ilike"])
 	assert.Equal(suite.T(), "60.1", filters["center_hole_diameter_ilike"])
 	assert.Equal(suite.T(), "Hakkapeliitta 9", filters["tire_model_ilike"])
+
+	trimmedFilters := s.buildDatabaseFilters(domain.InventoryQueryParams{
+		Number:           "  12345  ",
+		OEMCode:          " OEM-1 ",
+		SupplierCode:     "   ",
+	})
+	assert.Equal(suite.T(), "12345", trimmedFilters["number_exact"])
+	assert.Equal(suite.T(), "OEM-1", trimmedFilters["oem_code_exact"])
+	assert.NotContains(suite.T(), trimmedFilters, "supplier_code_exact")
 }
 
 // TestBuildElasticsearchQuery_NewSpecificationAndRangeFilters - тест новых фильтров в Elasticsearch
@@ -1116,19 +1125,20 @@ func (suite *ServiceTestSuite) TestPositionSynonyms_AndSearch() {
 	// Должны присутствовать фильтры front_rear и left_right
 	foundFR := false
 	foundLR := false
+	var frValues, lrValues []string
 	for _, f := range filters {
 		if b, ok := f["bool"].(map[string]interface{}); ok {
 			if shouldList, ok := b["should"].([]map[string]interface{}); ok {
 				for _, sh := range shouldList {
-					if termsQ, ok := sh["terms"].(map[string]interface{}); ok {
-						if frList, ok := termsQ["front_rear"].([]interface{}); ok {
-							assert.Contains(suite.T(), frList, "R")
-							assert.Contains(suite.T(), frList, "зад")
+					if termQ, ok := sh["term"].(map[string]interface{}); ok {
+						if frObj, ok := termQ["front_rear"].(map[string]interface{}); ok {
+							assert.Equal(suite.T(), true, frObj["case_insensitive"])
+							frValues = append(frValues, frObj["value"].(string))
 							foundFR = true
 						}
-						if lrList, ok := termsQ["left_right"].([]interface{}); ok {
-							assert.Contains(suite.T(), lrList, "R")
-							assert.Contains(suite.T(), lrList, "право")
+						if lrObj, ok := termQ["left_right"].(map[string]interface{}); ok {
+							assert.Equal(suite.T(), true, lrObj["case_insensitive"])
+							lrValues = append(lrValues, lrObj["value"].(string))
 							foundLR = true
 						}
 					}
@@ -1138,6 +1148,10 @@ func (suite *ServiceTestSuite) TestPositionSynonyms_AndSearch() {
 	}
 	assert.True(suite.T(), foundFR, "Фильтр front_rear должен содержать синонимы")
 	assert.True(suite.T(), foundLR, "Фильтр left_right должен содержать синонимы")
+	assert.Contains(suite.T(), frValues, "R")
+	assert.Contains(suite.T(), frValues, "зад")
+	assert.Contains(suite.T(), lrValues, "R")
+	assert.Contains(suite.T(), lrValues, "право")
 
 	// 3. Проверяем, что при текстовом поиске со словами "бампер задний"
 	// терм "задний" генерирует terms запрос для front_rear

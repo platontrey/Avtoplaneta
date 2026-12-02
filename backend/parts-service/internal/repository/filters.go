@@ -58,35 +58,34 @@ func buildCategoryPredicates(value interface{}) squirrel.Sqlizer {
 	return nil
 }
 
-func buildSynonymPredicates(col string, synonyms []string) squirrel.Sqlizer {
-	conds := make([]squirrel.Sqlizer, 0, len(synonyms))
+func buildExactSynonymPredicate(col string, synonyms []string) squirrel.Sqlizer {
+	seen := make(map[string]struct{}, len(synonyms))
+	cleanSyns := make([]string, 0, len(synonyms))
 	for _, syn := range synonyms {
-		if len(syn) == 1 {
-			conds = append(conds, squirrel.Eq{col: syn})
-		} else {
-			conds = append(conds, squirrel.Expr(col+" ILIKE ?", "%"+syn+"%"))
+		clean := strings.TrimSpace(syn)
+		if clean == "" {
+			continue
 		}
+		lower := strings.ToLower(clean)
+		if _, exists := seen[lower]; exists {
+			continue
+		}
+		seen[lower] = struct{}{}
+		cleanSyns = append(cleanSyns, lower)
 	}
-	if len(conds) == 0 {
+	if len(cleanSyns) == 0 {
 		return nil
 	}
-	return squirrel.Or(conds)
-}
-
-func buildCodePredicate(col string, value interface{}) squirrel.Sqlizer {
-	raw, ok := asString(value)
-	if !ok {
-		return nil
+	if len(cleanSyns) == 1 {
+		return squirrel.Expr(fmt.Sprintf("LOWER(BTRIM(%s)) = ?", col), cleanSyns[0])
 	}
-	val := strings.TrimSpace(raw)
-	cleanVal := search.CleanPartNumber(val)
-	if cleanVal != "" {
-		return squirrel.Or{
-			squirrel.Eq{col: val},
-			squirrel.Expr(fmt.Sprintf("REPLACE(REPLACE(LOWER(%s), '-', ''), ' ', '') = ?", col), cleanVal),
-		}
+	placeholders := strings.Repeat("?,", len(cleanSyns))
+	placeholders = placeholders[:len(placeholders)-1]
+	args := make([]interface{}, len(cleanSyns))
+	for i, s := range cleanSyns {
+		args[i] = s
 	}
-	return squirrel.Eq{col: val}
+	return squirrel.Expr(fmt.Sprintf("LOWER(BTRIM(%s)) IN (%s)", col, placeholders), args...)
 }
 
 var fallbackSearchColumns = []string{
@@ -183,6 +182,16 @@ func appendILIKEPredicate(preds []squirrel.Sqlizer, col string, value interface{
 	return preds
 }
 
+func appendExactPredicate(preds []squirrel.Sqlizer, col string, value interface{}) []squirrel.Sqlizer {
+	if s, ok := asString(value); ok {
+		trimmed := strings.TrimSpace(s)
+		if trimmed != "" {
+			return append(preds, squirrel.Expr(fmt.Sprintf("LOWER(BTRIM(%s)) = LOWER(?)", col), trimmed))
+		}
+	}
+	return preds
+}
+
 func (r *partRepository) buildFilterPredicates(filters map[string]interface{}) []squirrel.Sqlizer {
 	var preds []squirrel.Sqlizer
 
@@ -204,10 +213,10 @@ func (r *partRepository) buildFilterPredicates(filters map[string]interface{}) [
 			preds = appendILIKEPredicate(preds, "brand", value)
 		case "model_ilike":
 			preds = appendILIKEPredicate(preds, "model", value)
-		case "location_ilike":
-			preds = appendILIKEPredicate(preds, "location", value)
-		case "address_ilike":
-			preds = appendILIKEPredicate(preds, "address", value)
+		case "location_exact":
+			preds = appendExactPredicate(preds, "location", value)
+		case "address_exact":
+			preds = appendExactPredicate(preds, "address", value)
 		case "salesman_ilike":
 			preds = appendILIKEPredicate(preds, "salesman", value)
 		case "status":
@@ -224,14 +233,10 @@ func (r *partRepository) buildFilterPredicates(filters map[string]interface{}) [
 					preds = append(preds, squirrel.Expr("(photos IS NULL OR CASE WHEN jsonb_typeof(photos) = 'array' THEN jsonb_array_length(photos) = 0 ELSE true END)"))
 				}
 			}
-		case "number_ilike":
-			if pred := buildCodePredicate("number", value); pred != nil {
-				preds = append(preds, pred)
-			}
-		case "oem_code_ilike":
-			if pred := buildCodePredicate("oem_code", value); pred != nil {
-				preds = append(preds, pred)
-			}
+		case "number_exact":
+			preds = appendExactPredicate(preds, "number", value)
+		case "oem_code_exact":
+			preds = appendExactPredicate(preds, "oem_code", value)
 		case "vin_ilike":
 			preds = appendILIKEPredicate(preds, "vin", value)
 		case "body_brand_ilike":
@@ -242,18 +247,18 @@ func (r *partRepository) buildFilterPredicates(filters map[string]interface{}) [
 			preds = appendILIKEPredicate(preds, "car_release_date", value)
 		case "car_release_period_ilike":
 			preds = appendILIKEPredicate(preds, "car_release_period", value)
-		case "transmission_ilike":
-			preds = appendILIKEPredicate(preds, "transmission", value)
-		case "drive_ilike":
-			preds = appendILIKEPredicate(preds, "drive", value)
+		case "transmission_exact":
+			preds = appendExactPredicate(preds, "transmission", value)
+		case "drive_exact":
+			preds = appendExactPredicate(preds, "drive", value)
 		case "condition_ilike":
 			preds = appendILIKEPredicate(preds, "condition", value)
 		case "manufacturer_ilike":
 			preds = appendILIKEPredicate(preds, "manufacturer", value)
 		case "defect_ilike":
 			preds = appendILIKEPredicate(preds, "defect", value)
-		case "color_ilike":
-			preds = appendILIKEPredicate(preds, "color", value)
+		case "color_exact":
+			preds = appendExactPredicate(preds, "color", value)
 		case "min_price":
 			preds = append(preds, squirrel.GtOrEq{"price": value})
 		case "max_price":
@@ -262,32 +267,30 @@ func (r *partRepository) buildFilterPredicates(filters map[string]interface{}) [
 			preds = append(preds, squirrel.GtOrEq{"quantity": value})
 		case "max_quantity":
 			preds = append(preds, squirrel.LtOrEq{"quantity": value})
-		case "front_rear_ilike":
+		case "front_rear_exact":
 			if s, ok := asString(value); ok {
-				if pred := buildSynonymPredicates("front_rear", catalog.ExpandFrontRearSynonyms(s)); pred != nil {
+				if pred := buildExactSynonymPredicate("front_rear", catalog.ExpandFrontRearSynonyms(s)); pred != nil {
 					preds = append(preds, pred)
 				}
 			}
-		case "left_right_ilike":
+		case "left_right_exact":
 			if s, ok := asString(value); ok {
-				if pred := buildSynonymPredicates("left_right", catalog.ExpandLeftRightSynonyms(s)); pred != nil {
+				if pred := buildExactSynonymPredicate("left_right", catalog.ExpandLeftRightSynonyms(s)); pred != nil {
 					preds = append(preds, pred)
 				}
 			}
-		case "top_bottom_ilike":
+		case "top_bottom_exact":
 			if s, ok := asString(value); ok {
-				if pred := buildSynonymPredicates("top_bottom", catalog.ExpandTopBottomSynonyms(s)); pred != nil {
+				if pred := buildExactSynonymPredicate("top_bottom", catalog.ExpandTopBottomSynonyms(s)); pred != nil {
 					preds = append(preds, pred)
 				}
 			}
-		case "manufacturer_code_ilike":
-			if pred := buildCodePredicate("manufacturer_code", value); pred != nil {
-				preds = append(preds, pred)
-			}
-		case "supplier_code_ilike":
-			preds = appendILIKEPredicate(preds, "supplier_code", value)
-		case "transmission_model_ilike":
-			preds = appendILIKEPredicate(preds, "transmission_model", value)
+		case "manufacturer_code_exact":
+			preds = appendExactPredicate(preds, "manufacturer_code", value)
+		case "supplier_code_exact":
+			preds = appendExactPredicate(preds, "supplier_code", value)
+		case "transmission_model_exact":
+			preds = appendExactPredicate(preds, "transmission_model", value)
 		case "wear_percentage_ilike":
 			preds = appendILIKEPredicate(preds, "wear_percentage", value)
 		case "season_ilike":

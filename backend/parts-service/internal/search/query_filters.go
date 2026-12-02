@@ -29,24 +29,29 @@ func buildQueryFilters(params domain.InventoryQueryParams) []esClause {
 		appendFlexibleTextFilter(&filter, item.field, item.value)
 	}
 
+	// Поля со строгим точным совпадением (case-insensitive + Trim по keyword-полю).
 	for _, item := range []fieldValue{
 		{"number", params.Number},
 		{"oem_code", params.OEMCode},
 		{"manufacturer_code", params.ManufacturerCode},
+		{"supplier_code", params.SupplierCode},
+		{"color", params.Color},
+		{"transmission", params.Transmission},
+		{"transmission_model", params.TransmissionModel},
+		{"drive", params.Drive},
+		{"location", params.Location},
+		{"address", params.Address},
 	} {
-		appendPartCodeFilter(&filter, item.field, item.value)
+		appendExactKeywordFilter(&filter, item.field, item.value)
 	}
 
 	for _, item := range []fieldValue{
-		{"location.text", params.Location},
-		{"address.text", params.Address},
 		{"salesman.text", params.Salesman},
 		{"body_brand.text", params.BodyBrand},
 		{"engine_brand.text", params.EngineBrand},
 		{"condition", params.Condition},
 		{"manufacturer.text", params.Manufacturer},
 		{"defect", params.Defect},
-		{"color.text", params.Color},
 	} {
 		if item.value != "" {
 			filter = append(filter, esMatch(item.field, item.value))
@@ -55,10 +60,6 @@ func buildQueryFilters(params domain.InventoryQueryParams) []esClause {
 
 	for _, item := range []fieldValue{
 		{"vin", params.VIN},
-		{"transmission", params.Transmission},
-		{"drive", params.Drive},
-		{"supplier_code", params.SupplierCode},
-		{"transmission_model", params.TransmissionModel},
 		{"wear_percentage", params.WearPercentage},
 		{"season", params.Season},
 		{"diameter", params.Diameter},
@@ -76,9 +77,9 @@ func buildQueryFilters(params domain.InventoryQueryParams) []esClause {
 	appendFloatRangeFilter(&filter, "price", params.MinPrice, params.MaxPrice)
 	appendIntRangeFilter(&filter, "quantity", params.MinQuantity, params.MaxQuantity)
 
-	appendSynonymFilter(&filter, "front_rear", params.FrontRear, ExpandFrontRearSynonyms)
-	appendSynonymFilter(&filter, "left_right", params.LeftRight, ExpandLeftRightSynonyms)
-	appendSynonymFilter(&filter, "top_bottom", params.TopBottom, ExpandTopBottomSynonyms)
+	appendExactSynonymFilter(&filter, "front_rear", params.FrontRear, ExpandFrontRearSynonyms)
+	appendExactSynonymFilter(&filter, "left_right", params.LeftRight, ExpandLeftRightSynonyms)
+	appendExactSynonymFilter(&filter, "top_bottom", params.TopBottom, ExpandTopBottomSynonyms)
 
 	return filter
 }
@@ -130,6 +131,14 @@ func appendFlexibleTextFilter(filter *[]esClause, field, value string) {
 	}, 1))
 }
 
+func appendExactKeywordFilter(filter *[]esClause, field, value string) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return
+	}
+	*filter = append(*filter, esTermCI(field, trimmed))
+}
+
 func appendKeywordOrTextFilter(filter *[]esClause, field, value string) {
 	if value == "" {
 		return
@@ -140,35 +149,33 @@ func appendKeywordOrTextFilter(filter *[]esClause, field, value string) {
 	}, 1))
 }
 
-func appendPartCodeFilter(filter *[]esClause, field, value string) {
-	if value == "" {
+func appendExactSynonymFilter(filter *[]esClause, field, value string, expand func(string) []string) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
 		return
 	}
-	should := []esClause{
-		esTermCI(field, value),
-		esTermCI(field+".normalized", value),
-	}
-	if clean := CleanPartNumber(value); clean != "" && clean != value {
-		should = append(should,
-			esTermCI(field, clean),
-			esTermCI(field+".normalized", clean),
-		)
-	}
-	should = append(should, esMatchOperator(field+".text", value, "AND"))
-	*filter = append(*filter, esShouldMin(should, 1))
-}
-
-func appendSynonymFilter(filter *[]esClause, field, value string, expand func(string) []string) {
-	if value == "" {
-		return
-	}
-	synonyms := expand(value)
-	should := make([]esClause, 0, len(synonyms)+1)
-	should = append(should, esTerms(field, synonyms))
+	synonyms := expand(trimmed)
+	seen := make(map[string]struct{}, len(synonyms))
+	should := make([]esClause, 0, len(synonyms))
 	for _, syn := range synonyms {
-		should = append(should, esMatch(field+".text", syn))
+		clean := strings.TrimSpace(syn)
+		if clean == "" {
+			continue
+		}
+		lower := strings.ToLower(clean)
+		if _, exists := seen[lower]; exists {
+			continue
+		}
+		seen[lower] = struct{}{}
+		should = append(should, esTermCI(field, clean))
 	}
-	*filter = append(*filter, esShouldMin(should, 1))
+	if len(should) == 1 {
+		*filter = append(*filter, should[0])
+		return
+	}
+	if len(should) > 0 {
+		*filter = append(*filter, esShouldMin(should, 1))
+	}
 }
 
 func appendFloatRangeFilter(filter *[]esClause, field, minRaw, maxRaw string) {
