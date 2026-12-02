@@ -5,56 +5,31 @@ import (
 	"parts-service/internal/domain"
 )
 
-// BuildElasticsearchQuery строит запрос для Elasticsearch
-func BuildElasticsearchQuery(params domain.InventoryQueryParams) map[string]interface{} {
-	must := make([]map[string]interface{}, 0, 8)
-	filter := make([]map[string]interface{}, 0, 8)
-	should := make([]map[string]interface{}, 0, 8)
+// BuildElasticsearchQuery строит запрос для Elasticsearch.
+func BuildElasticsearchQuery(params domain.InventoryQueryParams) esClause {
+	must := make([]esClause, 0, 8)
+	should := make([]esClause, 0, 8)
+	filter := make([]esClause, 0, 16)
 
-	// Фильтр для отображения валидных запчастей (quantity >= 0)
-	filter = append(filter, map[string]interface{}{
-		"range": map[string]interface{}{
-			"quantity": map[string]interface{}{
-				"gte": constants.PartQuantityDefective,
-			},
-		},
-	})
+	// Показываем только валидные и дефектные детали (quantity >= 0), исключая помеченные на удаление.
+	filter = append(filter, esRange("quantity", esClause{"gte": constants.PartQuantityDefective}))
+	filter = append(filter, buildQueryFilters(params)...)
 
 	if params.Search != "" {
 		fragments := SplitMultiSearchQuery(params.Search)
-		if len(fragments) > 1 {
-			if q := buildMultiSearchQuery(fragments); q != nil {
-				must = append(must, q)
-			}
-		} else if len(fragments) == 1 {
-			searchMust, searchShould := buildSingleSearchQuery(fragments[0])
+		switch len(fragments) {
+		case 0:
+		case 1:
+			searchMust, searchShould := buildFragmentClauses(fragments[0])
 			must = append(must, searchMust...)
 			should = append(should, searchShould...)
+		default:
+			if multi := buildMultiSearchQuery(fragments); multi != nil {
+				must = append(must, multi)
+			}
 		}
 	}
 
-	filter = append(filter, buildQueryFilters(params)...)
-
-	boolQuery := map[string]interface{}{
-		"must_not": []map[string]interface{}{
-			{
-				"exists": map[string]interface{}{
-					"field": "to_delete_at",
-				},
-			},
-		},
-	}
-	if len(must) > 0 {
-		boolQuery["must"] = must
-	}
-	if len(filter) > 0 {
-		boolQuery["filter"] = filter
-	}
-	if len(should) > 0 {
-		boolQuery["should"] = should
-	}
-
-	return map[string]interface{}{
-		"bool": boolQuery,
-	}
+	mustNot := []esClause{esExists("to_delete_at")}
+	return esBool(must, filter, should, mustNot, 0)
 }

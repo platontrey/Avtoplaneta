@@ -1,20 +1,16 @@
 package search
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 )
 
-var multiSearchSplitRegex = regexp.MustCompile(`(?i)(?:\s+(?:или|or)\s+|[\,\n\r;|]+)`)
+// multiSearchSplitRegex делит мультизапрос по разделителям:
+// "бампер, фара; капот | крыло", "фара левая или фара правая", "bumper OR headlight".
+var multiSearchSplitRegex = regexp.MustCompile(`(?i)(?:\s+(?:или|or)\s+|[,\n\r;|]+)`)
 
-var wildcardEscaper = strings.NewReplacer(
-	`\`, `\\`,
-	`*`, `\*`,
-	`?`, `\?`,
-)
-
-// SplitMultiSearchQuery разбивает строку поиска на отдельные поисковые подзапросы,
-// если используются разделители (запятая, точка с запятой, перенос строки, |, ключевые слова "или" / "or").
+// SplitMultiSearchQuery разбивает строку поиска на отдельные фрагменты при мультипоиске.
 func SplitMultiSearchQuery(raw string) []string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -22,473 +18,272 @@ func SplitMultiSearchQuery(raw string) []string {
 	}
 
 	parts := multiSearchSplitRegex.Split(trimmed, -1)
-	var result []string
+	result := make([]string, 0, len(parts))
 	for _, p := range parts {
-		clean := strings.TrimSpace(p)
-		if clean != "" {
+		if clean := strings.TrimSpace(p); clean != "" {
 			result = append(result, clean)
 		}
 	}
 	return result
 }
 
-var defaultSearchableFields = []string{
-	"name^10", "name.ngram^5",
-	"brand^4", "brand.text^4", "brand.ngram^3",
-	"model^4", "model.text^4", "model.ngram^3",
-	"body_brand^3", "body_brand.text^3", "body_brand.ngram^2",
-	"engine_brand^3", "engine_brand.text^3", "engine_brand.ngram^2",
-	"number^4", "number.normalized^5", "number.text^4",
-	"oem_code^4", "oem_code.normalized^6", "oem_code.text^4",
-	"manufacturer_code^3", "manufacturer_code.normalized^5", "manufacturer_code.text^3",
-	"supplier_code^2", "supplier_code.text^2",
-	"vin^3", "vin.text^3",
-	"category^3", "category.text^3", "category.ngram^2",
-	"car_release_date^3", "car_release_date.text^3", "car_release_date.ngram^2",
-	"car_release_period^3", "car_release_period.text^3", "car_release_period.ngram^2",
-	"front_rear^3", "front_rear.text^3", "front_rear.ngram^2",
-	"left_right^3", "left_right.text^3", "left_right.ngram^2",
-	"top_bottom^3", "top_bottom.text^3", "top_bottom.ngram^2",
-	"color^3", "color.text^3", "color.ngram^2",
-	"condition^2", "condition.text^2", "condition.ngram^1",
-	"transmission^3", "transmission.text^3", "transmission.ngram^2",
-	"transmission_model^3", "transmission_model.text^3", "transmission_model.ngram^2",
-	"drive^3", "drive.text^3", "drive.ngram^2",
-	"manufacturer^2", "manufacturer.text^2", "manufacturer.ngram^1",
-	"defect^2", "defect.text^2",
-	"season^3", "season.text^3", "season.ngram^2",
-	"diameter^2", "diameter.text^2",
-	"width^2", "width.text^2",
-	"profile^2", "profile.text^2",
-	"drilling^2", "drilling.text^2",
-	"offset^2", "offset.text^2",
-	"center_hole_diameter^2", "center_hole_diameter.text^2",
-	"tire_model^3", "tire_model.text^3", "tire_model.ngram^2",
-	"tire_quantity^1", "tire_quantity.text^1",
-	"wear_percentage^1", "wear_percentage.text^1",
-	"location^1", "location.text^1",
-	"address^1", "address.text^1",
-	"salesman^1", "salesman.text^1",
-	"description^1",
-}
-
-// nonNgramPrefixFields покрывает базовые и .text-поля без edge_ngram (исключает взрыв >1024 клауз
-// и корректно работает даже при стандартном маппинге без .text/.ngram подполей).
-var nonNgramPrefixFields = []string{
-	"name^10",
-	"brand^8", "brand.text^8",
-	"model^8", "model.text^8",
-	"body_brand^5", "body_brand.text^5",
-	"engine_brand^5", "engine_brand.text^5",
-	"category^4", "category.text^4",
-	"car_release_date^3", "car_release_date.text^3",
-	"car_release_period^3", "car_release_period.text^3",
-	"tire_model^4", "tire_model.text^4",
-	"manufacturer^3", "manufacturer.text^3",
-	"transmission_model^3", "transmission_model.text^3",
-	"transmission^3", "transmission.text^3",
-	"drive^3", "drive.text^3",
-	"condition^2", "condition.text^2",
-	"color^3", "color.text^3",
-	"front_rear^3", "front_rear.text^3",
-	"left_right^3", "left_right.text^3",
-	"top_bottom^3", "top_bottom.text^3",
-	"season^3", "season.text^3",
-	"defect^1",
-	"description^1",
-	"location^1", "location.text^1",
-	"address^1", "address.text^1",
-	"salesman^1", "salesman.text^1",
-}
-
-type fieldBoost struct {
+type weightedField struct {
 	field string
 	boost float64
 }
 
-// prefixBoostFields задаёт приоритет префиксному совпадению от 2 символов (Fo -> Ford/Focus, mer -> Mercedes),
-// чтобы префикс марки/модели/названия всегда обгонял случайную подстроку в середине другого слова (Primera).
-var prefixBoostFields = []fieldBoost{
-	{field: "name", boost: 18.0},
-	{field: "brand", boost: 16.0},
-	{field: "brand.text", boost: 16.0},
-	{field: "model", boost: 15.0},
-	{field: "model.text", boost: 15.0},
-	{field: "body_brand", boost: 8.0},
-	{field: "body_brand.text", boost: 8.0},
-	{field: "engine_brand", boost: 8.0},
-	{field: "engine_brand.text", boost: 8.0},
-	{field: "category", boost: 6.0},
-	{field: "category.text", boost: 6.0},
+type fieldSpec struct {
+	name          string
+	baseBoost     int
+	textBoost     int
+	ngramBoost    int
+	normBoost     int
+	prefixBoost   int
+	wildcardBoost float64
 }
 
-// textSubstringWildcardFields — базовые не-.ngram поля с дифференцированными весами для подстрочного поиска *term*,
-// чтобы совпадение в названии/марке/модели всегда ранжировалось выше описания и дефектов.
-var textSubstringWildcardFields = []fieldBoost{
-	{field: "name", boost: 4.0},
-	{field: "brand", boost: 2.5},
-	{field: "model", boost: 2.5},
-	{field: "body_brand", boost: 1.5},
-	{field: "engine_brand", boost: 1.5},
-	{field: "category", boost: 1.5},
-	{field: "transmission_model", boost: 1.5},
-	{field: "tire_model", boost: 1.5},
-	{field: "supplier_code", boost: 1.5},
-	{field: "vin", boost: 1.5},
-	{field: "car_release_date", boost: 1.0},
-	{field: "car_release_period", boost: 1.0},
-	{field: "manufacturer", boost: 1.0},
-	{field: "defect", boost: 0.6},
-	{field: "description", boost: 0.4},
+func (f fieldSpec) weighted(name string, boost int) string {
+	return fmt.Sprintf("%s^%d", name, boost)
 }
 
-var qwertyWildcardFields = []string{
-	"name",
-	"brand",
-	"model",
-	"body_brand",
-	"engine_brand",
-	"category",
+var searchFieldSpecs = []fieldSpec{
+	{name: "name", baseBoost: 10, ngramBoost: 5, prefixBoost: 10, wildcardBoost: 18.0},
+	{name: "brand", baseBoost: 4, textBoost: 4, ngramBoost: 3, prefixBoost: 8, wildcardBoost: 6.0},
+	{name: "model", baseBoost: 4, textBoost: 4, ngramBoost: 3, prefixBoost: 8, wildcardBoost: 6.0},
+	{name: "body_brand", baseBoost: 3, textBoost: 3, ngramBoost: 2, prefixBoost: 5, wildcardBoost: 3.0},
+	{name: "engine_brand", baseBoost: 3, textBoost: 3, ngramBoost: 2, prefixBoost: 5, wildcardBoost: 3.0},
+	{name: "oem_code", baseBoost: 4, textBoost: 4, normBoost: 6},
+	{name: "manufacturer_code", baseBoost: 3, textBoost: 3, normBoost: 5},
+	{name: "number", baseBoost: 4, textBoost: 1, normBoost: 5},
+	{name: "supplier_code", baseBoost: 2, textBoost: 2, wildcardBoost: 1.5},
+	{name: "vin", baseBoost: 3, textBoost: 3, wildcardBoost: 1.5},
+	{name: "category", baseBoost: 3, textBoost: 3, ngramBoost: 2, prefixBoost: 4, wildcardBoost: 2.0},
+	{name: "car_release_date", baseBoost: 3, textBoost: 3, ngramBoost: 2, prefixBoost: 3, wildcardBoost: 1.0},
+	{name: "car_release_period", baseBoost: 3, textBoost: 3, ngramBoost: 2, prefixBoost: 3, wildcardBoost: 1.0},
+	{name: "front_rear", baseBoost: 3, textBoost: 3, ngramBoost: 2, prefixBoost: 3},
+	{name: "left_right", baseBoost: 3, textBoost: 3, ngramBoost: 2, prefixBoost: 3},
+	{name: "top_bottom", baseBoost: 3, textBoost: 3, ngramBoost: 2, prefixBoost: 3},
+	{name: "color", baseBoost: 3, textBoost: 3, ngramBoost: 2, prefixBoost: 3},
+	{name: "condition", baseBoost: 2, textBoost: 2, ngramBoost: 1, prefixBoost: 2},
+	{name: "transmission", baseBoost: 3, textBoost: 3, ngramBoost: 2, prefixBoost: 3},
+	{name: "transmission_model", baseBoost: 3, textBoost: 3, ngramBoost: 2, prefixBoost: 3, wildcardBoost: 2.0},
+	{name: "drive", baseBoost: 3, textBoost: 3, ngramBoost: 2, prefixBoost: 3},
+	{name: "manufacturer", baseBoost: 2, textBoost: 2, ngramBoost: 1, prefixBoost: 3, wildcardBoost: 1.0},
+	{name: "defect", baseBoost: 2, textBoost: 2, prefixBoost: 1, wildcardBoost: 0.4},
+	{name: "season", baseBoost: 3, textBoost: 3, ngramBoost: 2, prefixBoost: 3},
+	{name: "diameter", baseBoost: 2, textBoost: 2},
+	{name: "width", baseBoost: 2, textBoost: 2},
+	{name: "profile", baseBoost: 2, textBoost: 2},
+	{name: "drilling", baseBoost: 2, textBoost: 2},
+	{name: "offset", baseBoost: 2, textBoost: 2},
+	{name: "center_hole_diameter", baseBoost: 2, textBoost: 2},
+	{name: "tire_model", baseBoost: 3, textBoost: 3, ngramBoost: 2, prefixBoost: 4, wildcardBoost: 2.0},
+	{name: "tire_quantity", baseBoost: 1, textBoost: 1},
+	{name: "wear_percentage", baseBoost: 1, textBoost: 1},
+	{name: "location", baseBoost: 1, textBoost: 1, prefixBoost: 1},
+	{name: "address", baseBoost: 1, textBoost: 1, prefixBoost: 1},
+	{name: "salesman", baseBoost: 1, textBoost: 1, prefixBoost: 1},
+	{name: "description", baseBoost: 1, prefixBoost: 1, wildcardBoost: 0.2},
 }
 
-var codeWildcardFields = []string{"oem_code.normalized", "manufacturer_code.normalized", "number.normalized"}
+var (
+	defaultSearchableFields     []string
+	nonNgramPrefixFields        []string
+	textSubstringWildcardFields []weightedField
+)
+
+func init() {
+	for _, spec := range searchFieldSpecs {
+		if spec.baseBoost > 0 {
+			defaultSearchableFields = append(defaultSearchableFields, spec.weighted(spec.name, spec.baseBoost))
+		}
+		if spec.normBoost > 0 {
+			defaultSearchableFields = append(defaultSearchableFields, spec.weighted(spec.name+".normalized", spec.normBoost))
+		}
+		if spec.textBoost > 0 {
+			defaultSearchableFields = append(defaultSearchableFields, spec.weighted(spec.name+".text", spec.textBoost))
+		}
+		if spec.ngramBoost > 0 {
+			defaultSearchableFields = append(defaultSearchableFields, spec.weighted(spec.name+".ngram", spec.ngramBoost))
+		}
+		if spec.prefixBoost > 0 {
+			nonNgramPrefixFields = append(nonNgramPrefixFields, spec.weighted(spec.name, spec.prefixBoost))
+			if spec.textBoost > 0 {
+				nonNgramPrefixFields = append(nonNgramPrefixFields, spec.weighted(spec.name+".text", spec.prefixBoost))
+			}
+		}
+		if spec.wildcardBoost > 0 {
+			textSubstringWildcardFields = append(textSubstringWildcardFields, weightedField{
+				field: spec.name,
+				boost: spec.wildcardBoost,
+			})
+		}
+	}
+}
+
+// prefixBoostFields задаёт приоритет префиксу от 2 символов (Fo -> Ford/Focus, cam -> Camry выше Primera Camino).
+var prefixBoostFields = []weightedField{
+	{field: "name", boost: 18},
+	{field: "brand", boost: 20},
+	{field: "brand.text", boost: 14},
+	{field: "model", boost: 20},
+	{field: "model.text", boost: 10},
+	{field: "body_brand", boost: 8},
+	{field: "body_brand.text", boost: 6},
+	{field: "engine_brand", boost: 8},
+	{field: "engine_brand.text", boost: 6},
+	{field: "category", boost: 6},
+	{field: "category.text", boost: 5},
+}
+
+var (
+	qwertyWildcardFields = []string{"name", "brand", "model", "body_brand", "engine_brand", "category"}
+	codeWildcardFields   = []string{"oem_code.normalized", "manufacturer_code.normalized", "number.normalized"}
+	fuzzySearchFields    = []string{
+		"name^2", "brand^1", "brand.text^1", "model^1", "model.text^1",
+		"car_release_date.text^1", "car_release_period.text^1",
+		"front_rear.text^1", "color.text^1", "transmission.text^1",
+	}
+)
 
 func escapeWildcardTerm(s string) string {
-	return wildcardEscaper.Replace(s)
+	if !strings.ContainsAny(s, `\*?`) {
+		return s
+	}
+	var sb strings.Builder
+	sb.Grow(len(s) + 4)
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\', '*', '?':
+			sb.WriteByte('\\')
+		}
+		sb.WriteByte(s[i])
+	}
+	return sb.String()
 }
 
-func buildTermQueries(term string, searchableFields []string) []map[string]interface{} {
+func buildTermQueries(term string, searchableFields []string) []esClause {
 	termRunes := len([]rune(term))
-	termQueries := make([]map[string]interface{}, 0, 36)
+	clauses := make([]esClause, 0, 36)
 
-	// 1. Точное / edge_ngram (.ngram, part_number_analyzer) / стеммированное совпадение по всем полям
-	termQueries = append(termQueries, map[string]interface{}{
-		"multi_match": map[string]interface{}{
-			"query":  term,
-			"fields": searchableFields,
-			"type":   "best_fields",
-		},
-	})
+	clauses = append(clauses,
+		esMultiMatch(term, searchableFields, "best_fields", 0),
+		esMultiMatch(term, nonNgramPrefixFields, "bool_prefix", 0),
+	)
 
-	// 2. Префиксный поиск по базовым и .text-полям (без дублирования .ngram полей)
-	termQueries = append(termQueries, map[string]interface{}{
-		"multi_match": map[string]interface{}{
-			"query":  term,
-			"fields": nonNgramPrefixFields,
-			"type":   "bool_prefix",
-		},
-	})
-
-	// 3. Явный префиксный буст от 2 символов (constant_score) по ключевым полям (Fo -> Ford/Focus, mer -> Mercedes)
 	if termRunes >= 2 {
 		lowerTerm := strings.ToLower(term)
 		for _, fb := range prefixBoostFields {
-			termQueries = append(termQueries, map[string]interface{}{
-				"prefix": map[string]interface{}{
-					fb.field: map[string]interface{}{
-						"value":            lowerTerm,
-						"case_insensitive": true,
-						"boost":            fb.boost,
-					},
-				},
-			})
+			clauses = append(clauses, esPrefixCI(fb.field, lowerTerm, fb.boost))
 		}
 	}
 
-	// 4. Подстрочный поиск (*term*) от 3 символов с дифференцированными весами полей (без top_terms_50)
 	if termRunes >= 3 {
-		escaped := escapeWildcardTerm(term)
+		pattern := "*" + escapeWildcardTerm(term) + "*"
 		for _, fb := range textSubstringWildcardFields {
-			termQueries = append(termQueries, map[string]interface{}{
-				"wildcard": map[string]interface{}{
-					fb.field: map[string]interface{}{
-						"value":            "*" + escaped + "*",
-						"case_insensitive": true,
-						"boost":            fb.boost,
-					},
-				},
-			})
+			clauses = append(clauses, esWildcardCI(fb.field, pattern, fb.boost))
 		}
 	}
 
-	// 5. Позиционные синонимы (F/R/L и перед/зад/право/лево/верх/низ)
-	if posQueries := GetPositionTermQueries(term); len(posQueries) > 0 {
-		termQueries = append(termQueries, posQueries...)
-	}
+	clauses = append(clauses, GetPositionTermQueries(term)...)
+	clauses = appendQwertyTermClauses(clauses, term, termRunes, searchableFields)
+	clauses = appendPartCodeTermClauses(clauses, term)
 
-	// 6. Резервный вариант для неверной QWERTY-раскладки (afhf -> фара, gjlm -> подь) —
-	// только от 3 символов и с низким бустом 0.25, чтобы никогда не вытеснять реальный латинский ввод (Fo -> Ford).
-	termLower := strings.ToLower(term)
-	if termRunes >= 3 {
-		tQwerty := ConvertQwertyToRussian(termLower)
-		if tQwerty != termLower {
-			termQueries = append(termQueries, map[string]interface{}{
-				"multi_match": map[string]interface{}{
-					"query":  tQwerty,
-					"fields": searchableFields,
-					"type":   "best_fields",
-					"boost":  0.25,
-				},
-			})
-			escapedQwerty := escapeWildcardTerm(tQwerty)
-			for _, field := range qwertyWildcardFields {
-				termQueries = append(termQueries, map[string]interface{}{
-					"wildcard": map[string]interface{}{
-						field: map[string]interface{}{
-							"value":            "*" + escapedQwerty + "*",
-							"case_insensitive": true,
-							"boost":            0.25,
-						},
-					},
-				})
-			}
-			if posQueries := GetPositionTermQueries(tQwerty); len(posQueries) > 0 {
-				termQueries = append(termQueries, posQueries...)
-			}
-		}
-	}
-
-	cleanTerm := CleanPartNumber(term)
-	if cleanTerm != "" && len(cleanTerm) >= 3 {
-		termQueries = append(termQueries,
-			map[string]interface{}{
-				"term": map[string]interface{}{
-					"oem_code.normalized": map[string]interface{}{
-						"value": cleanTerm,
-						"boost": 25.0,
-					},
-				},
-			},
-			map[string]interface{}{
-				"term": map[string]interface{}{
-					"manufacturer_code.normalized": map[string]interface{}{
-						"value": cleanTerm,
-						"boost": 20.0,
-					},
-				},
-			},
-			map[string]interface{}{
-				"term": map[string]interface{}{
-					"number.normalized": map[string]interface{}{
-						"value": cleanTerm,
-						"boost": 20.0,
-					},
-				},
-			},
-		)
-		// Подстрочный поиск фрагментов артикулов от 3 символов с дефолтным constant_score rewrite
-		for _, field := range codeWildcardFields {
-			termQueries = append(termQueries, map[string]interface{}{
-				"wildcard": map[string]interface{}{
-					field: map[string]interface{}{
-						"value":            "*" + cleanTerm + "*",
-						"case_insensitive": true,
-						"boost":            2.0,
-					},
-				},
-			})
-		}
-	}
-
-	return termQueries
+	return clauses
 }
 
-func buildSearchRelevanceBoosts(searchStr string, searchableFields []string) []map[string]interface{} {
-	should := []map[string]interface{}{
-		// Точное совпадение в названии (Максимальный приоритет 100.0)
-		{
-			"match": map[string]interface{}{
-				"name": map[string]interface{}{
-					"query": searchStr,
-					"boost": 100.0,
-				},
-			},
-		},
-		// Фразовое совпадение с префиксом в названии
-		{
-			"match_phrase_prefix": map[string]interface{}{
-				"name": map[string]interface{}{
-					"query": searchStr,
-					"boost": 50.0,
-				},
-			},
-		},
-		// Точное/префиксное совпадение марки и модели
-		{
-			"match_phrase_prefix": map[string]interface{}{
-				"brand.text": map[string]interface{}{
-					"query": searchStr,
-					"boost": 45.0,
-				},
-			},
-		},
-		{
-			"match_phrase_prefix": map[string]interface{}{
-				"model.text": map[string]interface{}{
-					"query": searchStr,
-					"boost": 45.0,
-				},
-			},
-		},
-		// Префиксный буст по всей строке по базовым и .text полям (без .ngram explosion)
-		{
-			"multi_match": map[string]interface{}{
-				"query":  searchStr,
-				"fields": nonNgramPrefixFields,
-				"type":   "bool_prefix",
-				"boost":  40.0,
-			},
-		},
-		// Совпадение всей поисковой фразы целиком по всем полям
-		{
-			"multi_match": map[string]interface{}{
-				"query":  searchStr,
-				"fields": searchableFields,
-				"type":   "best_fields",
-				"boost":  15.0,
-			},
-		},
+func appendQwertyTermClauses(clauses []esClause, term string, termRunes int, searchableFields []string) []esClause {
+	if termRunes < 3 {
+		return clauses
+	}
+	lowerTerm := strings.ToLower(term)
+	qwerty := ConvertQwertyToRussian(lowerTerm)
+	if qwerty == lowerTerm {
+		return clauses
 	}
 
-	cleanSearch := CleanPartNumber(searchStr)
-	if cleanSearch != "" && len(cleanSearch) >= 3 {
+	clauses = append(clauses, esMultiMatch(qwerty, searchableFields, "best_fields", 0.25))
+	pattern := "*" + escapeWildcardTerm(qwerty) + "*"
+	for _, field := range qwertyWildcardFields {
+		clauses = append(clauses, esWildcardCI(field, pattern, 0.25))
+	}
+	return append(clauses, GetPositionTermQueries(qwerty)...)
+}
+
+func appendPartCodeTermClauses(clauses []esClause, term string) []esClause {
+	clean := CleanPartNumber(term)
+	if len(clean) < 3 {
+		return clauses
+	}
+	clauses = append(clauses,
+		esTerm("oem_code.normalized", clean, 25),
+		esTerm("manufacturer_code.normalized", clean, 20),
+		esTerm("number.normalized", clean, 20),
+	)
+	pattern := "*" + clean + "*"
+	for _, field := range codeWildcardFields {
+		clauses = append(clauses, esWildcardCI(field, pattern, 2.0))
+	}
+	return clauses
+}
+
+func buildSearchRelevanceBoosts(searchStr string, searchableFields []string) []esClause {
+	should := []esClause{
+		esMatch("name", searchStr, 100),
+		esMatchPhrasePrefix("name", searchStr, 50),
+		esMatchPhrasePrefix("brand.text", searchStr, 45),
+		esMatchPhrasePrefix("model.text", searchStr, 45),
+		esMultiMatch(searchStr, nonNgramPrefixFields, "bool_prefix", 40),
+		esMultiMatch(searchStr, searchableFields, "best_fields", 15),
+	}
+
+	if clean := CleanPartNumber(searchStr); len(clean) >= 3 {
 		should = append(should,
-			map[string]interface{}{
-				"term": map[string]interface{}{
-					"oem_code.normalized": map[string]interface{}{
-						"value": cleanSearch,
-						"boost": 150.0,
-					},
-				},
-			},
-			map[string]interface{}{
-				"term": map[string]interface{}{
-					"manufacturer_code.normalized": map[string]interface{}{
-						"value": cleanSearch,
-						"boost": 140.0,
-					},
-				},
-			},
-			map[string]interface{}{
-				"term": map[string]interface{}{
-					"number.normalized": map[string]interface{}{
-						"value": cleanSearch,
-						"boost": 130.0,
-					},
-				},
-			},
+			esTerm("oem_code.normalized", clean, 150),
+			esTerm("manufacturer_code.normalized", clean, 140),
+			esTerm("number.normalized", clean, 130),
 		)
 	}
 
-	// Мягкий буст только для неверной QWERTY-раскладки от 3 символов (без агрессивного перебивания оригинала)
 	trimmedLower := strings.ToLower(strings.TrimSpace(searchStr))
 	if len([]rune(trimmedLower)) >= 3 {
-		qwertySearch := ConvertQwertyToRussian(trimmedLower)
-		if qwertySearch != trimmedLower {
+		if qwerty := ConvertQwertyToRussian(trimmedLower); qwerty != trimmedLower {
 			should = append(should,
-				map[string]interface{}{
-					"match": map[string]interface{}{
-						"name": map[string]interface{}{
-							"query": qwertySearch,
-							"boost": 2.0,
-						},
-					},
-				},
-				map[string]interface{}{
-					"multi_match": map[string]interface{}{
-						"query":  qwertySearch,
-						"fields": searchableFields,
-						"type":   "best_fields",
-						"boost":  0.5,
-					},
-				},
+				esMatch("name", qwerty, 2.0),
+				esMultiMatch(qwerty, searchableFields, "best_fields", 0.5),
 			)
 		}
 	}
 
-	// Нечёткий поиск для компенсации опечаток
-	should = append(should, map[string]interface{}{
-		"multi_match": map[string]interface{}{
-			"query":                searchStr,
-			"fields":               []string{"name^2", "brand^1", "brand.text^1", "model^1", "model.text^1", "car_release_date.text^1", "car_release_period.text^1", "front_rear.text^1", "color.text^1", "transmission.text^1"},
-			"type":                 "best_fields",
-			"fuzziness":            "AUTO:4,7",
-			"prefix_length":        2,
-			"minimum_should_match": "75%",
-			"boost":                0.1,
-		},
-	})
-
-	return should
+	return append(should, esFuzzyMultiMatch(searchStr, fuzzySearchFields, 0.1))
 }
 
-// buildSingleFragmentQuery строит bool запрос для отдельного фрагмента мультипоиска
-func buildSingleFragmentQuery(frag string, searchableFields []string) map[string]interface{} {
+func buildFragmentClauses(frag string) ([]esClause, []esClause) {
 	terms := strings.Fields(frag)
 	if len(terms) == 0 {
-		return nil
+		return nil, nil
 	}
 
-	fragMust := make([]map[string]interface{}, 0, len(terms))
+	must := make([]esClause, 0, len(terms))
 	for _, term := range terms {
-		if strings.TrimSpace(term) == "" {
-			continue
-		}
-		termQueries := buildTermQueries(term, searchableFields)
-		fragMust = append(fragMust, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should":               termQueries,
-				"minimum_should_match": 1,
-			},
-		})
+		termQueries := buildTermQueries(term, defaultSearchableFields)
+		must = append(must, esShouldMin(termQueries, 1))
 	}
-
-	fragShould := buildSearchRelevanceBoosts(frag, searchableFields)
-
-	fragBool := map[string]interface{}{
-		"must": fragMust,
-	}
-	if len(fragShould) > 0 {
-		fragBool["should"] = fragShould
-	}
-
-	return map[string]interface{}{
-		"bool": fragBool,
-	}
+	should := buildSearchRelevanceBoosts(frag, defaultSearchableFields)
+	return must, should
 }
 
-func buildMultiSearchQuery(fragments []string) map[string]interface{} {
-	multiShould := make([]map[string]interface{}, 0, len(fragments))
+func buildMultiSearchQuery(fragments []string) esClause {
+	multiShould := make([]esClause, 0, len(fragments))
 	for _, frag := range fragments {
-		if fragQuery := buildSingleFragmentQuery(frag, defaultSearchableFields); fragQuery != nil {
-			multiShould = append(multiShould, fragQuery)
+		must, should := buildFragmentClauses(frag)
+		if len(must) == 0 {
+			continue
 		}
+		multiShould = append(multiShould, esBool(must, nil, should, nil, 0))
 	}
 	if len(multiShould) == 0 {
 		return nil
 	}
-	return map[string]interface{}{
-		"bool": map[string]interface{}{
-			"should":               multiShould,
-			"minimum_should_match": 1,
-		},
-	}
-}
-
-func buildSingleSearchQuery(frag string) ([]map[string]interface{}, []map[string]interface{}) {
-	var must []map[string]interface{}
-	for _, term := range strings.Fields(frag) {
-		if strings.TrimSpace(term) == "" {
-			continue
-		}
-		termQueries := buildTermQueries(term, defaultSearchableFields)
-		must = append(must, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should":               termQueries,
-				"minimum_should_match": 1,
-			},
-		})
-	}
-	should := buildSearchRelevanceBoosts(frag, defaultSearchableFields)
-	return must, should
+	return esShouldMin(multiShould, 1)
 }

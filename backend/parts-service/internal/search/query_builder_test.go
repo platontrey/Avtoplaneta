@@ -276,19 +276,19 @@ func TestBuildTermQueries_NoTranslitHijackingAndPrioritizedPrefixes(t *testing.T
 
 	assert.NotContains(t, foStr, `"фо"`, "latin prefix Fo must not be transliterated to Cyrillic фо")
 	assert.NotContains(t, foStr, `"ащ"`, "short 2-char latin input must not trigger QWERTY fallback")
-	assert.Contains(t, foStr, `"prefix":{"brand":{"boost":16,"case_insensitive":true,"value":"fo"}}`)
-	assert.Contains(t, foStr, `"prefix":{"model":{"boost":15,"case_insensitive":true,"value":"fo"}}`)
+	assert.Contains(t, foStr, `"prefix":{"brand":{"boost":20,"case_insensitive":true,"value":"fo"}}`)
+	assert.Contains(t, foStr, `"prefix":{"model":{"boost":20,"case_insensitive":true,"value":"fo"}}`)
 
 	// Запрос "mer" (3 символа) даёт префиксный буст 16 для Mercedes выше подстроки *mer* (2.5) в Primera,
-	// а вес name (4) в подстрочном wildcard выше description (0.4).
+	// а вес name (18) в подстрочном wildcard значительно выше description (0.2).
 	qMer := buildTermQueries("mer", defaultSearchableFields)
 	merJSON, err := json.Marshal(qMer)
 	require.NoError(t, err)
 	merStr := string(merJSON)
 
-	assert.Contains(t, merStr, `"prefix":{"brand":{"boost":16,"case_insensitive":true,"value":"mer"}}`)
-	assert.Contains(t, merStr, `"wildcard":{"name":{"boost":4,"case_insensitive":true,"value":"*mer*"}}`)
-	assert.Contains(t, merStr, `"wildcard":{"description":{"boost":0.4,"case_insensitive":true,"value":"*mer*"}}`)
+	assert.Contains(t, merStr, `"prefix":{"brand":{"boost":20,"case_insensitive":true,"value":"mer"}}`)
+	assert.Contains(t, merStr, `"wildcard":{"name":{"boost":18,"case_insensitive":true,"value":"*mer*"}}`)
+	assert.Contains(t, merStr, `"wildcard":{"description":{"boost":0.2,"case_insensitive":true,"value":"*mer*"}}`)
 	assert.NotContains(t, merStr, `"мер"`, "latin input must not be transliterated to Cyrillic")
 
 	// 3-символьный фрагмент (например, кузов W202 -> "202" или артикул "336") ищет подстроку без top_terms_50.
@@ -298,8 +298,8 @@ func TestBuildTermQueries_NoTranslitHijackingAndPrioritizedPrefixes(t *testing.T
 	jsonStr := string(rawJSON)
 
 	assert.NotContains(t, jsonStr, "top_terms_50", "wildcard must not truncate matches at 50 terms")
-	assert.Contains(t, jsonStr, `"body_brand":{"boost":1.5,"case_insensitive":true,"value":"*202*"}`)
-	assert.Contains(t, jsonStr, `"name":{"boost":4,"case_insensitive":true,"value":"*202*"}`)
+	assert.Contains(t, jsonStr, `"body_brand":{"boost":3,"case_insensitive":true,"value":"*202*"}`)
+	assert.Contains(t, jsonStr, `"name":{"boost":18,"case_insensitive":true,"value":"*202*"}`)
 	assert.Contains(t, jsonStr, `"oem_code.normalized":{"boost":2,"case_insensitive":true,"value":"*202*"}`)
 
 	// Неверная раскладка QWERTY ("gjlm" -> "подь") поддерживается от 3 символов с низким бустом 0.25

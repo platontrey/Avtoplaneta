@@ -7,590 +7,200 @@ import (
 	"parts-service/internal/domain"
 )
 
-func caseInsensitiveTerm(field, value string) map[string]interface{} {
-	return map[string]interface{}{
-		"term": map[string]interface{}{
-			field: map[string]interface{}{
-				"value":            value,
-				"case_insensitive": true,
-			},
-		},
-	}
+type fieldValue struct {
+	field string
+	value string
 }
 
-func caseInsensitiveWildcard(field, value string) map[string]interface{} {
-	return map[string]interface{}{
-		"wildcard": map[string]interface{}{
-			field: map[string]interface{}{
-				"value":            value,
-				"case_insensitive": true,
-			},
-		},
-	}
-}
+// buildQueryFilters строит структурированные фильтры по параметрам инвентаря.
+func buildQueryFilters(params domain.InventoryQueryParams) []esClause {
+	filter := make([]esClause, 0, 16)
 
-// buildQueryFilters строит структурированные фильтры по параметрам инвентаря
-func buildQueryFilters(params domain.InventoryQueryParams) []map[string]interface{} {
-	filter := make([]map[string]interface{}, 0, 16)
+	appendCategoryFilter(&filter, params.Category)
+	appendPhotoFilter(&filter, params.HasPhoto)
+	appendStatusFilter(&filter, params.Status)
 
-	if params.Category != "" {
-		variants := ExpandCategorySynonyms(params.Category)
-		var catShould []map[string]interface{}
-		for _, v := range variants {
-			catShould = append(catShould,
-				caseInsensitiveTerm("category", v),
-				map[string]interface{}{
-					"match": map[string]interface{}{
-						"category.text": v,
-					},
-				},
-				map[string]interface{}{
-					"match": map[string]interface{}{
-						"category.ngram": v,
-					},
-				},
-				caseInsensitiveWildcard("category", "*"+strings.ToLower(v)+"*"),
-			)
-		}
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should":               catShould,
-				"minimum_should_match": 1,
-			},
-		})
+	for _, item := range []fieldValue{
+		{"brand", params.Brand},
+		{"model", params.Model},
+		{"car_release_date", params.CarReleaseDate},
+		{"car_release_period", params.CarReleasePeriod},
+	} {
+		appendFlexibleTextFilter(&filter, item.field, item.value)
 	}
 
-	if params.HasPhoto != "" && params.HasPhoto != "all" {
-		if params.HasPhoto == "with" {
-			filter = append(filter, map[string]interface{}{
-				"exists": map[string]interface{}{
-					"field": "photos",
-				},
-			})
-		} else if params.HasPhoto == "without" {
-			filter = append(filter, map[string]interface{}{
-				"bool": map[string]interface{}{
-					"must_not": []map[string]interface{}{
-						{
-							"exists": map[string]interface{}{
-								"field": "photos",
-							},
-						},
-					},
-				},
-			})
+	for _, item := range []fieldValue{
+		{"number", params.Number},
+		{"oem_code", params.OEMCode},
+		{"manufacturer_code", params.ManufacturerCode},
+	} {
+		appendPartCodeFilter(&filter, item.field, item.value)
+	}
+
+	for _, item := range []fieldValue{
+		{"location.text", params.Location},
+		{"address.text", params.Address},
+		{"salesman.text", params.Salesman},
+		{"body_brand.text", params.BodyBrand},
+		{"engine_brand.text", params.EngineBrand},
+		{"condition", params.Condition},
+		{"manufacturer.text", params.Manufacturer},
+		{"defect", params.Defect},
+		{"color.text", params.Color},
+	} {
+		if item.value != "" {
+			filter = append(filter, esMatch(item.field, item.value, 0))
 		}
 	}
 
-	if params.Brand != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("brand", params.Brand),
-					{"match": map[string]interface{}{"brand.text": params.Brand}},
-					{"match": map[string]interface{}{"brand.ngram": params.Brand}},
-					caseInsensitiveWildcard("brand", "*"+strings.ToLower(params.Brand)+"*"),
-				},
-				"minimum_should_match": 1,
-			},
-		})
+	for _, item := range []fieldValue{
+		{"vin", params.VIN},
+		{"transmission", params.Transmission},
+		{"drive", params.Drive},
+		{"supplier_code", params.SupplierCode},
+		{"transmission_model", params.TransmissionModel},
+		{"wear_percentage", params.WearPercentage},
+		{"season", params.Season},
+		{"diameter", params.Diameter},
+		{"width", params.Width},
+		{"profile", params.Profile},
+		{"tire_quantity", params.TireQuantity},
+		{"drilling", params.Drilling},
+		{"offset", params.Offset},
+		{"center_hole_diameter", params.CenterHoleDiameter},
+		{"tire_model", params.TireModel},
+	} {
+		appendKeywordOrTextFilter(&filter, item.field, item.value)
 	}
 
-	if params.Model != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("model", params.Model),
-					{"match": map[string]interface{}{"model.text": params.Model}},
-					{"match": map[string]interface{}{"model.ngram": params.Model}},
-					caseInsensitiveWildcard("model", "*"+strings.ToLower(params.Model)+"*"),
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
+	appendFloatRangeFilter(&filter, "price", params.MinPrice, params.MaxPrice)
+	appendIntRangeFilter(&filter, "quantity", params.MinQuantity, params.MaxQuantity)
 
-	if params.Location != "" {
-		filter = append(filter, map[string]interface{}{
-			"match": map[string]interface{}{
-				"location.text": params.Location,
-			},
-		})
-	}
-
-	if params.Address != "" {
-		filter = append(filter, map[string]interface{}{
-			"match": map[string]interface{}{
-				"address.text": params.Address,
-			},
-		})
-	}
-
-	if params.Salesman != "" {
-		filter = append(filter, map[string]interface{}{
-			"match": map[string]interface{}{
-				"salesman.text": params.Salesman,
-			},
-		})
-	}
-
-	if params.Status != "" {
-		normalizedStatus := strings.ToLower(strings.TrimSpace(params.Status))
-		statusBool := normalizedStatus == "true" || normalizedStatus == "active" || normalizedStatus == "1" || normalizedStatus == "yes" || normalizedStatus == "on"
-		filter = append(filter, map[string]interface{}{
-			"term": map[string]interface{}{
-				"status": statusBool,
-			},
-		})
-	}
-
-	if params.Number != "" {
-		clean := CleanPartNumber(params.Number)
-		shouldClauses := []map[string]interface{}{
-			caseInsensitiveTerm("number", params.Number),
-			caseInsensitiveTerm("number.normalized", params.Number),
-		}
-		if clean != "" && clean != params.Number {
-			shouldClauses = append(shouldClauses,
-				caseInsensitiveTerm("number", clean),
-				caseInsensitiveTerm("number.normalized", clean),
-			)
-		}
-		shouldClauses = append(shouldClauses, map[string]interface{}{
-			"match": map[string]interface{}{
-				"number.text": map[string]interface{}{
-					"query":    params.Number,
-					"operator": "AND",
-				},
-			},
-		})
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should":               shouldClauses,
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.OEMCode != "" {
-		clean := CleanPartNumber(params.OEMCode)
-		shouldClauses := []map[string]interface{}{
-			caseInsensitiveTerm("oem_code", params.OEMCode),
-			caseInsensitiveTerm("oem_code.normalized", params.OEMCode),
-		}
-		if clean != "" && clean != params.OEMCode {
-			shouldClauses = append(shouldClauses,
-				caseInsensitiveTerm("oem_code", clean),
-				caseInsensitiveTerm("oem_code.normalized", clean),
-			)
-		}
-		shouldClauses = append(shouldClauses, map[string]interface{}{
-			"match": map[string]interface{}{
-				"oem_code.text": map[string]interface{}{
-					"query":    params.OEMCode,
-					"operator": "AND",
-				},
-			},
-		})
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should":               shouldClauses,
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.VIN != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("vin", params.VIN),
-					{"match": map[string]interface{}{"vin.text": params.VIN}},
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.BodyBrand != "" {
-		filter = append(filter, map[string]interface{}{
-			"match": map[string]interface{}{
-				"body_brand.text": params.BodyBrand,
-			},
-		})
-	}
-
-	if params.EngineBrand != "" {
-		filter = append(filter, map[string]interface{}{
-			"match": map[string]interface{}{
-				"engine_brand.text": params.EngineBrand,
-			},
-		})
-	}
-
-	if params.CarReleaseDate != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("car_release_date", params.CarReleaseDate),
-					{"match": map[string]interface{}{"car_release_date.text": params.CarReleaseDate}},
-					{"match": map[string]interface{}{"car_release_date.ngram": params.CarReleaseDate}},
-					caseInsensitiveWildcard("car_release_date", "*"+params.CarReleaseDate+"*"),
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.CarReleasePeriod != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("car_release_period", params.CarReleasePeriod),
-					{"match": map[string]interface{}{"car_release_period.text": params.CarReleasePeriod}},
-					{"match": map[string]interface{}{"car_release_period.ngram": params.CarReleasePeriod}},
-					caseInsensitiveWildcard("car_release_period", "*"+params.CarReleasePeriod+"*"),
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.Transmission != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("transmission", params.Transmission),
-					{"match": map[string]interface{}{"transmission.text": params.Transmission}},
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.Drive != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("drive", params.Drive),
-					{"match": map[string]interface{}{"drive.text": params.Drive}},
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.Condition != "" {
-		filter = append(filter, map[string]interface{}{
-			"match": map[string]interface{}{
-				"condition": params.Condition,
-			},
-		})
-	}
-
-	if params.Manufacturer != "" {
-		filter = append(filter, map[string]interface{}{
-			"match": map[string]interface{}{
-				"manufacturer.text": params.Manufacturer,
-			},
-		})
-	}
-
-	if params.Defect != "" {
-		filter = append(filter, map[string]interface{}{
-			"match": map[string]interface{}{
-				"defect": params.Defect,
-			},
-		})
-	}
-
-	if params.Color != "" {
-		filter = append(filter, map[string]interface{}{
-			"match": map[string]interface{}{
-				"color.text": params.Color,
-			},
-		})
-	}
-
-	if params.MinPrice != "" || params.MaxPrice != "" {
-		priceRange := map[string]interface{}{}
-		if params.MinPrice != "" {
-			if minP, err := strconv.ParseFloat(params.MinPrice, 64); err == nil {
-				priceRange["gte"] = minP
-			}
-		}
-		if params.MaxPrice != "" {
-			if maxP, err := strconv.ParseFloat(params.MaxPrice, 64); err == nil {
-				priceRange["lte"] = maxP
-			}
-		}
-		if len(priceRange) > 0 {
-			filter = append(filter, map[string]interface{}{
-				"range": map[string]interface{}{
-					"price": priceRange,
-				},
-			})
-		}
-	}
-
-	if params.MinQuantity != "" || params.MaxQuantity != "" {
-		qtyRange := map[string]interface{}{}
-		if params.MinQuantity != "" {
-			if minQ, err := strconv.Atoi(params.MinQuantity); err == nil {
-				qtyRange["gte"] = minQ
-			}
-		}
-		if params.MaxQuantity != "" {
-			if maxQ, err := strconv.Atoi(params.MaxQuantity); err == nil {
-				qtyRange["lte"] = maxQ
-			}
-		}
-		if len(qtyRange) > 0 {
-			filter = append(filter, map[string]interface{}{
-				"range": map[string]interface{}{
-					"quantity": qtyRange,
-				},
-			})
-		}
-	}
-
-	if params.FrontRear != "" {
-		synonyms := ExpandFrontRearSynonyms(params.FrontRear)
-		synInterfaces := make([]interface{}, len(synonyms))
-		for i, v := range synonyms {
-			synInterfaces[i] = v
-		}
-		shouldClauses := []map[string]interface{}{
-			{"terms": map[string]interface{}{"front_rear": synInterfaces}},
-		}
-		for _, syn := range synonyms {
-			shouldClauses = append(shouldClauses, map[string]interface{}{
-				"match": map[string]interface{}{"front_rear.text": syn},
-			})
-		}
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should":               shouldClauses,
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.LeftRight != "" {
-		synonyms := ExpandLeftRightSynonyms(params.LeftRight)
-		synInterfaces := make([]interface{}, len(synonyms))
-		for i, v := range synonyms {
-			synInterfaces[i] = v
-		}
-		shouldClauses := []map[string]interface{}{
-			{"terms": map[string]interface{}{"left_right": synInterfaces}},
-		}
-		for _, syn := range synonyms {
-			shouldClauses = append(shouldClauses, map[string]interface{}{
-				"match": map[string]interface{}{"left_right.text": syn},
-			})
-		}
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should":               shouldClauses,
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.TopBottom != "" {
-		synonyms := ExpandTopBottomSynonyms(params.TopBottom)
-		synInterfaces := make([]interface{}, len(synonyms))
-		for i, v := range synonyms {
-			synInterfaces[i] = v
-		}
-		shouldClauses := []map[string]interface{}{
-			{"terms": map[string]interface{}{"top_bottom": synInterfaces}},
-		}
-		for _, syn := range synonyms {
-			shouldClauses = append(shouldClauses, map[string]interface{}{
-				"match": map[string]interface{}{"top_bottom.text": syn},
-			})
-		}
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should":               shouldClauses,
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.ManufacturerCode != "" {
-		clean := CleanPartNumber(params.ManufacturerCode)
-		shouldClauses := []map[string]interface{}{
-			caseInsensitiveTerm("manufacturer_code", params.ManufacturerCode),
-			caseInsensitiveTerm("manufacturer_code.normalized", params.ManufacturerCode),
-		}
-		if clean != "" && clean != params.ManufacturerCode {
-			shouldClauses = append(shouldClauses,
-				caseInsensitiveTerm("manufacturer_code", clean),
-				caseInsensitiveTerm("manufacturer_code.normalized", clean),
-			)
-		}
-		shouldClauses = append(shouldClauses, map[string]interface{}{
-			"match": map[string]interface{}{
-				"manufacturer_code.text": map[string]interface{}{
-					"query":    params.ManufacturerCode,
-					"operator": "AND",
-				},
-			},
-		})
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should":               shouldClauses,
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.SupplierCode != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("supplier_code", params.SupplierCode),
-					{"match": map[string]interface{}{"supplier_code.text": params.SupplierCode}},
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.TransmissionModel != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("transmission_model", params.TransmissionModel),
-					{"match": map[string]interface{}{"transmission_model.text": params.TransmissionModel}},
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.WearPercentage != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("wear_percentage", params.WearPercentage),
-					{"match": map[string]interface{}{"wear_percentage.text": params.WearPercentage}},
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.Season != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("season", params.Season),
-					{"match": map[string]interface{}{"season.text": params.Season}},
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.Diameter != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("diameter", params.Diameter),
-					{"match": map[string]interface{}{"diameter.text": params.Diameter}},
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.Width != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("width", params.Width),
-					{"match": map[string]interface{}{"width.text": params.Width}},
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.Profile != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("profile", params.Profile),
-					{"match": map[string]interface{}{"profile.text": params.Profile}},
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.TireQuantity != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("tire_quantity", params.TireQuantity),
-					{"match": map[string]interface{}{"tire_quantity.text": params.TireQuantity}},
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.Drilling != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("drilling", params.Drilling),
-					{"match": map[string]interface{}{"drilling.text": params.Drilling}},
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.Offset != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("offset", params.Offset),
-					{"match": map[string]interface{}{"offset.text": params.Offset}},
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.CenterHoleDiameter != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("center_hole_diameter", params.CenterHoleDiameter),
-					{"match": map[string]interface{}{"center_hole_diameter.text": params.CenterHoleDiameter}},
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
-
-	if params.TireModel != "" {
-		filter = append(filter, map[string]interface{}{
-			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					caseInsensitiveTerm("tire_model", params.TireModel),
-					{"match": map[string]interface{}{"tire_model.text": params.TireModel}},
-				},
-				"minimum_should_match": 1,
-			},
-		})
-	}
+	appendSynonymFilter(&filter, "front_rear", params.FrontRear, ExpandFrontRearSynonyms)
+	appendSynonymFilter(&filter, "left_right", params.LeftRight, ExpandLeftRightSynonyms)
+	appendSynonymFilter(&filter, "top_bottom", params.TopBottom, ExpandTopBottomSynonyms)
 
 	return filter
+}
+
+func appendCategoryFilter(filter *[]esClause, category string) {
+	if category == "" {
+		return
+	}
+	variants := ExpandCategorySynonyms(category)
+	should := make([]esClause, 0, len(variants)*4)
+	for _, v := range variants {
+		should = append(should,
+			esTermCI("category", v, 0),
+			esMatch("category.text", v, 0),
+			esMatch("category.ngram", v, 0),
+			esWildcardCI("category", "*"+strings.ToLower(v)+"*", 0),
+		)
+	}
+	*filter = append(*filter, esShouldMin(should, 1))
+}
+
+func appendPhotoFilter(filter *[]esClause, hasPhoto string) {
+	switch hasPhoto {
+	case "with":
+		*filter = append(*filter, esExists("photos"))
+	case "without":
+		*filter = append(*filter, esBool(nil, nil, nil, []esClause{esExists("photos")}, 0))
+	}
+}
+
+func appendStatusFilter(filter *[]esClause, status string) {
+	if status == "" {
+		return
+	}
+	normalized := strings.ToLower(strings.TrimSpace(status))
+	active := normalized == "true" || normalized == "active" || normalized == "1" || normalized == "yes" || normalized == "on"
+	*filter = append(*filter, esTerm("status", active, 0))
+}
+
+func appendFlexibleTextFilter(filter *[]esClause, field, value string) {
+	if value == "" {
+		return
+	}
+	*filter = append(*filter, esShouldMin([]esClause{
+		esTermCI(field, value, 0),
+		esMatch(field+".text", value, 0),
+		esMatch(field+".ngram", value, 0),
+		esWildcardCI(field, "*"+strings.ToLower(value)+"*", 0),
+	}, 1))
+}
+
+func appendKeywordOrTextFilter(filter *[]esClause, field, value string) {
+	if value == "" {
+		return
+	}
+	*filter = append(*filter, esShouldMin([]esClause{
+		esTermCI(field, value, 0),
+		esMatch(field+".text", value, 0),
+	}, 1))
+}
+
+func appendPartCodeFilter(filter *[]esClause, field, value string) {
+	if value == "" {
+		return
+	}
+	should := []esClause{
+		esTermCI(field, value, 0),
+		esTermCI(field+".normalized", value, 0),
+	}
+	if clean := CleanPartNumber(value); clean != "" && clean != value {
+		should = append(should,
+			esTermCI(field, clean, 0),
+			esTermCI(field+".normalized", clean, 0),
+		)
+	}
+	should = append(should, esMatchOperator(field+".text", value, "AND"))
+	*filter = append(*filter, esShouldMin(should, 1))
+}
+
+func appendSynonymFilter(filter *[]esClause, field, value string, expand func(string) []string) {
+	if value == "" {
+		return
+	}
+	synonyms := expand(value)
+	should := make([]esClause, 0, len(synonyms)+1)
+	should = append(should, esTerms(field, synonyms))
+	for _, syn := range synonyms {
+		should = append(should, esMatch(field+".text", syn, 0))
+	}
+	*filter = append(*filter, esShouldMin(should, 1))
+}
+
+func appendFloatRangeFilter(filter *[]esClause, field, minRaw, maxRaw string) {
+	bounds := esClause{}
+	if minRaw != "" {
+		if minVal, err := strconv.ParseFloat(minRaw, 64); err == nil {
+			bounds["gte"] = minVal
+		}
+	}
+	if maxRaw != "" {
+		if maxVal, err := strconv.ParseFloat(maxRaw, 64); err == nil {
+			bounds["lte"] = maxVal
+		}
+	}
+	if len(bounds) > 0 {
+		*filter = append(*filter, esRange(field, bounds))
+	}
+}
+
+func appendIntRangeFilter(filter *[]esClause, field, minRaw, maxRaw string) {
+	bounds := esClause{}
+	if minRaw != "" {
+		if minVal, err := strconv.Atoi(minRaw); err == nil {
+			bounds["gte"] = minVal
+		}
+	}
+	if maxRaw != "" {
+		if maxVal, err := strconv.Atoi(maxRaw); err == nil {
+			bounds["lte"] = maxVal
+		}
+	}
+	if len(bounds) > 0 {
+		*filter = append(*filter, esRange(field, bounds))
+	}
 }
