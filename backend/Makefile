@@ -99,19 +99,34 @@ vet: check-migrations check-docs ## Прогнать go vet, avtolint, пров�
 	@echo "Building avtolint AST analyzer..."
 	@mkdir -p bin
 	cd tools/avtolint && go test ./... && go build -o ../../bin/avtolint .
-	@for mod in $(GO_MODULES); do \
-		echo ">>> go vet + avtolint: $$mod"; \
-		(cd $$mod && go vet -tags="sonic avx" ./... && go vet -vettool=../bin/avtolint -tags="sonic avx" ./...) || exit 1; \
-	done
-	cd tools/reconcile && go vet ./...
+	@set -e; \
+	pids=""; \
+	for mod in $(GO_MODULES); do \
+		(echo ">>> go vet + avtolint: $$mod" && cd "$$mod" && go vet -tags="sonic avx" ./... && go vet -vettool=../bin/avtolint -tags="sonic avx" ./...) & \
+		pids="$$pids $$!"; \
+	done; \
+	(echo ">>> go vet: tools/reconcile" && cd tools/reconcile && go vet ./...) & \
+	pids="$$pids $$!"; \
+	fail=0; \
+	for p in $$pids; do \
+		if ! wait "$$p"; then fail=1; fi; \
+	done; \
+	exit $$fail
 	@echo "All modules passed go vet and avtolint!"
 
 lint: vet ## Запустить avtolint, go vet и golangci-lint (если установлен) по всем модулям
 	@if command -v golangci-lint >/dev/null 2>&1; then \
+		set -e; \
+		pids=""; \
 		for mod in $(GO_MODULES); do \
-			echo ">>> golangci-lint: $$mod"; \
-			(cd $$mod && golangci-lint run --config=../.golangci.yml ./...) || exit 1; \
+			(echo ">>> golangci-lint: $$mod" && cd "$$mod" && golangci-lint run --config=../.golangci.yml ./...) & \
+			pids="$$pids $$!"; \
 		done; \
+		fail=0; \
+		for p in $$pids; do \
+			if ! wait "$$p"; then fail=1; fi; \
+		done; \
+		exit $$fail; \
 	else \
 		echo "⚠️  golangci-lint не найден в PATH (выполнены go vet и avtolint). Установите: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest"; \
 	fi
@@ -122,44 +137,52 @@ check: lint build-services test ## Полная проверка бэкенда:
 build-all: build-services ## Алиас для build-services
 
 build-services: ## Проверить компиляцию всех микросервисов и общих пакетов
-	cd auth-service && go build -tags="sonic avx" -o /dev/null ./...
-	cd parts-service && go build -tags="sonic avx" -o /dev/null ./...
-	cd orders-service && go build -tags="sonic avx" -o /dev/null ./...
-	cd messaging-service && go build -tags="sonic avx" -o /dev/null ./...
-	cd export-service && go build -tags="sonic avx" -o /dev/null ./...
-	cd template-service && go build -tags="sonic avx" -o /dev/null ./...
-	cd tools/reconcile && go build -o /dev/null ./...
-	cd pkg && go test -run=^$$ ./...
+	@set -e; \
+	pids=""; \
+	for svc in auth-service parts-service orders-service messaging-service export-service template-service; do \
+		(cd "$$svc" && go build -tags="sonic avx" -o /dev/null ./...) & \
+		pids="$$pids $$!"; \
+	done; \
+	(cd tools/reconcile && go build -o /dev/null ./...) & \
+	pids="$$pids $$!"; \
+	(cd pkg && go test -run=^$$ ./...) & \
+	pids="$$pids $$!"; \
+	fail=0; \
+	for p in $$pids; do \
+		if ! wait "$$p"; then fail=1; fi; \
+	done; \
+	exit $$fail
 	@echo "All services build OK"
 
 # Сборка бинарников для запуска в контейнерах (без компиляции внутри Docker)
 build-binaries: ## Скомпилировать статические бинарники всех сервисов в папку bin/
-	@echo "Building auth-service static binary..."
-	cd auth-service && mkdir -p bin && CGO_ENABLED=0 GOOS=linux go build -tags="sonic avx" -ldflags="-w -s" -o bin/auth-service .
-	@echo "Building parts-service static binary..."
-	cd parts-service && mkdir -p bin && CGO_ENABLED=0 GOOS=linux go build -tags="sonic avx" -ldflags="-w -s" -o bin/parts-service .
-	@echo "Building orders-service static binary..."
-	cd orders-service && mkdir -p bin && CGO_ENABLED=0 GOOS=linux go build -tags="sonic avx" -ldflags="-w -s" -o bin/orders-service .
-	@echo "Building messaging-service static binary..."
-	cd messaging-service && mkdir -p bin && CGO_ENABLED=0 GOOS=linux go build -tags="sonic avx" -ldflags="-w -s" -o bin/messaging-service .
-	@echo "Building export-service static binary..."
-	cd export-service && mkdir -p bin && CGO_ENABLED=0 GOOS=linux go build -tags="sonic avx" -ldflags="-w -s" -o bin/export-service .
-	@echo "Building template-service static binary..."
-	cd template-service && mkdir -p bin && CGO_ENABLED=0 GOOS=linux go build -tags="sonic avx" -ldflags="-w -s" -o bin/template-service .
+	@echo "Building all service static binaries in parallel..."
+	@set -e; \
+	pids=""; \
+	for svc in auth-service parts-service orders-service messaging-service export-service template-service; do \
+		(cd "$$svc" && mkdir -p bin && CGO_ENABLED=0 GOOS=linux go build -tags="sonic avx" -ldflags="-w -s" -o "bin/$$svc" .) & \
+		pids="$$pids $$!"; \
+	done; \
+	fail=0; \
+	for p in $$pids; do \
+		if ! wait "$$p"; then fail=1; fi; \
+	done; \
+	exit $$fail
 	@echo "All static binaries built successfully."
 
 # Установка всех Go-зависимостей
 deps: ## Загрузить все Go-зависимости (go mod download во всех сервисах и pkg)
-	cd auth-service && go mod download
-	cd parts-service && go mod download
-	cd orders-service && go mod download
-	cd messaging-service && go mod download
-	cd export-service && go mod download
-	cd template-service && go mod download
-	cd tools/avtolint && go mod download
-	cd tools/reconcile && go mod download
-	cd gen && go mod download
-	cd pkg && go mod download
+	@set -e; \
+	pids=""; \
+	for mod in $(GO_MODULES) tools/avtolint tools/reconcile gen; do \
+		(cd "$$mod" && go mod download) & \
+		pids="$$pids $$!"; \
+	done; \
+	fail=0; \
+	for p in $$pids; do \
+		if ! wait "$$p"; then fail=1; fi; \
+	done; \
+	exit $$fail
 	@echo "All dependencies downloaded"
 
 # Запуск всех сервисов в фоне (для разработки)
@@ -173,16 +196,22 @@ start-dev: ## Запустить локально все микросервис�
 
 # Запуск всех юнит-тестов во всех сервисах
 test: ## Запустить юнит-тесты всех микросервисов и библиотеки pkg (с -race)
-	@echo "Running unit tests (-race) for all services..."
-	cd auth-service && go test -race -tags="sonic avx" ./...
-	cd parts-service && go test -race -tags="sonic avx" ./...
-	cd orders-service && go test -race -tags="sonic avx" ./...
-	cd messaging-service && go test -race -tags="sonic avx" ./...
-	cd export-service && go test -race -tags="sonic avx" ./...
-	cd template-service && go test -race -tags="sonic avx" ./...
-	cd tools/avtolint && go test -race ./...
-	cd tools/reconcile && go test -race ./...
-	cd pkg && go test -race -tags="sonic avx" ./...
+	@echo "Running unit tests (-race) in parallel for all modules..."
+	@set -e; \
+	pids=""; \
+	for mod in auth-service parts-service orders-service messaging-service export-service template-service pkg; do \
+		(cd "$$mod" && go test -race -tags="sonic avx" ./...) & \
+		pids="$$pids $$!"; \
+	done; \
+	for tool in tools/avtolint tools/reconcile; do \
+		(cd "$$tool" && go test -race ./...) & \
+		pids="$$pids $$!"; \
+	done; \
+	fail=0; \
+	for p in $$pids; do \
+		if ! wait "$$p"; then fail=1; fi; \
+	done; \
+	exit $$fail
 	@echo "All unit tests passed!"
 
 # Генерация нового микросервиса из эталонного шаблона

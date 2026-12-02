@@ -27,23 +27,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  quality:
-    name: Analyze and test
+  android:
+    name: Analyze, test and build APK
     runs-on:
       - self-hosted
       - Linux
       - X64
-    timeout-minutes: 15
+    timeout-minutes: 30
+    permissions:
+      contents: write
 
     defaults:
       run:
         working-directory: AvtoplanetaApp
 
     steps:
-      - name: Check out repository
+      - name: Check out repository (preserve build caches)
         uses: actions/checkout@v4
         with:
-          sparse-checkout: AvtoplanetaApp
+          clean: false
+
+      - name: Sync workspace without wiping Gradle/Flutter caches
+        working-directory: .
+        shell: bash
+        run: |
+          git sparse-checkout disable 2>/dev/null || true
+          git checkout HEAD -- . 2>/dev/null || true
+          git clean -fd
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -60,55 +70,35 @@ jobs:
       - name: Run tests
         run: flutter test --no-pub
 
-  build:
-    name: Build APK
-    needs: quality
-    runs-on:
-      - self-hosted
-      - Linux
-      - X64
-    timeout-minutes: 30
-    permissions:
-      contents: write
-
-    defaults:
-      run:
-        working-directory: AvtoplanetaApp
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.41.6"
-          channel: stable
-
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: ''
 
-      - name: Install Android toolchain
+      - name: Install Android toolchain (if missing)
+        shell: bash
         run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973"
-
-      - name: Install dependencies
-        run: flutter pub get
+          if [ ! -d "${ANDROID_HOME}/platform-tools" ] || \
+             [ ! -d "${ANDROID_HOME}/platforms/android-36" ] || \
+             [ ! -d "${ANDROID_HOME}/build-tools/36.0.0" ] || \
+             [ ! -d "${ANDROID_HOME}/ndk/27.0.12077973" ]; then
+            yes | sdkmanager --licenses || true
+            sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973"
+          else
+            echo "✅ Android SDK/NDK уже установлен, пропуск sdkmanager"
+          fi
 
       - name: Build release APKs (split per ABI)
         shell: bash
         run: |
           BUILD_NUM="${{ github.run_number }}"
-          echo "=== Сборка оптимизированных APK (arm64-v8a и armeabi-v7a) ==="
+          echo "=== Инкрементальная сборка оптимизированных APK (arm64-v8a и armeabi-v7a) ==="
           flutter build apk --release --no-pub \
             --target-platform android-arm,android-arm64 \
             --split-per-abi \
@@ -118,7 +108,7 @@ jobs:
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
-          mkdir -p release
+          rm -rf release && mkdir -p release
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "release/avtoplaneta-${GITHUB_REF_NAME}-arm64.apk"
             cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "release/avtoplaneta-${GITHUB_REF_NAME}-armv7.apk"

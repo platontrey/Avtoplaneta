@@ -10,24 +10,35 @@ on:
       - main
       - OptimizedBackend
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend-ci:
     name: Backend CI (vet + docs + avtolint + build + race test)
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     defaults:
       run:
         working-directory: backend
     steps:
-      - name: Checkout Code
+      - name: Checkout Code (preserve caches)
         uses: actions/checkout@v4
+        with:
+          clean: false
+
+      - name: Sync workspace without wiping caches
+        working-directory: .
+        run: |
+          git sparse-checkout disable 2>/dev/null || true
+          git checkout HEAD -- . 2>/dev/null || true
+          git clean -fd
 
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
           go-version-file: go.work
-          cache-dependency-path: |
-            backend/*/go.sum
-            backend/tools/*/go.sum
+          cache: false
 
       - name: Setup Buf CLI
         uses: bufbuild/buf-setup-action@v1
@@ -48,23 +59,38 @@ jobs:
 
   frontend-ci:
     name: Frontend CI (lint + test + build)
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     defaults:
       run:
         working-directory: frontend
     steps:
-      - name: Checkout Code
+      - name: Checkout Code (preserve caches)
         uses: actions/checkout@v4
+        with:
+          clean: false
+
+      - name: Sync workspace without wiping caches
+        working-directory: .
+        run: |
+          git sparse-checkout disable 2>/dev/null || true
+          git checkout HEAD -- . 2>/dev/null || true
+          git clean -fd
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
 
-      - name: Install Dependencies
-        run: npm ci --legacy-peer-deps
+      - name: Install Dependencies (incremental)
+        run: |
+          LOCK_HASH="$(sha256sum package-lock.json | awk '{print $1}')"
+          PREV_HASH="$(cat node_modules/.ci_lock_hash 2>/dev/null || true)"
+          if [ ! -d node_modules ] || [ "$LOCK_HASH" != "$PREV_HASH" ]; then
+            npm ci --legacy-peer-deps --no-audit --no-fund --prefer-offline
+            echo "$LOCK_HASH" > node_modules/.ci_lock_hash
+          else
+            echo "✅ node_modules актуален (package-lock.json не менялся)"
+          fi
 
       - name: Lint
         run: npm run lint
