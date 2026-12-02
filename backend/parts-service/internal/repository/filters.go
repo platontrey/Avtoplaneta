@@ -89,13 +89,26 @@ func buildCodePredicate(col string, value interface{}) squirrel.Sqlizer {
 	return squirrel.Eq{col: val}
 }
 
+var fallbackSearchColumns = []string{
+	"name", "description", "brand", "model", "number", "oem_code", "vin", "category",
+	"car_release_date", "car_release_period", "body_brand", "engine_brand",
+	"manufacturer", "manufacturer_code", "supplier_code", "tire_model",
+}
+
 func buildSearchTermSqlizer(term string) squirrel.Sqlizer {
 	termPattern := "%" + term + "%"
-	baseExpr := "(name ILIKE ? OR description ILIKE ? OR brand ILIKE ? OR model ILIKE ? OR number ILIKE ? OR oem_code ILIKE ? OR vin ILIKE ? OR category ILIKE ? OR car_release_date ILIKE ? OR car_release_period ILIKE ? OR body_brand ILIKE ? OR engine_brand ILIKE ? OR front_rear ILIKE ? OR left_right ILIKE ? OR top_bottom ILIKE ? OR color ILIKE ? OR condition ILIKE ? OR transmission ILIKE ? OR transmission_model ILIKE ? OR drive ILIKE ? OR defect ILIKE ? OR wear_percentage ILIKE ? OR season ILIKE ? OR diameter ILIKE ? OR width ILIKE ? OR profile ILIKE ? OR drilling ILIKE ? OR \"offset\" ILIKE ? OR center_hole_diameter ILIKE ? OR tire_model ILIKE ? OR tire_quantity ILIKE ? OR location ILIKE ? OR address ILIKE ? OR salesman ILIKE ? OR manufacturer ILIKE ? OR manufacturer_code ILIKE ? OR supplier_code ILIKE ?"
-	args := make([]interface{}, 37)
-	for i := range args {
+	var b strings.Builder
+	b.WriteByte('(')
+	args := make([]interface{}, len(fallbackSearchColumns))
+	for i, col := range fallbackSearchColumns {
+		if i > 0 {
+			b.WriteString(" OR ")
+		}
+		b.WriteString(col)
+		b.WriteString(" ILIKE ?")
 		args[i] = termPattern
 	}
+	baseExpr := b.String()
 
 	cleanTerm := strings.ToLower(term)
 	if strings.HasPrefix(cleanTerm, "перед") || cleanTerm == "front" {

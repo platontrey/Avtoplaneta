@@ -3,12 +3,14 @@ package handler
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -155,4 +157,42 @@ func TestPhotoHandlers_ErrorStatusMapping(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, wDelNF.Code)
 
 	mockSvc.AssertExpectations(t)
+}
+
+func TestGetPartByIDHandler_ErrorStatusMapping(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("returns 404 on pgx.ErrNoRows", func(t *testing.T) {
+		mockSvc := new(MockInventoryService)
+		h := NewHandler(mockSvc, nil, nil, nil)
+		router := gin.New()
+		router.GET("/api/v1/parts/item/:id", h.GetPartByIDHandler)
+
+		mockSvc.On("GetPartByID", mock.Anything, int64(999999)).
+			Return((*domain.Part)(nil), fmt.Errorf("part 999999 not found: %w", pgx.ErrNoRows)).Once()
+
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/parts/item/999999", nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusNotFound, w.Code)
+		mockSvc.AssertExpectations(t)
+	})
+
+	t.Run("returns 500 on database failure instead of masking as 404", func(t *testing.T) {
+		mockSvc := new(MockInventoryService)
+		h := NewHandler(mockSvc, nil, nil, nil)
+		router := gin.New()
+		router.GET("/api/v1/parts/item/:id", h.GetPartByIDHandler)
+
+		mockSvc.On("GetPartByID", mock.Anything, int64(12345)).
+			Return((*domain.Part)(nil), errors.New("FATAL: sorry, too many clients already (SQLSTATE 53300)")).Once()
+
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/parts/item/12345", nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
+		mockSvc.AssertExpectations(t)
+	})
 }

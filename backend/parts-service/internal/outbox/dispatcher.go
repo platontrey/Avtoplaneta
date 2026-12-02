@@ -22,8 +22,6 @@ import (
 
 const (
 	statisticsCacheKey             = "parts:statistics"
-	inventoryCacheKey              = "parts:inventory"
-	inventoryCacheKeyWithoutPhotos = "parts:inventory:without_photos"
 	defaultOutboxPollInterval      = 500 * time.Millisecond
 )
 
@@ -201,7 +199,7 @@ func (d *Dispatcher) invalidateCachesAndPublish(ctx context.Context, eventType s
 	}
 
 	// Инвалидация кэшей
-	if err := d.redisClient.Del(ctx, inventoryCacheKey, inventoryCacheKeyWithoutPhotos, statisticsCacheKey).Err(); err != nil {
+	if err := d.redisClient.Del(ctx, statisticsCacheKey).Err(); err != nil {
 		slog.WarnContext(ctx, "Outbox dispatcher: failed to invalidate Redis caches", logger.Err(err))
 		return fmt.Errorf("failed to invalidate Redis caches for part %d: %w", partID, err)
 	}

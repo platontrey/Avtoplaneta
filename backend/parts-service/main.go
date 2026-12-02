@@ -81,11 +81,18 @@ func main() {
 	defer grpc.CloseGRPCClients()
 
 	// Инициализация Elasticsearch без пересоздания существующего индекса при старте
+	// Клиент поддерживает фоновый реконнект, поэтому при недоступности ES на старте сервис запускается
+	// с PostgreSQL fallback и автоматически включает ES после его поднятия.
 	var esClient search.ElasticsearchClient
-	if client, err := search.NewClient(ctx, cfg.ElasticsearchURL); err != nil {
-		slog.Warn("Elasticsearch is unavailable, running without full-text search", logger.Err(err))
-	} else {
-		esClient = client
+	var lazyES *search.Client
+	if cfg.ElasticsearchURL != "" {
+		lazyES = search.NewLazyClient(cfg.ElasticsearchURL)
+		initESCtx, cancelES := context.WithTimeout(ctx, 5*time.Second)
+		if err := lazyES.EnsureConnected(initESCtx); err != nil {
+			slog.Warn("Elasticsearch is unavailable at startup, running with PostgreSQL fallback and background reconnect", logger.Err(err))
+		}
+		cancelES()
+		esClient = lazyES
 	}
 
 	// Сборка зависимостей (Dependency Injection)
@@ -94,7 +101,7 @@ func main() {
 	svc := service.NewInventoryService(repo, esClient, cfg, userDir)
 	svc.SetMonthlySalesProvider(grpc.GetMonthlySalesGRPC)
 
-	if *reindexFlag && esClient != nil {
+	if *reindexFlag && lazyES != nil && lazyES.IsConnected() {
 		slog.Info("Running explicit Elasticsearch reindex due to -reindex flag")
 		if err := svc.ReindexAllParts(ctx); err != nil {
 			slog.Warn("Failed to reindex parts", logger.Err(err))
@@ -159,6 +166,13 @@ func main() {
 		}
 		return nil
 	})
+
+	if lazyES != nil {
+		g.Go(func() error {
+			lazyES.StartReconnectLoop(gCtx)
+			return nil
+		})
+	}
 
 	// Запуск потребителя событий Redis Streams
 	eventConsumer := events.NewEventConsumer(redisClient, svc, esClient)

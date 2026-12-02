@@ -23,9 +23,6 @@ import (
 const (
 	statisticsCacheKey             = "parts:statistics"
 	statisticsCacheTTL             = 5 * time.Minute
-	inventoryCacheKey              = "parts:inventory"
-	inventoryCacheKeyWithoutPhotos = "parts:inventory:without_photos"
-	inventoryCacheTTL              = 10 * time.Minute
 )
 
 // InventoryService определяет интерфейс для бизнес-логики управления инвентарем запчастей

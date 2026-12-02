@@ -59,3 +59,19 @@ func TestBuildFilterPredicates_StatusParsing(t *testing.T) {
 		assert.Empty(t, args)
 	})
 }
+
+func TestBuildSearchPredicates_UsesTrgmIndexedColumns(t *testing.T) {
+	repo := &partRepository{
+		psq: squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar),
+	}
+	preds := repo.buildFilterPredicates(map[string]interface{}{"search": "фара"})
+	require.Len(t, preds, 1)
+
+	sqlStr, args, err := repo.psq.Select("id").From("parts").Where(preds[0]).ToSql()
+	require.NoError(t, err)
+	assert.Len(t, args, len(fallbackSearchColumns))
+	assert.Contains(t, sqlStr, "name ILIKE $1")
+	assert.Contains(t, sqlStr, "oem_code ILIKE")
+	assert.NotContains(t, sqlStr, "wear_percentage ILIKE")
+	assert.NotContains(t, sqlStr, "center_hole_diameter ILIKE")
+}

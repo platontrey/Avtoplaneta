@@ -2,7 +2,7 @@ services:
   traefik:
     image: traefik:latest
     container_name: traefik
-    cpuset: "20-39,60-79"
+    cpuset: "20-36,38-39,60-76,78-79"
     restart: unless-stopped
     command:
       - "--configFile=/etc/traefik/traefik.yml"
@@ -34,7 +34,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     container_name: avtoplaneta-frontend
-    cpuset: "20-39,60-79"
+    cpuset: "20-36,38-39,60-76,78-79"
     restart: unless-stopped
     networks:
       - avtoplaneta_network
@@ -82,7 +82,7 @@ services:
       context: ./backend
       dockerfile: auth-service/Dockerfile
     container_name: avtoplaneta-auth
-    cpuset: "20-39,60-79"
+    cpuset: "20-36,38-39,60-76,78-79"
     restart: unless-stopped
     networks:
       - avtoplaneta_network
@@ -153,7 +153,7 @@ services:
       context: ./backend
       dockerfile: parts-service/Dockerfile
     container_name: avtoplaneta-parts
-    cpuset: "20-39,60-79"
+    cpuset: "20-36,38-39,60-76,78-79"
     restart: unless-stopped
     networks:
       - avtoplaneta_network
@@ -223,7 +223,7 @@ services:
       context: ./backend
       dockerfile: orders-service/Dockerfile
     container_name: avtoplaneta-orders
-    cpuset: "20-39,60-79"
+    cpuset: "20-36,38-39,60-76,78-79"
     restart: unless-stopped
     networks:
       - avtoplaneta_network
@@ -269,7 +269,7 @@ services:
       context: ./backend
       dockerfile: export-service/Dockerfile
     container_name: avtoplaneta-export
-    cpuset: "20-39,60-79"
+    cpuset: "20-36,38-39,60-76,78-79"
     restart: unless-stopped
     networks:
       - avtoplaneta_network
@@ -330,7 +330,7 @@ services:
       context: ./backend
       dockerfile: messaging-service/Dockerfile
     container_name: avtoplaneta-messaging
-    cpuset: "20-39,60-79"
+    cpuset: "20-36,38-39,60-76,78-79"
     restart: unless-stopped
     networks:
       - avtoplaneta_network
@@ -387,6 +387,8 @@ services:
       - POSTGRES_MULTIPLE_DATABASES=avtoplaneta_auth,avtoplaneta_parts,avtoplaneta_orders,avtoplaneta_messaging
     command: 
       - "postgres"
+      - "-c"
+      - "max_connections=400"
       - "-c"
       - "shared_buffers=4GB"
       - "-c"
@@ -474,7 +476,7 @@ services:
   prometheus:
     image: prom/prometheus:latest
     container_name: avtoplaneta-prometheus
-    cpuset: "20-39,60-79"
+    cpuset: "20-36,38-39,60-76,78-79"
     restart: unless-stopped
     ports:
       - "127.0.0.1:9090:9090"
@@ -549,7 +551,7 @@ services:
   grafana:
     image: grafana/grafana:latest
     container_name: avtoplaneta-grafana
-    cpuset: "20-39,60-79"
+    cpuset: "20-36,38-39,60-76,78-79"
     restart: unless-stopped
     ports:
       - "3000:3000"

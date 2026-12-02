@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/elastic/go-elasticsearch/v8"
 	"github.com/elastic/go-elasticsearch/v8/esapi"
 
 	"avtoplaneta/pkg/logger"
@@ -29,14 +30,22 @@ func buildPartsIndexMapping() (string, error) {
 // EnsurePartsIndex создаёт индекс parts в Elasticsearch только если он отсутствует,
 // не удаляя существующий рабочий индекс при рестарте сервиса.
 func (c *Client) EnsurePartsIndex(ctx context.Context) error {
-	if c == nil || c.es == nil {
+	es := c.getES()
+	if es == nil {
+		return nil
+	}
+	return ensurePartsIndexWithClient(ctx, es)
+}
+
+func ensurePartsIndexWithClient(ctx context.Context, es *elasticsearch.Client) error {
+	if es == nil {
 		return nil
 	}
 
 	existsReq := esapi.IndicesExistsRequest{
 		Index: []string{"parts"},
 	}
-	existsRes, err := existsReq.Do(ctx, c.es)
+	existsRes, err := existsReq.Do(ctx, es)
 	if existsRes != nil {
 		defer func() {
 			_ = existsRes.Body.Close()
@@ -50,26 +59,27 @@ func (c *Client) EnsurePartsIndex(ctx context.Context) error {
 		return nil
 	}
 
-	return c.createPartsIndexWithMapping(ctx)
+	return createPartsIndexWithMapping(ctx, es)
 }
 
 // RecreatePartsIndex принудительно удаляет и пересоздаёт индекс parts для полной административной переиндексации.
 func (c *Client) RecreatePartsIndex(ctx context.Context) error {
-	if c == nil || c.es == nil {
+	es := c.getES()
+	if es == nil {
 		return nil
 	}
 
 	existsReq := esapi.IndicesExistsRequest{
 		Index: []string{"parts"},
 	}
-	existsRes, err := existsReq.Do(ctx, c.es)
+	existsRes, err := existsReq.Do(ctx, es)
 	if err == nil && existsRes != nil && existsRes.StatusCode == 200 {
 		_ = existsRes.Body.Close()
 		slog.InfoContext(ctx, "Deleting parts index for explicit recreation")
 		deleteReq := esapi.IndicesDeleteRequest{
 			Index: []string{"parts"},
 		}
-		delRes, delErr := deleteReq.Do(ctx, c.es)
+		delRes, delErr := deleteReq.Do(ctx, es)
 		if delErr == nil && delRes != nil {
 			_ = delRes.Body.Close()
 		} else if delErr != nil {
@@ -79,10 +89,10 @@ func (c *Client) RecreatePartsIndex(ctx context.Context) error {
 		_ = existsRes.Body.Close()
 	}
 
-	return c.createPartsIndexWithMapping(ctx)
+	return createPartsIndexWithMapping(ctx, es)
 }
 
-func (c *Client) createPartsIndexWithMapping(ctx context.Context) error {
+func createPartsIndexWithMapping(ctx context.Context, es *elasticsearch.Client) error {
 	mapping, err := buildPartsIndexMapping()
 	if err != nil {
 		return err
@@ -93,7 +103,7 @@ func (c *Client) createPartsIndexWithMapping(ctx context.Context) error {
 		Body:  strings.NewReader(mapping),
 	}
 
-	res, err := req.Do(ctx, c.es)
+	res, err := req.Do(ctx, es)
 	if err != nil {
 		return fmt.Errorf("error creating index: %w", err)
 	}
@@ -113,7 +123,8 @@ func (c *Client) createPartsIndexWithMapping(ctx context.Context) error {
 
 // RefreshPartsIndex выполняет refresh индекса parts для немедленной доступности изменений в поиске
 func (c *Client) RefreshPartsIndex(ctx context.Context) error {
-	if c == nil || c.es == nil {
+	es := c.getES()
+	if es == nil {
 		return nil
 	}
 
@@ -121,7 +132,7 @@ func (c *Client) RefreshPartsIndex(ctx context.Context) error {
 		Index: []string{"parts"},
 	}
 
-	res, err := req.Do(ctx, c.es)
+	res, err := req.Do(ctx, es)
 	if err != nil {
 		RecordESError()
 		return fmt.Errorf("ошибка при выполнении refresh индекса: %w", err)

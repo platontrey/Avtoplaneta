@@ -275,7 +275,12 @@ func (h *Handler) GetPartByIDHandler(c *gin.Context) {
 	ctx := c.Request.Context()
 	part, err := h.inventoryService.GetPartByID(ctx, id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Запчасть не найдена"})
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, domain.ErrPartNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Запчасть не найдена"})
+			return
+		}
+		slog.ErrorContext(ctx, "GetPartByID failed", slog.Int64("part_id", id), logger.Err(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось получить запчасть"})
 		return
 	}
 

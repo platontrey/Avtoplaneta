@@ -65,31 +65,3 @@ func CleanPartNumber(s string) string {
 	}
 	return sb.String()
 }
-
-// escapeESQuery экранирует спецсимволы синтаксиса Lucene для безопасного использования в query_string
-func escapeESQuery(s string) string {
-	needEscape := false
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '+', '-', '=', '!', '(', ')', '{', '}', '[', ']', '^', '"', '~', '*', '?', ':', '\\', '/', '&', '|', '<', '>':
-			needEscape = true
-			break
-		}
-	}
-	if !needEscape {
-		return s
-	}
-
-	var sb strings.Builder
-	sb.Grow(len(s) + 4)
-	for _, r := range s {
-		switch r {
-		case '+', '-', '=', '!', '(', ')', '{', '}', '[', ']', '^', '"', '~', '*', '?', ':', '\\', '/', '&', '|', '<', '>':
-			sb.WriteRune('\\')
-			sb.WriteRune(r)
-		default:
-			sb.WriteRune(r)
-		}
-	}
-	return sb.String()
-}

@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	elasticsearch "github.com/elastic/go-elasticsearch/v8"
 	"github.com/stretchr/testify/assert"
@@ -165,4 +167,70 @@ func TestSearchParts_UsesDeterministicSortAndSearchAfter(t *testing.T) {
 	assert.False(t, hasFrom, "ES query must use search_after instead of from")
 	assert.Equal(t, searchAfter, receivedQuery["search_after"])
 	assert.NotNil(t, receivedQuery["sort"])
+	assert.Equal(t, []any{"id"}, receivedQuery["_source"])
+}
+
+func TestLazyClient_AutoReconnectAndSearch(t *testing.T) {
+	var ready atomic.Bool
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-elastic-product", "Elasticsearch")
+		w.Header().Set("Content-Type", "application/json")
+		if !ready.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"version":{"number":"9.0.0"}}`))
+		case (r.Method == http.MethodHead || r.Method == http.MethodGet) && r.URL.Path == "/parts":
+			w.WriteHeader(http.StatusOK)
+		case strings.HasSuffix(r.URL.Path, "/_search"):
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"hits":{"total":{"value":1},"hits":[{"_source":{"id":77},"sort":[5.0,77]}]}}`))
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer ts.Close()
+
+	client := NewLazyClient(ts.URL)
+	err := client.EnsureConnected(context.Background())
+	require.Error(t, err)
+	assert.False(t, client.IsConnected())
+
+	// До подключения SearchParts должен возвращать ошибку (активирует fallback в PG)
+	_, _, err = client.SearchParts(context.Background(), map[string]interface{}{"match_all": map[string]interface{}{}}, nil, 10)
+	require.Error(t, err)
+
+	// До подключения IndexPart при заданном URL должен возвращать ошибку для ретрая Outbox
+	err = client.IndexPart(context.Background(), &domain.Part{PartCore: domain.PartCore{ID: 77, Name: "Фара"}})
+	require.Error(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		client.StartReconnectLoop(ctx)
+		close(done)
+	}()
+
+	ready.Store(true)
+	require.Eventually(t, func() bool {
+		return client.IsConnected()
+	}, 5*time.Second, 50*time.Millisecond)
+
+	hits, total, err := client.SearchParts(context.Background(), map[string]interface{}{"match_all": map[string]interface{}{}}, nil, 10)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), total)
+	require.Len(t, hits, 1)
+	assert.Equal(t, int64(77), hits[0].Part.ID)
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("StartReconnectLoop did not stop on context cancel")
+	}
 }

@@ -5,7 +5,13 @@ import (
 	"strings"
 )
 
-var multiSearchSplitRegex = regexp.MustCompile(`(?i)(?:\s+(?:или|or)\s+|[,\n\r;|]+)`)
+var multiSearchSplitRegex = regexp.MustCompile(`(?i)(?:\s+(?:или|or)\s+|[\,\n\r;|]+)`)
+
+var wildcardEscaper = strings.NewReplacer(
+	`\`, `\\`,
+	`*`, `\*`,
+	`?`, `\?`,
+)
 
 // SplitMultiSearchQuery разбивает строку поиска на отдельные поисковые подзапросы,
 // если используются разделители (запятая, точка с запятой, перенос строки, |, ключевые слова "или" / "or").
@@ -66,6 +72,59 @@ var defaultSearchableFields = []string{
 	"description^1",
 }
 
+// nonNgramPrefixFields покрывает базовые текстовые и .text-поля без edge_ngram (исключает взрыв >1024 клауз).
+var nonNgramPrefixFields = []string{
+	"name^10",
+	"brand.text^4",
+	"model.text^4",
+	"body_brand.text^3",
+	"engine_brand.text^3",
+	"category.text^3",
+	"car_release_date.text^3",
+	"car_release_period.text^3",
+	"tire_model.text^3",
+	"manufacturer.text^2",
+	"transmission_model.text^3",
+	"transmission.text^3",
+	"drive.text^3",
+	"condition.text^2",
+	"color.text^3",
+	"front_rear.text^3",
+	"left_right.text^3",
+	"top_bottom.text^3",
+	"season.text^3",
+	"defect^2",
+	"description^1",
+	"location.text^1",
+	"address.text^1",
+	"salesman.text^1",
+}
+
+// textSubstringWildcardFields — базовые не-.ngram поля для точного подстрочного поиска *term* (середины слов, кузовы W202 -> 202 и т.д.).
+var textSubstringWildcardFields = []string{
+	"name",
+	"description",
+	"defect",
+	"brand",
+	"model",
+	"body_brand",
+	"engine_brand",
+	"category",
+	"car_release_date",
+	"car_release_period",
+	"manufacturer",
+	"transmission_model",
+	"tire_model",
+	"supplier_code",
+	"vin",
+}
+
+var codeWildcardFields = []string{"oem_code.normalized", "manufacturer_code.normalized", "number.normalized"}
+
+func escapeWildcardTerm(s string) string {
+	return wildcardEscaper.Replace(s)
+}
+
 func buildTermQueries(term string, searchableFields []string) []map[string]interface{} {
 	variants := make([]string, 1, 3)
 	variants[0] = term
@@ -79,11 +138,9 @@ func buildTermQueries(term string, searchableFields []string) []map[string]inter
 		variants = append(variants, tQwerty)
 	}
 
-	termQueries := make([]map[string]interface{}, 0, len(variants)*5)
+	termQueries := make([]map[string]interface{}, 0, len(variants)*20)
 	for _, variant := range variants {
-		escapedVar := escapeESQuery(variant)
-
-		// 1. Точное / ngram / стеммированное совпадение по всем полям
+		// 1. Точное / edge_ngram (.ngram, part_number_analyzer) / стеммированное совпадение по всем полям
 		termQueries = append(termQueries, map[string]interface{}{
 			"multi_match": map[string]interface{}{
 				"query":  variant,
@@ -92,40 +149,33 @@ func buildTermQueries(term string, searchableFields []string) []map[string]inter
 			},
 		})
 
-		// 2. Префиксный поиск через match_bool_prefix (когда слово не дописано)
+		// 2. Префиксный поиск по текстовым и .text-полям (без дублирования .ngram полей)
 		termQueries = append(termQueries, map[string]interface{}{
 			"multi_match": map[string]interface{}{
 				"query":  variant,
-				"fields": searchableFields,
+				"fields": nonNgramPrefixFields,
 				"type":   "bool_prefix",
 			},
 		})
 
-		// 3. Префиксный wildcard (слово*) через query_string по всем полям
-		termQueries = append(termQueries, map[string]interface{}{
-			"query_string": map[string]interface{}{
-				"query":            escapedVar + "*",
-				"fields":           searchableFields,
-				"default_operator": "OR",
-				"analyze_wildcard": true,
-				"boost":            2.0,
-			},
-		})
-
-		// 4. Подстрочный wildcard (*слово*) для фрагментов от 3 символов
+		// 3. Подстрочный поиск (*variant*) от 3 символов по базовым полям без top_terms_50,
+		// чтобы не терять совпадения в середине слов/моделей (стеклоподъемник -> подъемник, W202 -> 202).
 		if len([]rune(variant)) >= 3 {
-			termQueries = append(termQueries, map[string]interface{}{
-				"query_string": map[string]interface{}{
-					"query":            "*" + escapedVar + "*",
-					"fields":           searchableFields,
-					"default_operator": "OR",
-					"analyze_wildcard": true,
-					"boost":            1.0,
-				},
-			})
+			escaped := escapeWildcardTerm(variant)
+			for _, field := range textSubstringWildcardFields {
+				termQueries = append(termQueries, map[string]interface{}{
+					"wildcard": map[string]interface{}{
+						field: map[string]interface{}{
+							"value":            "*" + escaped + "*",
+							"case_insensitive": true,
+							"boost":            1.5,
+						},
+					},
+				})
+			}
 		}
 
-		// 5. Позиционные синонимы (F/R/L и перед/зад/право/лево/верх/низ)
+		// 4. Позиционные синонимы (F/R/L и перед/зад/право/лево/верх/низ)
 		if posQueries := GetPositionTermQueries(variant); len(posQueries) > 0 {
 			termQueries = append(termQueries, posQueries...)
 		}
@@ -159,6 +209,18 @@ func buildTermQueries(term string, searchableFields []string) []map[string]inter
 				},
 			},
 		)
+		// Подстрочный поиск фрагментов артикулов от 3 символов с дефолтным constant_score rewrite (без отсечения на 50 термах)
+		for _, field := range codeWildcardFields {
+			termQueries = append(termQueries, map[string]interface{}{
+				"wildcard": map[string]interface{}{
+					field: map[string]interface{}{
+						"value":            "*" + cleanTerm + "*",
+						"case_insensitive": true,
+						"boost":            2.0,
+					},
+				},
+			})
+		}
 	}
 
 	return termQueries
@@ -187,11 +249,11 @@ func buildSearchRelevanceBoosts(searchStr string, searchableFields []string) []m
 				},
 			},
 		},
-		// Фразовое совпадение с префиксом по всей строке по всем полям
+		// Префиксный буст по всей строке по базовым и .text полям (без .ngram explosion)
 		{
 			"multi_match": map[string]interface{}{
 				"query":  searchStr,
-				"fields": searchableFields,
+				"fields": nonNgramPrefixFields,
 				"type":   "bool_prefix",
 				"boost":  40.0,
 			},

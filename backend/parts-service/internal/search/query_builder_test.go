@@ -1,6 +1,8 @@
 package search
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -256,4 +258,42 @@ func TestBuildElasticsearchQuery_ExcludesToDeleteAtAndCaseInsensitiveFilters(t *
 	assert.True(t, foundBrandCaseInsensitive, "brand term filter must set case_insensitive=true")
 	assert.True(t, foundVINCaseInsensitive, "vin term filter must set case_insensitive=true")
 	assert.True(t, foundStatusTrue, "status=ACTIVE must resolve to boolean true")
+}
+
+func TestBuildTermQueries_SubstringWildcardsWithoutTopTermsTruncation(t *testing.T) {
+	for _, field := range nonNgramPrefixFields {
+		assert.False(t, strings.Contains(field, ".ngram"), "nonNgramPrefixFields must not contain .ngram field: %s", field)
+	}
+	for _, field := range textSubstringWildcardFields {
+		assert.False(t, strings.Contains(field, ".ngram"), "textSubstringWildcardFields must not contain .ngram field: %s", field)
+	}
+
+	// 3-символьный фрагмент (например, кузов W202 -> "202" или артикул "336") должен искать подстроку
+	// и по текстовым/ключевым полям (name, body_brand, model), и по нормализованным кодам без top_terms_50.
+	q202 := buildTermQueries("202", defaultSearchableFields)
+	rawJSON, err := json.Marshal(q202)
+	require.NoError(t, err)
+	jsonStr := string(rawJSON)
+
+	assert.NotContains(t, jsonStr, "top_terms_50", "wildcard must not truncate matches at 50 terms")
+	assert.Contains(t, jsonStr, `"body_brand":{"boost":1.5,"case_insensitive":true,"value":"*202*"}`)
+	assert.Contains(t, jsonStr, `"name":{"boost":1.5,"case_insensitive":true,"value":"*202*"}`)
+	assert.Contains(t, jsonStr, `"oem_code.normalized":{"boost":2,"case_insensitive":true,"value":"*202*"}`)
+
+	// Неверная раскладка QWERTY ("gjlm" -> "подь") также формирует подстрочный wildcard
+	qQwerty := buildTermQueries("gjlm", defaultSearchableFields)
+	qwertyJSON, err := json.Marshal(qQwerty)
+	require.NoError(t, err)
+	assert.Contains(t, string(qwertyJSON), `*подь*`)
+
+	// Спецсимволы wildcard экранируются безопасно
+	assert.Equal(t, `3s\*fe\?\\1`, escapeWildcardTerm(`3s*fe?\1`))
+}
+
+func TestBuildSearchRelevanceBoosts_IncludesBoolPrefixBoost(t *testing.T) {
+	should := buildSearchRelevanceBoosts("toyota camry", defaultSearchableFields)
+	rawJSON, err := json.Marshal(should)
+	require.NoError(t, err)
+	assert.Contains(t, string(rawJSON), `"type":"bool_prefix"`)
+	assert.Contains(t, string(rawJSON), `"boost":40`)
 }

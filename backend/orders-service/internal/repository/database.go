@@ -22,7 +22,7 @@ func InitDB(cfg *config.Config) (*pgxpool.Pool, error) {
 
 	pgCfg := postgres.Config{
 		DatabaseURL:     cfg.DatabaseURL,
-		MaxConns:        100,
+		MaxConns:        60,
 		MinConns:        10,
 		MaxConnLifetime: 30 * time.Minute,
 		MaxConnIdleTime: 5 * time.Minute,

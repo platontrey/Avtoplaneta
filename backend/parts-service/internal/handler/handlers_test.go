@@ -159,6 +159,9 @@ func (m *MockInventoryService) SavePhotoFromBytes(context.Context, int64, []byte
 
 func (m *MockInventoryService) GetPartByID(ctx context.Context, id int64) (*domain.Part, error) {
 	args := m.Called(ctx, id)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
 	return args.Get(0).(*domain.Part), args.Error(1)
 }
 

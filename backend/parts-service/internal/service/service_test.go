@@ -959,23 +959,23 @@ func (suite *ServiceTestSuite) TestBuildElasticsearchQuery_DigitsAndReleaseDate(
 	assert.Contains(suite.T(), fields, "season^3")
 	assert.Contains(suite.T(), fields, "tire_model^3")
 
-	// Проверяем наличие префиксного поиска bool_prefix и wildcard в termQueries
+	// Проверяем наличие безопасного префиксного поиска bool_prefix (по non-ngram полям) и ограниченного wildcard без query_string explosion
 	hasBoolPrefix := false
-	hasWildcardQuery := false
+	hasBoundedCodeWildcard := false
 	for _, q := range shouldList {
 		if mm, ok := q["multi_match"].(map[string]interface{}); ok {
 			if mm["type"] == "bool_prefix" {
 				hasBoolPrefix = true
 			}
 		}
-		if qs, ok := q["query_string"].(map[string]interface{}); ok {
-			if queryString, ok := qs["query"].(string); ok && strings.HasSuffix(queryString, "*") {
-				hasWildcardQuery = true
-			}
+		if _, ok := q["wildcard"].(map[string]interface{}); ok {
+			hasBoundedCodeWildcard = true
 		}
+		_, hasQueryString := q["query_string"]
+		assert.False(suite.T(), hasQueryString, "query_string с wildcard по 66 полям не должен использоваться (риск too_many_nested_clauses)")
 	}
 	assert.True(suite.T(), hasBoolPrefix, "должен присутствовать bool_prefix для недописанных слов")
-	assert.True(suite.T(), hasWildcardQuery, "должен присутствовать wildcard query для префиксов недописанных слов")
+	assert.True(suite.T(), hasBoundedCodeWildcard, "должен присутствовать ограниченный wildcard query для кодов деталей")
 }
 
 // TestBuildElasticsearchQuery_IncompleteWords - тест поиска по недописанным словам (автодополнение/префикс)
@@ -996,16 +996,27 @@ func (suite *ServiceTestSuite) TestBuildElasticsearchQuery_IncompleteWords() {
 	termCam := mustClauses[1]["bool"].(map[string]interface{})
 	shouldList := termCam["should"].([]map[string]interface{})
 
-	// Должен быть query_string с cam*
-	foundPrefix := false
+	// Префикс "cam" покрывается полями .ngram (edge_ngram) в best_fields и bool_prefix без query_string explosion
+	foundNgramBestFields := false
+	foundBoolPrefix := false
 	for _, q := range shouldList {
-		if qs, ok := q["query_string"].(map[string]interface{}); ok {
-			if qs["query"] == "cam*" {
-				foundPrefix = true
+		if mm, ok := q["multi_match"].(map[string]interface{}); ok {
+			if mm["query"] == "cam" && mm["type"] == "best_fields" {
+				if fields, ok := mm["fields"].([]string); ok {
+					for _, f := range fields {
+						if strings.HasPrefix(f, "model.ngram") {
+							foundNgramBestFields = true
+						}
+					}
+				}
+			}
+			if mm["query"] == "cam" && mm["type"] == "bool_prefix" {
+				foundBoolPrefix = true
 			}
 		}
 	}
-	assert.True(suite.T(), foundPrefix, "должен присутствовать query_string с cam* для поиска недописанного слова")
+	assert.True(suite.T(), foundNgramBestFields, "должен присутствовать multi_match с model.ngram для поиска недописанного слова")
+	assert.True(suite.T(), foundBoolPrefix, "должен присутствовать bool_prefix для не-ngram текстовых полей")
 }
 
 // TestBuildElasticsearchQuery_BrandAndModelFilters - тест гибкой фильтрации бренда, модели и года

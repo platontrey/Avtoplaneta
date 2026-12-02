@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/elastic/go-elasticsearch/v8"
 	"github.com/elastic/go-elasticsearch/v8/esapi"
 
 	"avtoplaneta/pkg/logger"
@@ -62,7 +63,11 @@ func partToESPart(part *domain.Part) ElasticsearchPart {
 }
 
 func (c *Client) IndexPart(ctx context.Context, part *domain.Part) error {
-	if c == nil || c.es == nil {
+	es := c.getES()
+	if es == nil {
+		if c != nil && c.url != "" {
+			return errESNotConnected
+		}
 		return nil
 	}
 
@@ -79,7 +84,7 @@ func (c *Client) IndexPart(ctx context.Context, part *domain.Part) error {
 		Refresh:    "true",
 	}
 
-	res, err := req.Do(ctx, c.es)
+	res, err := req.Do(ctx, es)
 	if err != nil {
 		RecordESError()
 		return fmt.Errorf("error indexing part: %w", err)
@@ -95,7 +100,14 @@ func (c *Client) IndexPart(ctx context.Context, part *domain.Part) error {
 }
 
 func (c *Client) BulkIndexParts(ctx context.Context, parts []domain.Part) error {
-	if c == nil || c.es == nil || len(parts) == 0 {
+	es := c.getES()
+	if es == nil {
+		if c != nil && c.url != "" && len(parts) > 0 {
+			return errESNotConnected
+		}
+		return nil
+	}
+	if len(parts) == 0 {
 		return nil
 	}
 
@@ -109,7 +121,7 @@ func (c *Client) BulkIndexParts(ctx context.Context, parts []domain.Part) error 
 		}
 
 		batch := parts[i:end]
-		if err := c.indexPartsBatch(ctx, batch, i+1, end); err != nil {
+		if err := c.indexPartsBatch(ctx, es, batch, i+1, end); err != nil {
 			return err
 		}
 
@@ -151,14 +163,14 @@ type bulkResponseBody struct {
 	Items  []map[string]bulkItemOp `json:"items"`
 }
 
-func (c *Client) indexPartsBatch(ctx context.Context, batch []domain.Part, startIdx, endIdx int) error {
+func (c *Client) indexPartsBatch(ctx context.Context, es *elasticsearch.Client, batch []domain.Part, startIdx, endIdx int) error {
 	buf := buildBulkPayload(ctx, batch)
 	req := esapi.BulkRequest{
 		Index: "parts",
 		Body:  &buf,
 	}
 
-	res, err := req.Do(ctx, c.es)
+	res, err := req.Do(ctx, es)
 	if err != nil {
 		RecordESError()
 		return fmt.Errorf("ошибка отправки bulk-запроса (%d-%d): %w", startIdx, endIdx, err)
@@ -205,7 +217,11 @@ func logBulkErrors(ctx context.Context, items []map[string]bulkItemOp) {
 }
 
 func (c *Client) DeletePartFromIndex(ctx context.Context, partID int64) error {
-	if c == nil || c.es == nil {
+	es := c.getES()
+	if es == nil {
+		if c != nil && c.url != "" {
+			return errESNotConnected
+		}
 		return nil
 	}
 
@@ -215,7 +231,7 @@ func (c *Client) DeletePartFromIndex(ctx context.Context, partID int64) error {
 		Refresh:    "true",
 	}
 
-	res, err := req.Do(ctx, c.es)
+	res, err := req.Do(ctx, es)
 	if err != nil {
 		RecordESError()
 		return fmt.Errorf("error deleting part: %w", err)
@@ -231,7 +247,14 @@ func (c *Client) DeletePartFromIndex(ctx context.Context, partID int64) error {
 }
 
 func (c *Client) BulkDeletePartsFromIndex(ctx context.Context, ids []int64) error {
-	if c == nil || c.es == nil || len(ids) == 0 {
+	es := c.getES()
+	if es == nil {
+		if c != nil && c.url != "" && len(ids) > 0 {
+			return errESNotConnected
+		}
+		return nil
+	}
+	if len(ids) == 0 {
 		return nil
 	}
 
@@ -254,7 +277,7 @@ func (c *Client) BulkDeletePartsFromIndex(ctx context.Context, ids []int64) erro
 			Body:  &buf,
 		}
 
-		res, err := req.Do(ctx, c.es)
+		res, err := req.Do(ctx, es)
 		if err != nil {
 			RecordESError()
 			return fmt.Errorf("ошибка отправки bulk-delete запроса (%d-%d): %w", i+1, end, err)
