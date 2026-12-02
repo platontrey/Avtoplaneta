@@ -170,6 +170,10 @@ func (m *MockRepository) MarkOutboxEventProcessed(ctx context.Context, id int64)
 	return m.Called(ctx, id).Error(0)
 }
 
+func (m *MockRepository) MarkOutboxEventsProcessed(ctx context.Context, ids []int64) error {
+	return m.Called(ctx, ids).Error(0)
+}
+
 func (m *MockRepository) MarkOutboxEventFailed(ctx context.Context, id int64, lastErr string) error {
 	return m.Called(ctx, id, lastErr).Error(0)
 }
@@ -200,6 +204,14 @@ func (m *MockESClient) SearchParts(ctx context.Context, query map[string]interfa
 	return args.Get(0).([]search.SearchHit), args.Get(1).(int64), args.Error(2)
 }
 
+type MockBulkESClient struct {
+	MockESClient
+}
+
+func (m *MockBulkESClient) BulkDeletePartsFromIndex(ctx context.Context, ids []int64) error {
+	return m.Called(ctx, ids).Error(0)
+}
+
 func TestDispatcher_ProcessEvent_PartCreated_Success(t *testing.T) {
 	mockRepo := new(MockRepository)
 	mockES := new(MockESClient)
@@ -227,13 +239,13 @@ func TestDispatcher_ProcessEvent_PartCreated_Success(t *testing.T) {
 		Status:        "pending",
 	}
 
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{event}, nil).Once()
 	mockRepo.On("FindByID", mock.Anything, int64(101)).Return(testPart, nil)
 	mockES.On("IndexPart", mock.Anything, testPart).Return(nil)
 	mockRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(1)).Return(nil)
 
 	// Следующий вызов вернет пустой список, чтобы цикл не зациклился
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{}, nil)
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
@@ -260,10 +272,10 @@ func TestDispatcher_ProcessEvent_PartDeleted(t *testing.T) {
 		Status:        "pending",
 	}
 
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{event}, nil).Once()
 	mockES.On("DeletePartFromIndex", mock.Anything, int64(102)).Return(nil)
 	mockRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(2)).Return(nil)
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{}, nil)
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
@@ -290,12 +302,12 @@ func TestDispatcher_ProcessEvent_PartDeleted_ESFailure_MarksFailed(t *testing.T)
 		Status:        "pending",
 	}
 
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{event}, nil).Once()
 	mockES.On("DeletePartFromIndex", mock.Anything, int64(202)).Return(errors.New("es down"))
 	mockRepo.On("MarkOutboxEventFailed", mock.Anything, int64(20), mock.MatchedBy(func(errStr string) bool {
 		return assert.Contains(t, errStr, "failed to delete part 202 from Elasticsearch")
 	})).Return(nil)
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{}, nil)
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
@@ -330,11 +342,11 @@ func TestDispatcher_ProcessEvent_SoldPart_DeletesFromES(t *testing.T) {
 		Status:        "pending",
 	}
 
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{event}, nil).Once()
 	mockRepo.On("FindByID", mock.Anything, int64(303)).Return(soldPart, nil)
 	mockES.On("DeletePartFromIndex", mock.Anything, int64(303)).Return(nil)
 	mockRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(30)).Return(nil)
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{}, nil)
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
@@ -371,11 +383,11 @@ func TestDispatcher_ProcessEvent_MarkedForDeletionPart_DeletesFromES(t *testing.
 		Status:        "pending",
 	}
 
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{event}, nil).Once()
 	mockRepo.On("FindByID", mock.Anything, int64(304)).Return(markedPart, nil)
 	mockES.On("DeletePartFromIndex", mock.Anything, int64(304)).Return(nil)
 	mockRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(31)).Return(nil)
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{}, nil)
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
@@ -412,13 +424,13 @@ func TestDispatcher_ProcessEvent_ESFailure_MarksFailed(t *testing.T) {
 
 	esErr := errors.New("connection timeout to elasticsearch")
 
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{event}, nil).Once()
 	mockRepo.On("FindByID", mock.Anything, int64(103)).Return(testPart, nil)
 	mockES.On("IndexPart", mock.Anything, testPart).Return(esErr)
 	mockRepo.On("MarkOutboxEventFailed", mock.Anything, int64(3), mock.MatchedBy(func(errStr string) bool {
 		return assert.Contains(t, errStr, "failed to index part 103 in Elasticsearch")
 	})).Return(nil)
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{}, nil)
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
@@ -445,11 +457,11 @@ func TestDispatcher_ProcessEvent_PartNotFoundInDB(t *testing.T) {
 		Status:        "pending",
 	}
 
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{event}, nil).Once()
 	mockRepo.On("FindByID", mock.Anything, int64(104)).Return(nil, pgx.ErrNoRows)
 	mockES.On("DeletePartFromIndex", mock.Anything, int64(104)).Return(nil)
 	mockRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(4)).Return(nil)
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{}, nil)
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
@@ -476,13 +488,13 @@ func TestDispatcher_ProcessEvent_PartNotFoundInDB_ESFailure_MarksFailed(t *testi
 		Status:        "pending",
 	}
 
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{event}, nil).Once()
 	mockRepo.On("FindByID", mock.Anything, int64(140)).Return(nil, pgx.ErrNoRows)
 	mockES.On("DeletePartFromIndex", mock.Anything, int64(140)).Return(errors.New("es timeout"))
 	mockRepo.On("MarkOutboxEventFailed", mock.Anything, int64(40), mock.MatchedBy(func(errStr string) bool {
 		return assert.Contains(t, errStr, "failed to delete part 140 from Elasticsearch")
 	})).Return(nil)
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{}, nil)
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
@@ -509,12 +521,86 @@ func TestDispatcher_ProcessEvent_UnknownEventType(t *testing.T) {
 		Status:        "pending",
 	}
 
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{event}, nil).Once()
 	mockRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(5)).Return(nil)
-	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{}, nil)
 
 	err := dispatcher.Start(ctx)
 	assert.NoError(t, err)
 
 	mockRepo.AssertExpectations(t)
+}
+
+func TestDispatcher_ProcessBatch_MixedUpsertAndDelete_Success(t *testing.T) {
+	mockRepo := new(MockRepository)
+	mockES := new(MockBulkESClient)
+
+	dispatcher := NewDispatcher(nil, mockRepo, mockES, nil)
+	dispatcher.pollInterval = 10 * time.Millisecond
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+
+	visiblePart := domain.Part{
+		PartCore: domain.PartCore{ID: 101, Name: "Фара", Quantity: 1},
+	}
+	soldPart := domain.Part{
+		PartCore: domain.PartCore{ID: 102, Name: "Капот", Quantity: constants.PartQuantitySold},
+	}
+
+	events := []sqlc.OutboxEvent{
+		{ID: 1, AggregateType: "part", AggregateID: 101, EventType: constants.EventPartUpdated, Status: "pending"},
+		{ID: 2, AggregateType: "part", AggregateID: 101, EventType: constants.EventPartPhotosUpdated, Status: "pending"},
+		{ID: 3, AggregateType: "part", AggregateID: 102, EventType: constants.EventPartUpdated, Status: "pending"},
+		{ID: 4, AggregateType: "part", AggregateID: 103, EventType: constants.EventPartDeleted, Status: "pending"},
+	}
+
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return(events, nil).Once()
+	mockRepo.On("FindWithFilters", mock.Anything, map[string]interface{}{"ids_in": []int64{101, 102}}, int64(0), 2).
+		Return([]domain.Part{visiblePart, soldPart}, nil).Once()
+	mockES.On("BulkIndexParts", mock.Anything, []domain.Part{visiblePart}).Return(nil).Once()
+	mockES.On("BulkDeletePartsFromIndex", mock.Anything, []int64{102, 103}).Return(nil).Once()
+	mockRepo.On("MarkOutboxEventsProcessed", mock.Anything, []int64{1, 2, 3, 4}).Return(nil).Once()
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{}, nil)
+
+	err := dispatcher.Start(ctx)
+	assert.NoError(t, err)
+	mockRepo.AssertExpectations(t)
+	mockES.AssertExpectations(t)
+}
+
+func TestDispatcher_ProcessBatch_BulkIndexFailure_KeepsDeleteSuccess(t *testing.T) {
+	mockRepo := new(MockRepository)
+	mockES := new(MockBulkESClient)
+
+	dispatcher := NewDispatcher(nil, mockRepo, mockES, nil)
+	dispatcher.pollInterval = 10 * time.Millisecond
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+
+	visiblePart := domain.Part{
+		PartCore: domain.PartCore{ID: 201, Name: "Крыло", Quantity: 2},
+	}
+
+	events := []sqlc.OutboxEvent{
+		{ID: 11, AggregateType: "part", AggregateID: 201, EventType: constants.EventPartCreated, Status: "pending"},
+		{ID: 12, AggregateType: "part", AggregateID: 202, EventType: constants.EventPartDeleted, Status: "pending"},
+	}
+
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return(events, nil).Once()
+	mockRepo.On("FindWithFilters", mock.Anything, map[string]interface{}{"ids_in": []int64{201}}, int64(0), 1).
+		Return([]domain.Part{visiblePart}, nil).Once()
+	mockES.On("BulkIndexParts", mock.Anything, []domain.Part{visiblePart}).Return(errors.New("es timeout")).Once()
+	mockES.On("BulkDeletePartsFromIndex", mock.Anything, []int64{202}).Return(nil).Once()
+	mockRepo.On("MarkOutboxEventFailed", mock.Anything, int64(11), mock.MatchedBy(func(errStr string) bool {
+		return assert.Contains(t, errStr, "failed to bulk index parts in Elasticsearch")
+	})).Return(nil).Once()
+	mockRepo.On("MarkOutboxEventsProcessed", mock.Anything, []int64{12}).Return(nil).Once()
+	mockRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(200)).Return([]sqlc.OutboxEvent{}, nil)
+
+	err := dispatcher.Start(ctx)
+	assert.NoError(t, err)
+	mockRepo.AssertExpectations(t)
+	mockES.AssertExpectations(t)
 }

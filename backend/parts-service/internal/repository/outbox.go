@@ -17,6 +17,11 @@ type OutboxStore interface {
 	CleanupProcessedOutboxEvents(ctx context.Context) error
 }
 
+// OutboxBatchStore опциональный интерфейс для пакетной пометки обработанных outbox-событий.
+type OutboxBatchStore interface {
+	MarkOutboxEventsProcessed(ctx context.Context, ids []int64) error
+}
+
 // OutboxTxProvider позволяет привязать Outbox-операции к открытой транзакции pgx.Tx,
 // чтобы блокировки FOR UPDATE SKIP LOCKED удерживались на время обработки пачки.
 type OutboxTxProvider interface {
@@ -33,6 +38,10 @@ func (s *txOutboxStore) FetchPendingOutboxEvents(ctx context.Context, limit int3
 
 func (s *txOutboxStore) MarkOutboxEventProcessed(ctx context.Context, id int64) error {
 	return s.queries.MarkOutboxEventProcessed(ctx, id)
+}
+
+func (s *txOutboxStore) MarkOutboxEventsProcessed(ctx context.Context, ids []int64) error {
+	return s.queries.MarkOutboxEventsProcessed(ctx, ids)
 }
 
 func (s *txOutboxStore) MarkOutboxEventFailed(ctx context.Context, id int64, lastErr string) error {
@@ -58,6 +67,10 @@ func (r *partRepository) FetchPendingOutboxEvents(ctx context.Context, limit int
 
 func (r *partRepository) MarkOutboxEventProcessed(ctx context.Context, id int64) error {
 	return r.queries.MarkOutboxEventProcessed(ctx, id)
+}
+
+func (r *partRepository) MarkOutboxEventsProcessed(ctx context.Context, ids []int64) error {
+	return r.queries.MarkOutboxEventsProcessed(ctx, ids)
 }
 
 func (r *partRepository) MarkOutboxEventFailed(ctx context.Context, id int64, lastErr string) error {

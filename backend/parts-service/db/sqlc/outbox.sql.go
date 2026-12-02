@@ -153,3 +153,18 @@ func (q *Queries) MarkOutboxEventProcessed(ctx context.Context, id int64) error 
 	_, err := q.db.Exec(ctx, MarkOutboxEventProcessed, id)
 	return err
 }
+
+const MarkOutboxEventsProcessed = `-- name: MarkOutboxEventsProcessed :exec
+UPDATE outbox_events
+SET status = 'processed',
+    processed_at = NOW(),
+    locked_until = NULL,
+    next_retry_at = NULL,
+    last_error = NULL
+WHERE id = ANY($1::bigint[])
+`
+
+func (q *Queries) MarkOutboxEventsProcessed(ctx context.Context, ids []int64) error {
+	_, err := q.db.Exec(ctx, MarkOutboxEventsProcessed, ids)
+	return err
+}

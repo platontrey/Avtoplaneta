@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,9 +22,14 @@ import (
 )
 
 const (
-	statisticsCacheKey             = "parts:statistics"
-	defaultOutboxPollInterval      = 500 * time.Millisecond
+	statisticsCacheKey        = "parts:statistics"
+	defaultOutboxPollInterval = 500 * time.Millisecond
+	defaultOutboxBatchSize    = 200
 )
+
+type bulkDeleterESClient interface {
+	BulkDeletePartsFromIndex(ctx context.Context, ids []int64) error
+}
 
 // Dispatcher отвечает за надежную асинхронную обработку событий transactional outbox
 // в parts-service на базе универсального движка pkg/outbox.Dispatcher.
@@ -71,6 +77,18 @@ func (s *outboxStorageAdapter) MarkOutboxEventProcessed(ctx context.Context, id 
 	return s.store.MarkOutboxEventProcessed(ctx, id)
 }
 
+func (s *outboxStorageAdapter) MarkOutboxEventsProcessed(ctx context.Context, ids []int64) error {
+	if batchStore, ok := s.store.(repository.OutboxBatchStore); ok {
+		return batchStore.MarkOutboxEventsProcessed(ctx, ids)
+	}
+	for _, id := range ids {
+		if err := s.store.MarkOutboxEventProcessed(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *outboxStorageAdapter) MarkOutboxEventFailed(ctx context.Context, id int64, lastErr string) error {
 	return s.store.MarkOutboxEventFailed(ctx, id, lastErr)
 }
@@ -92,7 +110,7 @@ func NewDispatcher(
 		esClient:     esClient,
 		redisClient:  redisClient,
 		pollInterval: defaultOutboxPollInterval,
-		batchSize:    50,
+		batchSize:    defaultOutboxBatchSize,
 	}
 }
 
@@ -105,10 +123,21 @@ func (d *Dispatcher) Start(ctx context.Context) error {
 		BatchSize:    d.batchSize,
 		PollInterval: d.pollInterval,
 		Metrics:      metrics.NewOutboxMetrics("parts-service"),
+		BatchHandler: d.processBatch,
 	}
 
 	d.inner = outbox.NewDispatcher(d.pool, storage, d.processEvent, opts)
 	return d.inner.Start(ctx)
+}
+
+func isPartUpsertEvent(eventType string) bool {
+	return eventType == constants.EventPartCreated ||
+		eventType == constants.EventPartUpdated ||
+		eventType == constants.EventPartPhotosUpdated
+}
+
+func isKnownPartEvent(eventType string) bool {
+	return isPartUpsertEvent(eventType) || eventType == constants.EventPartDeleted
 }
 
 // processEvent диспетчеризирует обработку отдельного события
@@ -124,6 +153,167 @@ func (d *Dispatcher) processEvent(ctx context.Context, event outbox.Event) error
 			slog.String("event_type", event.EventType))
 		return nil
 	}
+}
+
+// processBatch пакетно обрабатывает несколько outbox-событий:
+// 1) дедуплицирует по AggregateID (побеждает последнее событие в пачке),
+// 2) загружает детали одним SQL-запросом FindWithFilters,
+// 3) индексирует/удаляет в ES через BulkIndexParts и BulkDeletePartsFromIndex,
+// 4) сбрасывает кэш статистики и публикует события в Redis Stream через Pipeline.
+func (d *Dispatcher) processBatch(ctx context.Context, events []outbox.Event) map[int64]error {
+	errs := make(map[int64]error)
+	latestByPart := make(map[int64]outbox.Event, len(events))
+	knownEvents := make([]outbox.Event, 0, len(events))
+
+	for _, event := range events {
+		if !isKnownPartEvent(event.EventType) {
+			slog.WarnContext(ctx, "Outbox dispatcher: unknown event type in batch, skipping",
+				slog.Int64("event_id", event.ID),
+				slog.String("event_type", event.EventType))
+			continue
+		}
+		knownEvents = append(knownEvents, event)
+		latestByPart[event.AggregateID] = event
+	}
+
+	if len(knownEvents) == 0 {
+		return errs
+	}
+
+	upsertIDs := make([]int64, 0, len(latestByPart))
+	deleteIDSet := make(map[int64]struct{})
+	for partID, latest := range latestByPart {
+		if latest.EventType == constants.EventPartDeleted {
+			deleteIDSet[partID] = struct{}{}
+		} else {
+			upsertIDs = append(upsertIDs, partID)
+		}
+	}
+	sort.Slice(upsertIDs, func(i, j int) bool { return upsertIDs[i] < upsertIDs[j] })
+
+	var toIndex []domain.Part
+	indexIDSet := make(map[int64]struct{}, len(upsertIDs))
+	dbFailedIDSet := make(map[int64]error)
+
+	if len(upsertIDs) > 0 {
+		parts, err := d.repo.FindWithFilters(ctx, map[string]interface{}{"ids_in": upsertIDs}, 0, len(upsertIDs))
+		if err != nil {
+			dbErr := fmt.Errorf("failed to fetch parts batch from DB: %w", err)
+			for _, id := range upsertIDs {
+				dbFailedIDSet[id] = dbErr
+			}
+		} else {
+			partsByID := make(map[int64]domain.Part, len(parts))
+			for _, p := range parts {
+				partsByID[p.ID] = p
+			}
+			for _, id := range upsertIDs {
+				part, exists := partsByID[id]
+				if !exists {
+					deleteIDSet[id] = struct{}{}
+					continue
+				}
+				if constants.IsVisiblePart(int32(part.Quantity)) && part.ToDeleteAt == nil {
+					toIndex = append(toIndex, part)
+					indexIDSet[id] = struct{}{}
+				} else {
+					deleteIDSet[id] = struct{}{}
+				}
+			}
+		}
+	}
+
+	var bulkIndexErr error
+	deleteErrByPart := make(map[int64]error)
+
+	if d.esClient != nil {
+		if len(toIndex) > 0 {
+			if err := d.esClient.BulkIndexParts(ctx, toIndex); err != nil {
+				bulkIndexErr = fmt.Errorf("failed to bulk index parts in Elasticsearch: %w", err)
+			}
+		}
+
+		if len(deleteIDSet) > 0 {
+			toDeleteIDs := make([]int64, 0, len(deleteIDSet))
+			for id := range deleteIDSet {
+				toDeleteIDs = append(toDeleteIDs, id)
+			}
+			sort.Slice(toDeleteIDs, func(i, j int) bool { return toDeleteIDs[i] < toDeleteIDs[j] })
+
+			if bulkDel, ok := d.esClient.(bulkDeleterESClient); ok {
+				if err := bulkDel.BulkDeletePartsFromIndex(ctx, toDeleteIDs); err != nil {
+					bulkDelErr := fmt.Errorf("failed to bulk delete parts from Elasticsearch: %w", err)
+					for _, id := range toDeleteIDs {
+						deleteErrByPart[id] = bulkDelErr
+					}
+				}
+			} else {
+				for _, id := range toDeleteIDs {
+					if err := d.esClient.DeletePartFromIndex(ctx, id); err != nil {
+						deleteErrByPart[id] = fmt.Errorf("failed to delete part %d from Elasticsearch: %w", id, err)
+					}
+				}
+			}
+		}
+	}
+
+	type publishTask struct {
+		eventID         int64
+		partID          int64
+		streamEventType string
+	}
+	toPublish := make([]publishTask, 0, len(knownEvents))
+
+	for _, event := range knownEvents {
+		if dbErr, hasDBErr := dbFailedIDSet[event.AggregateID]; hasDBErr {
+			errs[event.ID] = dbErr
+			continue
+		}
+		if _, isIndexTarget := indexIDSet[event.AggregateID]; isIndexTarget && bulkIndexErr != nil {
+			errs[event.ID] = bulkIndexErr
+			continue
+		}
+		if delErr, hasDelErr := deleteErrByPart[event.AggregateID]; hasDelErr {
+			errs[event.ID] = delErr
+			continue
+		}
+
+		streamType := constants.EventPartDeleteRequested
+		if event.EventType != constants.EventPartDeleted {
+			if _, visible := indexIDSet[event.AggregateID]; visible {
+				streamType = constants.EventPartIndexRequested
+			}
+		}
+		toPublish = append(toPublish, publishTask{
+			eventID:         event.ID,
+			partID:          event.AggregateID,
+			streamEventType: streamType,
+		})
+	}
+
+	if d.redisClient != nil && len(toPublish) > 0 {
+		pipe := d.redisClient.Pipeline()
+		pipe.Del(ctx, statisticsCacheKey)
+		for _, task := range toPublish {
+			pipe.XAdd(ctx, &redis.XAddArgs{
+				Stream: constants.StreamOrdersEvents,
+				Values: map[string]interface{}{
+					"type":    task.streamEventType,
+					"part_id": fmt.Sprintf("%d", task.partID),
+					"source":  "outbox",
+				},
+			})
+		}
+		if _, err := pipe.Exec(ctx); err != nil {
+			slog.WarnContext(ctx, "Outbox dispatcher: failed batch Redis cache invalidation / stream publish", logger.Err(err))
+			redisErr := fmt.Errorf("failed to publish batch events to Redis: %w", err)
+			for _, task := range toPublish {
+				errs[task.eventID] = redisErr
+			}
+		}
+	}
+
+	return errs
 }
 
 // handlePartUpsert синхронизирует состояние созданной или обновленной детали с ES и Redis

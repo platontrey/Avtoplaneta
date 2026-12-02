@@ -38,8 +38,17 @@ type TransactionalStorage interface {
 	WithTx(tx pgx.Tx) Storage
 }
 
+// BatchStorage опциональный интерфейс для пакетной пометки обработанных событий одним SQL-запросом.
+type BatchStorage interface {
+	MarkOutboxEventsProcessed(ctx context.Context, ids []int64) error
+}
+
 // Handler функция обработки отдельного outbox-события
 type Handler func(ctx context.Context, event Event) error
+
+// BatchHandler функция пакетной обработки набора outbox-событий.
+// Возвращает карту ошибок по ID события; события, отсутствующие в карте (или с nil), считаются обработанными.
+type BatchHandler func(ctx context.Context, events []Event) map[int64]error
 
 // MetricsRecorder интерфейс для записи Prometheus метрик диспетчера
 type MetricsRecorder interface {
@@ -90,6 +99,7 @@ type Options struct {
 	CleanupInterval      time.Duration           // Период запуска очистки старых событий (default: 1h)
 	Metrics              MetricsRecorder         // Опциональный сборщик метрик
 	Logger               *slog.Logger            // Опциональный логгер с контекстом сервиса
+	BatchHandler         BatchHandler            // Опциональный пакетный обработчик при len(events) > 1
 }
 
 // Dispatcher управляет надежным циклом Transactional Outbox (LISTEN/NOTIFY, Claim-Lease, поллинг, обработка, retry, cleanup)
@@ -288,11 +298,15 @@ func (d *Dispatcher) ProcessPendingEvents(ctx context.Context) {
 			return
 		}
 
-		for _, event := range events {
-			if ctx.Err() != nil {
-				return
+		if d.opts.BatchHandler != nil && len(events) > 1 {
+			d.processEventBatch(ctx, d.storage, events)
+		} else {
+			for _, event := range events {
+				if ctx.Err() != nil {
+					return
+				}
+				d.processSingleEvent(ctx, d.storage, event)
 			}
-			d.processSingleEvent(ctx, d.storage, event)
 		}
 
 		// Если пачка меньше лимита, значит очередь исчерпана
@@ -365,5 +379,63 @@ func (d *Dispatcher) processSingleEvent(ctx context.Context, storage Storage, ev
 			slog.Any("error", markErr),
 			slog.Int64("event_id", event.ID),
 		)
+	}
+}
+
+// processEventBatch обрабатывает пачку событий через BatchHandler, записывает метрики и пакетно фиксирует статус.
+func (d *Dispatcher) processEventBatch(ctx context.Context, storage Storage, events []Event) {
+	start := time.Now()
+	errs := d.opts.BatchHandler(ctx, events)
+	perEventDuration := time.Since(start).Seconds() / float64(len(events))
+
+	succeededIDs := make([]int64, 0, len(events))
+	for _, event := range events {
+		if err := errs[event.ID]; err != nil {
+			if d.opts.Metrics != nil {
+				d.opts.Metrics.RecordEventFailed(event.EventType, perEventDuration)
+			}
+			d.log.ErrorContext(ctx, "Failed to process outbox event in batch",
+				slog.Any("error", err),
+				slog.Int64("event_id", event.ID),
+				slog.String("event_type", event.EventType),
+				slog.Int64("aggregate_id", event.AggregateID),
+				slog.String("aggregate_type", event.AggregateType),
+			)
+			if markErr := storage.MarkOutboxEventFailed(ctx, event.ID, err.Error()); markErr != nil {
+				d.log.ErrorContext(ctx, "Failed to mark event as failed",
+					slog.Any("error", markErr),
+					slog.Int64("event_id", event.ID),
+				)
+			}
+			continue
+		}
+
+		if d.opts.Metrics != nil {
+			d.opts.Metrics.RecordEventProcessed(event.EventType, perEventDuration)
+		}
+		succeededIDs = append(succeededIDs, event.ID)
+	}
+
+	if len(succeededIDs) == 0 {
+		return
+	}
+
+	if batchStore, ok := storage.(BatchStorage); ok {
+		if markErr := batchStore.MarkOutboxEventsProcessed(ctx, succeededIDs); markErr != nil {
+			d.log.ErrorContext(ctx, "Failed to batch mark events as processed",
+				slog.Any("error", markErr),
+				slog.Int("count", len(succeededIDs)),
+			)
+		}
+		return
+	}
+
+	for _, id := range succeededIDs {
+		if markErr := storage.MarkOutboxEventProcessed(ctx, id); markErr != nil {
+			d.log.ErrorContext(ctx, "Failed to mark event as processed",
+				slog.Any("error", markErr),
+				slog.Int64("event_id", id),
+			)
+		}
 	}
 }

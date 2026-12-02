@@ -42,6 +42,10 @@ func (m *MockStorage) CleanupProcessedOutboxEvents(ctx context.Context) error {
 	return m.Called(ctx).Error(0)
 }
 
+func (m *MockStorage) MarkOutboxEventsProcessed(ctx context.Context, ids []int64) error {
+	return m.Called(ctx, ids).Error(0)
+}
+
 type MockMetrics struct {
 	mu        sync.Mutex
 	processed map[string]int
@@ -188,5 +192,87 @@ func TestDispatcher_CleanupLoop(t *testing.T) {
 	assert.NoError(t, err)
 
 	storage.AssertCalled(t, "CleanupProcessedOutboxEvents", mock.Anything)
+	assertNoDispatcherGoroutineLeak(t)
+}
+
+func TestDispatcher_ProcessBatch_Success(t *testing.T) {
+	storage := new(MockStorage)
+	metrics := newMockMetrics()
+
+	events := []Event{
+		{ID: 1, AggregateType: "part", AggregateID: 10, EventType: "part_created"},
+		{ID: 2, AggregateType: "part", AggregateID: 20, EventType: "part_updated"},
+	}
+
+	storage.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return(events, nil).Once()
+	storage.On("MarkOutboxEventsProcessed", mock.Anything, []int64{1, 2}).Return(nil).Once()
+	storage.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]Event{}, nil)
+
+	singleCalled := false
+	batchCalled := false
+	dispatcher := NewDispatcher(nil, storage, func(ctx context.Context, e Event) error {
+		singleCalled = true
+		return nil
+	}, Options{
+		Name:         "Parts",
+		BatchSize:    50,
+		PollInterval: 10 * time.Millisecond,
+		Metrics:      metrics,
+		BatchHandler: func(ctx context.Context, got []Event) map[int64]error {
+			batchCalled = true
+			assert.Len(t, got, 2)
+			return nil
+		},
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+
+	err := dispatcher.Start(ctx)
+	assert.NoError(t, err)
+	assert.True(t, batchCalled)
+	assert.False(t, singleCalled)
+	assert.Equal(t, 1, metrics.processed["part_created"])
+	assert.Equal(t, 1, metrics.processed["part_updated"])
+	storage.AssertExpectations(t)
+	assertNoDispatcherGoroutineLeak(t)
+}
+
+func TestDispatcher_ProcessBatch_PartialFailure(t *testing.T) {
+	storage := new(MockStorage)
+	metrics := newMockMetrics()
+
+	events := []Event{
+		{ID: 11, AggregateType: "part", AggregateID: 110, EventType: "part_updated"},
+		{ID: 12, AggregateType: "part", AggregateID: 120, EventType: "part_deleted"},
+	}
+
+	storage.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return(events, nil).Once()
+	storage.On("MarkOutboxEventFailed", mock.Anything, int64(11), "es bulk error").Return(nil).Once()
+	storage.On("MarkOutboxEventsProcessed", mock.Anything, []int64{12}).Return(nil).Once()
+	storage.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]Event{}, nil)
+
+	dispatcher := NewDispatcher(nil, storage, func(ctx context.Context, e Event) error {
+		return nil
+	}, Options{
+		Name:         "Parts",
+		BatchSize:    50,
+		PollInterval: 10 * time.Millisecond,
+		Metrics:      metrics,
+		BatchHandler: func(ctx context.Context, got []Event) map[int64]error {
+			return map[int64]error{
+				11: errors.New("es bulk error"),
+			}
+		},
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+
+	err := dispatcher.Start(ctx)
+	assert.NoError(t, err)
+	assert.Equal(t, 1, metrics.failed["part_updated"])
+	assert.Equal(t, 1, metrics.processed["part_deleted"])
+	storage.AssertExpectations(t)
 	assertNoDispatcherGoroutineLeak(t)
 }

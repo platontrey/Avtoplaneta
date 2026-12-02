@@ -48,6 +48,15 @@ SET status = 'processed',
     last_error = NULL
 WHERE id = sqlc.arg(id);
 
+-- name: MarkOutboxEventsProcessed :exec
+UPDATE outbox_events
+SET status = 'processed',
+    processed_at = NOW(),
+    locked_until = NULL,
+    next_retry_at = NULL,
+    last_error = NULL
+WHERE id = ANY(sqlc.arg(ids)::bigint[]);
+
 -- name: MarkOutboxEventFailed :exec
 UPDATE outbox_events
 SET retry_count = retry_count + 1,
