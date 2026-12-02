@@ -49,7 +49,7 @@ func buildQueryFilters(params domain.InventoryQueryParams) []esClause {
 		{"color.text", params.Color},
 	} {
 		if item.value != "" {
-			filter = append(filter, esMatch(item.field, item.value, 0))
+			filter = append(filter, esMatch(item.field, item.value))
 		}
 	}
 
@@ -91,10 +91,10 @@ func appendCategoryFilter(filter *[]esClause, category string) {
 	should := make([]esClause, 0, len(variants)*4)
 	for _, v := range variants {
 		should = append(should,
-			esTermCI("category", v, 0),
-			esMatch("category.text", v, 0),
-			esMatch("category.ngram", v, 0),
-			esWildcardCI("category", "*"+strings.ToLower(v)+"*", 0),
+			esTermCI("category", v),
+			esMatch("category.text", v),
+			esMatch("category.ngram", v),
+			esWildcardCI("category", "*"+strings.ToLower(v)+"*"),
 		)
 	}
 	*filter = append(*filter, esShouldMin(should, 1))
@@ -115,7 +115,7 @@ func appendStatusFilter(filter *[]esClause, status string) {
 	}
 	normalized := strings.ToLower(strings.TrimSpace(status))
 	active := normalized == "true" || normalized == "active" || normalized == "1" || normalized == "yes" || normalized == "on"
-	*filter = append(*filter, esTerm("status", active, 0))
+	*filter = append(*filter, esTerm("status", active))
 }
 
 func appendFlexibleTextFilter(filter *[]esClause, field, value string) {
@@ -123,10 +123,10 @@ func appendFlexibleTextFilter(filter *[]esClause, field, value string) {
 		return
 	}
 	*filter = append(*filter, esShouldMin([]esClause{
-		esTermCI(field, value, 0),
-		esMatch(field+".text", value, 0),
-		esMatch(field+".ngram", value, 0),
-		esWildcardCI(field, "*"+strings.ToLower(value)+"*", 0),
+		esTermCI(field, value),
+		esMatch(field+".text", value),
+		esMatch(field+".ngram", value),
+		esWildcardCI(field, "*"+strings.ToLower(value)+"*"),
 	}, 1))
 }
 
@@ -135,8 +135,8 @@ func appendKeywordOrTextFilter(filter *[]esClause, field, value string) {
 		return
 	}
 	*filter = append(*filter, esShouldMin([]esClause{
-		esTermCI(field, value, 0),
-		esMatch(field+".text", value, 0),
+		esTermCI(field, value),
+		esMatch(field+".text", value),
 	}, 1))
 }
 
@@ -145,13 +145,13 @@ func appendPartCodeFilter(filter *[]esClause, field, value string) {
 		return
 	}
 	should := []esClause{
-		esTermCI(field, value, 0),
-		esTermCI(field+".normalized", value, 0),
+		esTermCI(field, value),
+		esTermCI(field+".normalized", value),
 	}
 	if clean := CleanPartNumber(value); clean != "" && clean != value {
 		should = append(should,
-			esTermCI(field, clean, 0),
-			esTermCI(field+".normalized", clean, 0),
+			esTermCI(field, clean),
+			esTermCI(field+".normalized", clean),
 		)
 	}
 	should = append(should, esMatchOperator(field+".text", value, "AND"))
@@ -166,7 +166,7 @@ func appendSynonymFilter(filter *[]esClause, field, value string, expand func(st
 	should := make([]esClause, 0, len(synonyms)+1)
 	should = append(should, esTerms(field, synonyms))
 	for _, syn := range synonyms {
-		should = append(should, esMatch(field+".text", syn, 0))
+		should = append(should, esMatch(field+".text", syn))
 	}
 	*filter = append(*filter, esShouldMin(should, 1))
 }

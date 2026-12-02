@@ -276,18 +276,18 @@ func TestBuildTermQueries_NoTranslitHijackingAndPrioritizedPrefixes(t *testing.T
 
 	assert.NotContains(t, foStr, `"фо"`, "latin prefix Fo must not be transliterated to Cyrillic фо")
 	assert.NotContains(t, foStr, `"ащ"`, "short 2-char latin input must not trigger QWERTY fallback")
-	assert.Contains(t, foStr, `"prefix":{"brand":{"boost":20,"case_insensitive":true,"value":"fo"}}`)
-	assert.Contains(t, foStr, `"prefix":{"model":{"boost":20,"case_insensitive":true,"value":"fo"}}`)
+	assert.Contains(t, foStr, `"prefix":{"brand":{"boost":55,"case_insensitive":true,"value":"fo"}}`)
+	assert.Contains(t, foStr, `"prefix":{"model":{"boost":55,"case_insensitive":true,"value":"fo"}}`)
 
-	// Запрос "mer" (3 символа) даёт префиксный буст 16 для Mercedes выше подстроки *mer* (2.5) в Primera,
-	// а вес name (18) в подстрочном wildcard значительно выше description (0.2).
+	// Запрос "mer" (3 символа) даёт префиксный буст 55 для Mercedes выше подстроки *mer* (8) в Primera,
+	// а вес name (25) в подстрочном wildcard значительно выше description (0.2).
 	qMer := buildTermQueries("mer", defaultSearchableFields)
 	merJSON, err := json.Marshal(qMer)
 	require.NoError(t, err)
 	merStr := string(merJSON)
 
-	assert.Contains(t, merStr, `"prefix":{"brand":{"boost":20,"case_insensitive":true,"value":"mer"}}`)
-	assert.Contains(t, merStr, `"wildcard":{"name":{"boost":18,"case_insensitive":true,"value":"*mer*"}}`)
+	assert.Contains(t, merStr, `"prefix":{"brand":{"boost":55,"case_insensitive":true,"value":"mer"}}`)
+	assert.Contains(t, merStr, `"wildcard":{"name":{"boost":25,"case_insensitive":true,"value":"*mer*"}}`)
 	assert.Contains(t, merStr, `"wildcard":{"description":{"boost":0.2,"case_insensitive":true,"value":"*mer*"}}`)
 	assert.NotContains(t, merStr, `"мер"`, "latin input must not be transliterated to Cyrillic")
 
@@ -298,8 +298,8 @@ func TestBuildTermQueries_NoTranslitHijackingAndPrioritizedPrefixes(t *testing.T
 	jsonStr := string(rawJSON)
 
 	assert.NotContains(t, jsonStr, "top_terms_50", "wildcard must not truncate matches at 50 terms")
-	assert.Contains(t, jsonStr, `"body_brand":{"boost":3,"case_insensitive":true,"value":"*202*"}`)
-	assert.Contains(t, jsonStr, `"name":{"boost":18,"case_insensitive":true,"value":"*202*"}`)
+	assert.Contains(t, jsonStr, `"body_brand":{"boost":4,"case_insensitive":true,"value":"*202*"}`)
+	assert.Contains(t, jsonStr, `"name":{"boost":25,"case_insensitive":true,"value":"*202*"}`)
 	assert.Contains(t, jsonStr, `"oem_code.normalized":{"boost":2,"case_insensitive":true,"value":"*202*"}`)
 
 	// Неверная раскладка QWERTY ("gjlm" -> "подь") поддерживается от 3 символов с низким бустом 0.25
@@ -314,7 +314,10 @@ func TestBuildTermQueries_NoTranslitHijackingAndPrioritizedPrefixes(t *testing.T
 }
 
 func TestBuildSearchRelevanceBoosts_PrioritizesOriginalAndExcludesTranslit(t *testing.T) {
-	shouldFo := buildSearchRelevanceBoosts("Fo", defaultSearchableFields)
+	assert.NotContains(t, searchConfig.relevanceFields, "description^1")
+	assert.NotContains(t, searchConfig.relevanceFields, "defect^2")
+
+	shouldFo := buildSearchRelevanceBoosts("Fo")
 	foJSON, err := json.Marshal(shouldFo)
 	require.NoError(t, err)
 	foStr := string(foJSON)
@@ -323,10 +326,10 @@ func TestBuildSearchRelevanceBoosts_PrioritizesOriginalAndExcludesTranslit(t *te
 	assert.NotContains(t, foStr, `"ащ"`)
 	assert.Contains(t, foStr, `"type":"bool_prefix"`)
 	assert.Contains(t, foStr, `"boost":40`)
-	assert.Contains(t, foStr, `"match_phrase_prefix":{"brand.text":{"boost":45,"query":"Fo"}}`)
-	assert.Contains(t, foStr, `"match_phrase_prefix":{"model.text":{"boost":45,"query":"Fo"}}`)
+	assert.Contains(t, foStr, `"match_phrase_prefix":{"brand.text":{"boost":12,"query":"Fo"}}`)
+	assert.Contains(t, foStr, `"match_phrase_prefix":{"model.text":{"boost":12,"query":"Fo"}}`)
 
-	shouldCam := buildSearchRelevanceBoosts("toyota camry", defaultSearchableFields)
+	shouldCam := buildSearchRelevanceBoosts("toyota camry")
 	camJSON, err := json.Marshal(shouldCam)
 	require.NoError(t, err)
 	camStr := string(camJSON)
@@ -365,7 +368,7 @@ func TestMatchPhrasePrefixTargetsOnlyTextFieldsInSchema(t *testing.T) {
 		return sub.Type
 	}
 
-	for _, clause := range buildSearchRelevanceBoosts("Fo", defaultSearchableFields) {
+	for _, clause := range buildSearchRelevanceBoosts("Fo") {
 		if mpp, ok := clause["match_phrase_prefix"].(map[string]interface{}); ok {
 			for field := range mpp {
 				assert.Equal(t, "text", fieldType(field), "match_phrase_prefix requires a text field, got %q for %s", fieldType(field), field)

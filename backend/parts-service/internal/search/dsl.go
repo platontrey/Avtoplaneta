@@ -26,10 +26,11 @@ func esShouldMin(clauses []esClause, min int) esClause {
 	return esBool(nil, nil, clauses, nil, min)
 }
 
-func esMatch(field, query string, boost float64) esClause {
-	if boost <= 0 {
-		return esClause{"match": esClause{field: query}}
-	}
+func esMatch(field, query string) esClause {
+	return esClause{"match": esClause{field: query}}
+}
+
+func esMatchBoost(field, query string, boost float64) esClause {
 	return esClause{
 		"match": esClause{
 			field: esClause{"query": query, "boost": boost},
@@ -53,16 +54,25 @@ func esMatchPhrasePrefix(field, query string, boost float64) esClause {
 	}
 }
 
-func esMultiMatch(query string, fields []string, matchType string, boost float64) esClause {
-	body := esClause{
-		"query":  query,
-		"fields": fields,
-		"type":   matchType,
+func esMultiMatch(query string, fields []string, matchType string) esClause {
+	return esClause{
+		"multi_match": esClause{
+			"query":  query,
+			"fields": fields,
+			"type":   matchType,
+		},
 	}
-	if boost > 0 {
-		body["boost"] = boost
+}
+
+func esMultiMatchBoost(query string, fields []string, matchType string, boost float64) esClause {
+	return esClause{
+		"multi_match": esClause{
+			"query":  query,
+			"fields": fields,
+			"type":   matchType,
+			"boost":  boost,
+		},
 	}
-	return esClause{"multi_match": body}
 }
 
 func esFuzzyMultiMatch(query string, fields []string, boost float64) esClause {
@@ -79,10 +89,11 @@ func esFuzzyMultiMatch(query string, fields []string, boost float64) esClause {
 	}
 }
 
-func esTerm(field string, value any, boost float64) esClause {
-	if boost <= 0 {
-		return esClause{"term": esClause{field: value}}
-	}
+func esTerm(field string, value any) esClause {
+	return esClause{"term": esClause{field: value}}
+}
+
+func esTermBoost(field string, value any, boost float64) esClause {
 	return esClause{
 		"term": esClause{
 			field: esClause{"value": value, "boost": boost},
@@ -90,12 +101,15 @@ func esTerm(field string, value any, boost float64) esClause {
 	}
 }
 
-func esTermCI(field, value string, boost float64) esClause {
-	params := esClause{"value": value, "case_insensitive": true}
-	if boost > 0 {
-		params["boost"] = boost
+func esTermCI(field, value string) esClause {
+	return esClause{
+		"term": esClause{
+			field: esClause{
+				"value":            value,
+				"case_insensitive": true,
+			},
+		},
 	}
-	return esClause{"term": esClause{field: params}}
 }
 
 func esTerms(field string, values []string) esClause {
@@ -118,15 +132,27 @@ func esPrefixCI(field, value string, boost float64) esClause {
 	}
 }
 
-func esWildcardCI(field, pattern string, boost float64) esClause {
-	params := esClause{
-		"value":            pattern,
-		"case_insensitive": true,
+func esWildcardCI(field, pattern string) esClause {
+	return esClause{
+		"wildcard": esClause{
+			field: esClause{
+				"value":            pattern,
+				"case_insensitive": true,
+			},
+		},
 	}
-	if boost > 0 {
-		params["boost"] = boost
+}
+
+func esWildcardCIBoost(field, pattern string, boost float64) esClause {
+	return esClause{
+		"wildcard": esClause{
+			field: esClause{
+				"value":            pattern,
+				"case_insensitive": true,
+				"boost":            boost,
+			},
+		},
 	}
-	return esClause{"wildcard": esClause{field: params}}
 }
 
 func esExists(field string) esClause {
