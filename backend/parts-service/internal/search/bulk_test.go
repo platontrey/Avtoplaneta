@@ -164,6 +164,79 @@ func TestIndexPart_EnsuresSchemaBeforeIndexing(t *testing.T) {
 	assert.True(t, client.IsConnected())
 }
 
+func TestCreatePartsIndexWithMapping_FailsOnSchema400AndHandlesAlreadyExists(t *testing.T) {
+	t.Run("fails loudly on schema validation 400", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-elastic-product", "Elasticsearch")
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case (r.Method == http.MethodHead || r.Method == http.MethodGet) && r.URL.Path == "/parts":
+				w.WriteHeader(http.StatusNotFound)
+			case r.Method == http.MethodPut && r.URL.Path == "/parts":
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"type":"illegal_argument_exception","reason":"Invalid synonym rule"},"status":400}`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer ts.Close()
+
+		es, err := elasticsearch.NewClient(elasticsearch.Config{Addresses: []string{ts.URL}})
+		require.NoError(t, err)
+
+		client := NewLazyClient(ts.URL)
+		client.esPtr.Store(es)
+		err = client.EnsurePartsIndex(context.Background())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "illegal_argument_exception")
+		assert.False(t, client.indexed.Load())
+	})
+
+	t.Run("handles concurrent resource_already_exists_exception 400", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-elastic-product", "Elasticsearch")
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case (r.Method == http.MethodHead || r.Method == http.MethodGet) && r.URL.Path == "/parts":
+				w.WriteHeader(http.StatusNotFound)
+			case r.Method == http.MethodPut && r.URL.Path == "/parts":
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"root_cause":[{"type":"resource_already_exists_exception"}],"type":"resource_already_exists_exception"},"status":400}`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer ts.Close()
+
+		es, err := elasticsearch.NewClient(elasticsearch.Config{Addresses: []string{ts.URL}})
+		require.NoError(t, err)
+
+		client := NewLazyClient(ts.URL)
+		client.esPtr.Store(es)
+		err = client.EnsurePartsIndex(context.Background())
+		require.NoError(t, err)
+		assert.True(t, client.indexed.Load())
+	})
+}
+
+func TestBuildPartsIndexMapping_SynonymsBeforeRussianStop(t *testing.T) {
+	mappingJSON, err := buildPartsIndexMapping()
+	require.NoError(t, err)
+
+	var parsed struct {
+		Settings struct {
+			Analysis struct {
+				Analyzer map[string]struct {
+					Filter []string `json:"filter"`
+				} `json:"analyzer"`
+			} `json:"analysis"`
+		} `json:"settings"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(mappingJSON), &parsed))
+	filters := parsed.Settings.Analysis.Analyzer["custom_russian_search"].Filter
+	assert.Equal(t, []string{"lowercase", "auto_synonyms", "russian_stop", "russian_stemmer"}, filters)
+}
+
 func TestSearchParts_UsesDeterministicSortAndSearchAfter(t *testing.T) {
 	var receivedQuery map[string]interface{}
 

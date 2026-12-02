@@ -123,8 +123,13 @@ func createPartsIndexWithMapping(ctx context.Context, es *elasticsearch.Client) 
 		}
 	}()
 
-	if res.IsError() && res.StatusCode != 400 { // 400 means index already exists
-		return fmt.Errorf("error response: %s", res.String())
+	if res.IsError() {
+		body := res.String()
+		if res.StatusCode == 400 && strings.Contains(body, "resource_already_exists_exception") {
+			slog.InfoContext(ctx, "Elasticsearch parts index already exists, keeping existing index")
+			return nil
+		}
+		return fmt.Errorf("error creating parts index: %s", body)
 	}
 
 	slog.InfoContext(ctx, "Parts index created successfully")
