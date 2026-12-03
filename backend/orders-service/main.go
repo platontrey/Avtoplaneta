@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"runtime"
 	"syscall"
 
 	"github.com/gin-gonic/gin"
@@ -29,9 +28,6 @@ import (
 )
 
 func main() {
-	// Оптимизация под количество ядер процессора
-	runtime.GOMAXPROCS(runtime.NumCPU())
-
 	gin.SetMode(gin.ReleaseMode)
 	_ = godotenv.Load("../../.env")
 

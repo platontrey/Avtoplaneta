@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"runtime"
 	"syscall"
 
 	"github.com/gin-gonic/gin"
@@ -26,8 +25,6 @@ import (
 )
 
 func main() {
-	// 1. Оптимизация под доступные ядра CPU
-	runtime.GOMAXPROCS(runtime.NumCPU())
 	gin.SetMode(gin.ReleaseMode)
 
 	// 2. Загрузка конфигурации и логгера

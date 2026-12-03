@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"runtime"
 	"syscall"
 
 	"github.com/gin-gonic/gin"
@@ -30,9 +29,6 @@ import (
 )
 
 func main() {
-	// Установка количества OS-тредов для оптимизации под доступное количество ядер
-	runtime.GOMAXPROCS(runtime.NumCPU())
-
 	_ = godotenv.Load("../../.env")
 	cfg := config.LoadConfig()
 

@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"runtime"
 	"syscall"
 	"time"
 
@@ -35,8 +34,6 @@ func main() {
 	reindexFlag := flag.Bool("reindex", false, "Пересоздать схему и переиндексировать все видимые запчасти в Elasticsearch при старте")
 	reindexOnlyFlag := flag.Bool("reindex-only", false, "Пересоздать схему, переиндексировать все видимые запчасти в Elasticsearch и завершить работу")
 	flag.Parse()
-
-	runtime.GOMAXPROCS(runtime.NumCPU())
 
 	gin.SetMode(gin.ReleaseMode)
 	_ = godotenv.Load("../../.env")

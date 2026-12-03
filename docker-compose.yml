@@ -458,6 +458,7 @@ services:
   elasticsearch:
     image: elasticsearch:9.3.3
     container_name: avtoplaneta-elasticsearch
+    cpuset: "20-36,38-39,60-76,78-79"
     restart: unless-stopped
     networks:
       - avtoplaneta_network
@@ -493,6 +494,7 @@ services:
   alertmanager:
     image: prom/alertmanager:latest
     container_name: avtoplaneta-alertmanager
+    cpuset: "20-36,38-39,60-76,78-79"
     restart: unless-stopped
     ports:
       - "127.0.0.1:9093:9093"
@@ -540,7 +542,7 @@ services:
     command:
       - '--docker_only=true'
       - '--housekeeping_interval=15s'
-      - '--disable_metrics=advtcp,cpu_topology,cpuset,disk,diskIO,hugetlb,memory_numa,network,oom_event,percpu,process,referenced_memory,resctrl,sched,tcp,udp'
+      - '--disable_metrics=advtcp,cpu_topology,disk,diskIO,hugetlb,network,oom_event,percpu,process,referenced_memory,resctrl,sched,tcp,udp'
     volumes:
       - /:/rootfs:ro
       - /var/run:/var/run:ro
@@ -568,6 +570,7 @@ services:
   tempo:
     image: grafana/tempo:latest
     container_name: avtoplaneta-tempo
+    cpuset: "20-36,38-39,60-76,78-79"
     command: [ "-config.file=/etc/tempo.yaml" ]
     volumes:
       - ./tempo/tempo.yaml:/etc/tempo.yaml
@@ -585,6 +588,7 @@ services:
   loki:
     image: grafana/loki:latest
     container_name: avtoplaneta-loki
+    cpuset: "20-36,38-39,60-76,78-79"
     restart: unless-stopped
     ports:
       - "127.0.0.1:3100:3100"
@@ -598,6 +602,7 @@ services:
   promtail:
     image: grafana/promtail:latest
     container_name: avtoplaneta-promtail
+    cpuset: "20-36,38-39,60-76,78-79"
     restart: unless-stopped
     networks:
       - avtoplaneta_network
@@ -613,6 +618,7 @@ services:
   swagger-ui:
     image: swaggerapi/swagger-ui:latest
     container_name: avtoplaneta-swagger-ui
+    cpuset: "20-36,38-39,60-76,78-79"
     restart: unless-stopped
     expose:
       - "8080"

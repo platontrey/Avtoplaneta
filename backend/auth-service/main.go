@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"runtime"
 	"syscall"
 
 	"github.com/gin-gonic/gin"
@@ -32,8 +31,6 @@ import (
 )
 
 func main() {
-	runtime.GOMAXPROCS(runtime.NumCPU())
-
 	logFmt := logger.FormatJSON
 	if os.Getenv("NODE_ENV") != "production" {
 		logFmt = logger.FormatText
