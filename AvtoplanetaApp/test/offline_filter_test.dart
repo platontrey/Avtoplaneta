@@ -49,7 +49,26 @@ void main() {
       name: 'Буфер капота',
       category: 'Кузов снаружи',
       condition: 'Новое',
+      transmission: 'DSG',
+      drive: 'Задний 2WD',
       photos: ['uploads/3.jpg'],
+      quantity: 1,
+    ),
+    const Part(
+      id: 4,
+      name: 'Коробка передач',
+      category: 'Трансмиссия',
+      transmission: 'AКПП', // Латинская A
+      drive: '4WD',
+      photos: ['uploads/4.jpg'],
+      quantity: 1,
+    ),
+    const Part(
+      id: 5,
+      name: 'КПП робот',
+      category: 'Трансмиссия',
+      transmission: 'РОБОТ',
+      photos: ['uploads/5.jpg'],
       quantity: 1,
     ),
   ];
@@ -89,18 +108,38 @@ void main() {
       expect(normOem.map((p) => p.id), [1]);
     });
 
-    test('discrete fields match strictly (АКПП != АКПП-Вариатор, SUP-10 != SUP-100)', () {
+    test('transmission matches homoglyphs and synonyms without matching hyphenated hybrids', () {
       final trans = filterPartsOffline(
         parts,
         const InventoryFilter(hasPhoto: 'all', transmission: ' акпп '),
       );
-      expect(trans.map((p) => p.id), [1]);
+      expect(trans.map((p) => p.id), [1, 4]);
+
+      final robot = filterPartsOffline(
+        parts,
+        const InventoryFilter(hasPhoto: 'all', transmission: ' Роботизированная '),
+      );
+      expect(robot.map((p) => p.id), [3, 5]);
 
       final sup = filterPartsOffline(
         parts,
         const InventoryFilter(hasPhoto: 'all', supplierCode: ' sup-10 '),
       );
       expect(sup.map((p) => p.id), [1]);
+    });
+
+    test('drive matches Задний 2WD and 4WD synonyms', () {
+      final rear = filterPartsOffline(
+        parts,
+        const InventoryFilter(hasPhoto: 'all', drive: ' Задний '),
+      );
+      expect(rear.map((p) => p.id), [3]);
+
+      final full = filterPartsOffline(
+        parts,
+        const InventoryFilter(hasPhoto: 'all', drive: ' Полный '),
+      );
+      expect(full.map((p) => p.id), [2, 4]);
     });
 
     test('flexible fields match substrings and trim spaces, topBottom matches Середина/center', () {

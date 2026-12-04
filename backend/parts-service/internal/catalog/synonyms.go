@@ -4,6 +4,140 @@ import (
 	"strings"
 )
 
+var latinToCyrillicLookalikes = strings.NewReplacer(
+	"a", "а",
+	"c", "с",
+	"e", "е",
+	"k", "к",
+	"m", "м",
+	"o", "о",
+	"p", "р",
+	"t", "т",
+	"x", "х",
+)
+
+// ExpandTransmissionSynonyms разворачивает тип КПП (включая латинские/кириллические омоглифы
+// AКПП/MКПП и синонимы Роботизированная <-> РОБОТ/DSG, АКПП <-> ТИПТРОНИК/АКПП DP0) во все формы.
+func ExpandTransmissionSynonyms(val string) []string {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return nil
+	}
+	lower := strings.ToLower(trimmed)
+	cyr := latinToCyrillicLookalikes.Replace(lower)
+	switch {
+	case cyr == "акпп" || cyr == "акрр" || cyr == "автомат" || cyr == "ат" || lower == "at":
+		return []string{
+			"АКПП", "акпп", "AКПП", "aкпп", "AKПП", "akпп",
+			"АКПП DP0", "акпп dp0",
+			"ТИПТРОНИК", "Типтроник", "типтроник",
+			"Автомат", "автомат", "AT", "at",
+		}
+	case cyr == "типтроник":
+		return []string{
+			"ТИПТРОНИК", "Типтроник", "типтроник", "Tiptronic", "tiptronic",
+		}
+	case cyr == "мкпп" || cyr == "мкрр" || cyr == "механика" || cyr == "мт" || lower == "mt":
+		return []string{
+			"МКПП", "мкпп", "MКПП", "mкпп", "MKПП", "mkпп",
+			"Механика", "механика", "MT", "mt",
+		}
+	case cyr == "вариатор" || cyr == "свт" || lower == "cvt":
+		return []string{
+			"Вариатор", "вариатор", "ВАРИАТОР", "CVT", "cvt",
+		}
+	case cyr == "роботизированная" || cyr == "робот" || cyr == "ркпп" || cyr == "ркрр" ||
+		cyr == "амт" || lower == "amt":
+		return []string{
+			"Роботизированная", "роботизированная",
+			"Робот", "робот", "РОБОТ",
+			"РКПП", "ркпп",
+			"DSG", "dsg",
+			"AMT", "amt",
+		}
+	case lower == "dsg" || cyr == "дсг":
+		return []string{
+			"DSG", "dsg",
+		}
+	default:
+		return []string{trimmed}
+	}
+}
+
+// ExpandTransmissionPrefixes возвращает префиксы (с пробелом или корнем) для составных значений КПП
+// вроде "АКПП DP0" или "Роботизированная" -> "РОБОТ*", не затрагивая дефисные гибриды вроде "АКПП-Вариатор".
+func ExpandTransmissionPrefixes(val string) []string {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return nil
+	}
+	lower := strings.ToLower(trimmed)
+	cyr := latinToCyrillicLookalikes.Replace(lower)
+	switch {
+	case cyr == "акпп" || cyr == "акрр" || cyr == "автомат" || cyr == "ат" || lower == "at":
+		return []string{"акпп ", "aкпп ", "akпп "}
+	case cyr == "мкпп" || cyr == "мкрр" || cyr == "механика" || cyr == "мт" || lower == "mt":
+		return []string{"мкпп ", "mкпп ", "mkпп "}
+	case cyr == "вариатор" || cyr == "свт" || lower == "cvt":
+		return []string{"вариатор ", "cvt "}
+	case cyr == "роботизированная" || cyr == "робот" || cyr == "ркпп" || cyr == "ркрр" ||
+		cyr == "амт" || lower == "amt":
+		return []string{"робот", "dsg "}
+	case lower == "dsg" || cyr == "дсг":
+		return []string{"dsg "}
+	default:
+		return nil
+	}
+}
+
+// ExpandDriveSynonyms разворачивает тип привода ("Передний", "Задний", "Полный")
+// во все распространённые обозначения в базе ("4WD", "Задний 2WD", "Передний 2WD", "AWD", "FWD", "RWD").
+func ExpandDriveSynonyms(val string) []string {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return nil
+	}
+	lower := strings.ToLower(trimmed)
+	cyr := latinToCyrillicLookalikes.Replace(lower)
+	switch {
+	case strings.HasPrefix(cyr, "перед") || lower == "fwd":
+		return []string{
+			"Передний", "передний", "Передний 2WD", "передний 2wd", "FWD", "fwd",
+		}
+	case strings.HasPrefix(cyr, "зад") || lower == "rwd":
+		return []string{
+			"Задний", "задний", "Задний 2WD", "задний 2wd", "RWD", "rwd",
+		}
+	case strings.HasPrefix(cyr, "полн") || lower == "4wd" || cyr == "4вд" || lower == "awd" || cyr == "авд":
+		return []string{
+			"Полный", "полный", "Полный 4WD", "полный 4wd", "4WD", "4wd", "AWD", "awd",
+		}
+	default:
+		return []string{trimmed}
+	}
+}
+
+// ExpandDrivePrefixes возвращает пробельные префиксы для составных значений привода
+// (например, "Задний 2WD", "Передний 2WD", "Полный 4WD").
+func ExpandDrivePrefixes(val string) []string {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return nil
+	}
+	lower := strings.ToLower(trimmed)
+	cyr := latinToCyrillicLookalikes.Replace(lower)
+	switch {
+	case strings.HasPrefix(cyr, "перед") || lower == "fwd":
+		return []string{"передний ", "перед "}
+	case strings.HasPrefix(cyr, "зад") || lower == "rwd":
+		return []string{"задний ", "зад "}
+	case strings.HasPrefix(cyr, "полн") || lower == "4wd" || cyr == "4вд" || lower == "awd" || cyr == "авд":
+		return []string{"полный ", "4wd ", "awd "}
+	default:
+		return nil
+	}
+}
+
 // ExpandFrontRearSynonyms разворачивает любое обозначение положения перед/зад (русское, английское, F/R)
 // во все возможные синонимы для поиска в БД и Elasticsearch.
 func ExpandFrontRearSynonyms(val string) []string {

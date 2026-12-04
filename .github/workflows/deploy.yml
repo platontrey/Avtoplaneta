@@ -146,5 +146,44 @@ jobs:
             docker compose stop "${TO_BUILD[@]}"
           fi
           docker compose up -d --remove-orphans
+
+          # 3. Защита Elasticsearch от пустого или устаревшего маппинга после деплоя / пересоздания контейнера ES
+          echo "⏳ Ожидание готовности Elasticsearch и parts-service..."
+          for _ in $(seq 1 30); do
+            es_ok=0
+            parts_ok=0
+            if docker exec avtoplaneta-elasticsearch curl -sf http://localhost:9200/_cluster/health >/dev/null 2>&1; then
+              es_ok=1
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' avtoplaneta-parts 2>/dev/null || echo false)" = "true" ]; then
+              parts_ok=1
+            fi
+            if [ "$es_ok" -eq 1 ] && [ "$parts_ok" -eq 1 ]; then
+              break
+            fi
+            sleep 2
+          done
+
+          NEED_REINDEX=0
+          if [ "$FULL_REBUILD" -eq 1 ] || echo "$CHANGED_FILES" | grep -qE '^backend/parts-service/internal/(search/(schema\.json\.tmpl|schema\.go|indexer\.go|models\.go)|catalog/synonyms\.go)'; then
+            NEED_REINDEX=1
+            echo "🔄 Обнаружено изменение схемы/индексатора Elasticsearch или полная сборка — требуется переиндексация"
+          else
+            ES_COUNT="$(docker exec avtoplaneta-elasticsearch curl -sf http://localhost:9200/parts/_count 2>/dev/null | grep -oE '"count":[0-9]+' | head -n1 | cut -d: -f2 || echo "")"
+            PG_COUNT="$(docker exec avtoplaneta-postgres sh -c 'psql -U "${POSTGRES_USER:-postgres}" -d avtoplaneta_parts -tAc "SELECT COUNT(*) FROM parts WHERE deleted_at IS NULL AND to_delete_at IS NULL AND quantity >= 0;"' 2>/dev/null | tr -d '[:space:]' || echo "0")"
+            if [ -z "$ES_COUNT" ] || { [ "${ES_COUNT:-0}" -eq 0 ] && [ "${PG_COUNT:-0}" -gt 0 ]; }; then
+              NEED_REINDEX=1
+              echo "🔄 Elasticsearch индекс parts пуст/отсутствует (es=${ES_COUNT:-missing}, pg=${PG_COUNT:-0}) — запуск переиндексации"
+            else
+              echo "✅ Elasticsearch индекс актуален: ${ES_COUNT} документов (pg=${PG_COUNT:-unknown})"
+            fi
+          fi
+
+          if [ "$NEED_REINDEX" -eq 1 ]; then
+            docker exec -u appuser avtoplaneta-parts /app/parts-service --reindex-only
+            NEW_ES_COUNT="$(docker exec avtoplaneta-elasticsearch curl -sf http://localhost:9200/parts/_count 2>/dev/null | grep -oE '"count":[0-9]+' | head -n1 | cut -d: -f2 || echo "0")"
+            echo "✅ Переиндексация Elasticsearch завершена: ${NEW_ES_COUNT} документов"
+          fi
+
           docker image prune -f
           echo "$TARGET_SHA" > /opt/avtoplaneta/.deployed_sha

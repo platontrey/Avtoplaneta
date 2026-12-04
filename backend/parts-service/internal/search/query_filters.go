@@ -31,14 +31,12 @@ func buildQueryFilters(params domain.InventoryQueryParams) []esClause {
 		appendPartCodeFilter(&filter, item.field, item.value)
 	}
 
-	// Дискретные справочные поля: строгое точное совпадение (case-insensitive + Trim).
-	for _, item := range []fieldValue{
-		{"transmission", params.Transmission},
-		{"drive", params.Drive},
-		{"supplier_code", params.SupplierCode},
-	} {
-		appendExactKeywordFilter(&filter, item.field, item.value)
-	}
+	// КПП и привод: точные синонимы + пробельные префиксы + латинско-кириллические омоглифы (AКПП/MКПП, РОБОТ/DSG, Задний 2WD, 4WD).
+	appendKeywordSynonymFilter(&filter, "transmission", params.Transmission, ExpandTransmissionSynonyms, ExpandTransmissionPrefixes)
+	appendKeywordSynonymFilter(&filter, "drive", params.Drive, ExpandDriveSynonyms, ExpandDrivePrefixes)
+
+	// Код поставщика: строгое точное совпадение (case-insensitive + Trim).
+	appendExactKeywordFilter(&filter, "supplier_code", params.SupplierCode)
 
 	// Вариативные и свободные текстовые поля: .keyword + .text + .ngram + escaped *wildcard*.
 	for _, item := range []fieldValue{
@@ -199,13 +197,27 @@ func appendExactKeywordFilter(filter *[]esClause, field, value string) {
 }
 
 func appendExactSynonymFilter(filter *[]esClause, field, value string, expand func(string) []string) {
+	appendKeywordSynonymFilter(filter, field, value, expand, nil)
+}
+
+func appendKeywordSynonymFilter(
+	filter *[]esClause,
+	field, value string,
+	expandSynonyms func(string) []string,
+	expandPrefixes func(string) []string,
+) {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
 		return
 	}
-	synonyms := expand(trimmed)
+	synonyms := expandSynonyms(trimmed)
+	var prefixes []string
+	if expandPrefixes != nil {
+		prefixes = expandPrefixes(trimmed)
+	}
+
 	seen := make(map[string]struct{}, len(synonyms))
-	should := make([]esClause, 0, len(synonyms))
+	should := make([]esClause, 0, len(synonyms)+len(prefixes))
 	for _, syn := range synonyms {
 		clean := strings.TrimSpace(syn)
 		if clean == "" {
@@ -218,6 +230,27 @@ func appendExactSynonymFilter(filter *[]esClause, field, value string, expand fu
 		seen[lower] = struct{}{}
 		should = append(should, esTermCI(field, clean))
 	}
+
+	seenPrefix := make(map[string]struct{}, len(prefixes))
+	for _, p := range prefixes {
+		lower := strings.ToLower(p)
+		if lower == "" {
+			continue
+		}
+		if _, exists := seenPrefix[lower]; exists {
+			continue
+		}
+		seenPrefix[lower] = struct{}{}
+		should = append(should, esClause{
+			"prefix": esClause{
+				field: esClause{
+					"value":            lower,
+					"case_insensitive": true,
+				},
+			},
+		})
+	}
+
 	if len(should) == 1 {
 		*filter = append(*filter, should[0])
 		return

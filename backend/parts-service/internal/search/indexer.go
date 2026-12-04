@@ -15,6 +15,22 @@ import (
 	"parts-service/internal/domain"
 )
 
+func cleanPhotos(photos []string) []string {
+	if len(photos) == 0 {
+		return nil
+	}
+	cleaned := make([]string, 0, len(photos))
+	for _, p := range photos {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			cleaned = append(cleaned, trimmed)
+		}
+	}
+	if len(cleaned) == 0 {
+		return nil
+	}
+	return cleaned
+}
+
 func partToESPart(part *domain.Part) ElasticsearchPart {
 	if part == nil {
 		return ElasticsearchPart{}
@@ -32,7 +48,7 @@ func partToESPart(part *domain.Part) ElasticsearchPart {
 		Status:             part.Status,
 		Brand:              strings.TrimSpace(part.Brand),
 		Model:              strings.TrimSpace(part.Model),
-		Photos:             part.Photos,
+		Photos:             cleanPhotos(part.Photos),
 		ToDeleteAt:         part.ToDeleteAt,
 		FrontRear:          strings.TrimSpace(part.FrontRear),
 		LeftRight:          strings.TrimSpace(part.LeftRight),

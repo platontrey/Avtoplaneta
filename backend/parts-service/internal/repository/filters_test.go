@@ -112,29 +112,58 @@ func TestBuildFilterPredicates_ExactNormalizedFlexibleAndConditionFields(t *test
 		})
 	}
 
-	discreteColumns := []struct {
-		filterKey string
-		column    string
-		rawVal    string
-		trimmed   string
-	}{
-		{"supplier_code_exact", "supplier_code", " SUP-1 ", "SUP-1"},
-		{"transmission_exact", "transmission", " АКПП ", "АКПП"},
-		{"drive_exact", "drive", " Полный ", "Полный"},
-	}
+	t.Run("supplier_code_exact stays strictly equal", func(t *testing.T) {
+		preds := repo.buildFilterPredicates(map[string]interface{}{"supplier_code_exact": " SUP-1 "})
+		require.Len(t, preds, 1)
 
-	for _, tc := range discreteColumns {
-		t.Run(tc.filterKey, func(t *testing.T) {
-			preds := repo.buildFilterPredicates(map[string]interface{}{tc.filterKey: tc.rawVal})
-			require.Len(t, preds, 1)
+		sqlStr, args, err := repo.psq.Select("id").From("parts").Where(preds[0]).ToSql()
+		require.NoError(t, err)
+		assert.Contains(t, sqlStr, "LOWER(BTRIM(supplier_code)) = LOWER($1)")
+		assert.NotContains(t, sqlStr, "ILIKE")
+		assert.Equal(t, []interface{}{"SUP-1"}, args)
+	})
 
-			sqlStr, args, err := repo.psq.Select("id").From("parts").Where(preds[0]).ToSql()
-			require.NoError(t, err)
-			assert.Contains(t, sqlStr, "LOWER(BTRIM("+tc.column+")) = LOWER($1)")
-			assert.NotContains(t, sqlStr, "ILIKE")
-			assert.Equal(t, []interface{}{tc.trimmed}, args)
-		})
-	}
+	t.Run("transmission_exact expands synonyms, homoglyphs and space prefixes", func(t *testing.T) {
+		preds := repo.buildFilterPredicates(map[string]interface{}{"transmission_exact": " АКПП "})
+		require.Len(t, preds, 1)
+		sqlStr, args, err := repo.psq.Select("id").From("parts").Where(preds[0]).ToSql()
+		require.NoError(t, err)
+		assert.Contains(t, sqlStr, "LOWER(BTRIM(transmission)) IN (")
+		assert.Contains(t, sqlStr, "BTRIM(transmission) ILIKE")
+		assert.Contains(t, args, "aкпп")
+		assert.Contains(t, args, "типтроник")
+		assert.Contains(t, args, "акпп %")
+
+		predsRobot := repo.buildFilterPredicates(map[string]interface{}{"transmission_exact": " Роботизированная "})
+		require.Len(t, predsRobot, 1)
+		_, argsRobot, err := repo.psq.Select("id").From("parts").Where(predsRobot[0]).ToSql()
+		require.NoError(t, err)
+		assert.Contains(t, argsRobot, "робот")
+		assert.Contains(t, argsRobot, "dsg")
+
+		predsCustom := repo.buildFilterPredicates(map[string]interface{}{"transmission_exact": " АКПП-Вариатор "})
+		require.Len(t, predsCustom, 1)
+		sqlCustom, argsCustom, err := repo.psq.Select("id").From("parts").Where(predsCustom[0]).ToSql()
+		require.NoError(t, err)
+		assert.Contains(t, sqlCustom, "LOWER(BTRIM(transmission)) = $1")
+		assert.Equal(t, []interface{}{"акпп-вариатор"}, argsCustom)
+	})
+
+	t.Run("drive_exact expands 4WD and Задний 2WD synonyms", func(t *testing.T) {
+		predsFull := repo.buildFilterPredicates(map[string]interface{}{"drive_exact": " Полный "})
+		require.Len(t, predsFull, 1)
+		sqlFull, argsFull, err := repo.psq.Select("id").From("parts").Where(predsFull[0]).ToSql()
+		require.NoError(t, err)
+		assert.Contains(t, sqlFull, "LOWER(BTRIM(drive)) IN (")
+		assert.Contains(t, argsFull, "4wd")
+		assert.Contains(t, argsFull, "полный")
+
+		predsRear := repo.buildFilterPredicates(map[string]interface{}{"drive_exact": " Задний "})
+		require.Len(t, predsRear, 1)
+		_, argsRear, err := repo.psq.Select("id").From("parts").Where(predsRear[0]).ToSql()
+		require.NoError(t, err)
+		assert.Contains(t, argsRear, "задний 2wd")
+	})
 
 	flexibleColumns := []struct {
 		filterKey string

@@ -140,6 +140,55 @@ func buildExactSynonymPredicate(col string, synonyms []string) squirrel.Sqlizer 
 	return squirrel.Expr(fmt.Sprintf("LOWER(BTRIM(%s)) IN (%s)", col, placeholders), args...)
 }
 
+func buildKeywordSynonymPredicate(
+	col string,
+	value interface{},
+	expandSynonyms func(string) []string,
+	expandPrefixes func(string) []string,
+) squirrel.Sqlizer {
+	s, ok := asString(value)
+	if !ok {
+		return nil
+	}
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return nil
+	}
+
+	exactPred := buildExactSynonymPredicate(col, expandSynonyms(trimmed))
+	var prefixes []string
+	if expandPrefixes != nil {
+		prefixes = expandPrefixes(trimmed)
+	}
+	if len(prefixes) == 0 {
+		return exactPred
+	}
+
+	conds := make([]squirrel.Sqlizer, 0, 1+len(prefixes))
+	if exactPred != nil {
+		conds = append(conds, exactPred)
+	}
+	seenPrefix := make(map[string]struct{}, len(prefixes))
+	for _, p := range prefixes {
+		lower := strings.ToLower(p)
+		if lower == "" {
+			continue
+		}
+		if _, exists := seenPrefix[lower]; exists {
+			continue
+		}
+		seenPrefix[lower] = struct{}{}
+		conds = append(conds, squirrel.Expr(fmt.Sprintf("BTRIM(%s) ILIKE ?", col), p+"%"))
+	}
+	if len(conds) == 0 {
+		return nil
+	}
+	if len(conds) == 1 {
+		return conds[0]
+	}
+	return squirrel.Or(conds)
+}
+
 var fallbackSearchColumns = []string{
 	"name", "description", "brand", "model", "number", "oem_code", "vin", "category",
 	"car_release_date", "car_release_period", "body_brand", "engine_brand",
@@ -326,9 +375,13 @@ func (r *partRepository) buildFilterPredicates(filters map[string]interface{}) [
 		case "car_release_period_ilike":
 			preds = appendILIKEPredicate(preds, "car_release_period", value)
 		case "transmission_exact":
-			preds = appendExactPredicate(preds, "transmission", value)
+			if pred := buildKeywordSynonymPredicate("transmission", value, catalog.ExpandTransmissionSynonyms, catalog.ExpandTransmissionPrefixes); pred != nil {
+				preds = append(preds, pred)
+			}
 		case "drive_exact":
-			preds = appendExactPredicate(preds, "drive", value)
+			if pred := buildKeywordSynonymPredicate("drive", value, catalog.ExpandDriveSynonyms, catalog.ExpandDrivePrefixes); pred != nil {
+				preds = append(preds, pred)
+			}
 		case "condition_ilike":
 			if pred := buildConditionPredicate(value); pred != nil {
 				preds = append(preds, pred)

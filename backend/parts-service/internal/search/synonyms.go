@@ -6,6 +6,26 @@ import (
 	"parts-service/internal/catalog"
 )
 
+// ExpandTransmissionSynonyms разворачивает тип КПП (включая омоглифы и синонимы).
+func ExpandTransmissionSynonyms(val string) []string {
+	return catalog.ExpandTransmissionSynonyms(val)
+}
+
+// ExpandTransmissionPrefixes возвращает префиксы для составных значений КПП.
+func ExpandTransmissionPrefixes(val string) []string {
+	return catalog.ExpandTransmissionPrefixes(val)
+}
+
+// ExpandDriveSynonyms разворачивает тип привода ("Передний", "Задний", "Полный") в синонимы.
+func ExpandDriveSynonyms(val string) []string {
+	return catalog.ExpandDriveSynonyms(val)
+}
+
+// ExpandDrivePrefixes возвращает префиксы для составных значений привода.
+func ExpandDrivePrefixes(val string) []string {
+	return catalog.ExpandDrivePrefixes(val)
+}
+
 // ExpandFrontRearSynonyms разворачивает любое обозначение положения перед/зад (русское, английское, F/R).
 func ExpandFrontRearSynonyms(val string) []string {
 	return catalog.ExpandFrontRearSynonyms(val)

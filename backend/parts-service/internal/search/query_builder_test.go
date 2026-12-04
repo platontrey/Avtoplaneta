@@ -248,8 +248,6 @@ func TestBuildElasticsearchQuery_DiscreteAndFlexibleFilters(t *testing.T) {
 
 	discreteExpected := map[string]string{
 		"supplier_code": "SUP-42",
-		"transmission":  "АКПП",
-		"drive":         "Полный",
 	}
 	foundDiscrete := make(map[string]bool, len(discreteExpected))
 	foundFlexible := map[string]bool{
@@ -258,6 +256,9 @@ func TestBuildElasticsearchQuery_DiscreteAndFlexibleFilters(t *testing.T) {
 	foundDefect := false
 	foundCondition := false
 	foundPosition := make(map[string]int, 3)
+	foundTransmissionTerms := map[string]bool{}
+	foundDriveTerms := map[string]bool{}
+	foundTransmissionPrefixSpace := false
 
 	for _, f := range filterList {
 		if termQ, ok := f["term"].(map[string]interface{}); ok {
@@ -273,6 +274,13 @@ func TestBuildElasticsearchQuery_DiscreteAndFlexibleFilters(t *testing.T) {
 			assert.Equal(t, 1, subBool["minimum_should_match"])
 			shouldList := subBool["should"].([]map[string]interface{})
 			for _, s := range shouldList {
+				if prefixQ, ok := s["prefix"].(map[string]interface{}); ok {
+					if cfg, exists := prefixQ["transmission"].(map[string]interface{}); exists {
+						if cfg["value"] == "акпп " && cfg["case_insensitive"] == true {
+							foundTransmissionPrefixSpace = true
+						}
+					}
+				}
 				if termQ, ok := s["term"].(map[string]interface{}); ok {
 					for field := range foundFlexible {
 						if _, exists := termQ[field]; exists {
@@ -284,6 +292,14 @@ func TestBuildElasticsearchQuery_DiscreteAndFlexibleFilters(t *testing.T) {
 					}
 					if _, exists := termQ["condition"]; exists {
 						foundCondition = true
+					}
+					if cfg, exists := termQ["transmission"].(map[string]interface{}); exists {
+						assert.Equal(t, true, cfg["case_insensitive"])
+						foundTransmissionTerms[cfg["value"].(string)] = true
+					}
+					if cfg, exists := termQ["drive"].(map[string]interface{}); exists {
+						assert.Equal(t, true, cfg["case_insensitive"])
+						foundDriveTerms[cfg["value"].(string)] = true
 					}
 					for _, posField := range []string{"front_rear", "left_right", "top_bottom"} {
 						if rawCfg, exists := termQ[posField]; exists {
@@ -308,6 +324,12 @@ func TestBuildElasticsearchQuery_DiscreteAndFlexibleFilters(t *testing.T) {
 	assert.Greater(t, foundPosition["front_rear"], 1)
 	assert.Greater(t, foundPosition["left_right"], 1)
 	assert.Greater(t, foundPosition["top_bottom"], 1)
+	assert.True(t, foundTransmissionTerms["АКПП"])
+	assert.True(t, foundTransmissionTerms["AКПП"], "фильтр АКПП должен включать латинский омоглиф AКПП")
+	assert.True(t, foundTransmissionTerms["ТИПТРОНИК"])
+	assert.True(t, foundTransmissionPrefixSpace, "фильтр АКПП должен включать пробельный префикс акпп ")
+	assert.True(t, foundDriveTerms["Полный"])
+	assert.True(t, foundDriveTerms["4WD"], "фильтр Полный должен включать 4WD")
 
 	rawJSON, err := json.Marshal(filterList)
 	require.NoError(t, err)
@@ -370,6 +392,44 @@ func TestBuildElasticsearchQuery_DiscreteAndFlexibleFilters(t *testing.T) {
 		assert.Contains(t, s, `"*новое*"`)
 		assert.Contains(t, s, `"*новый*"`)
 		assert.Contains(t, s, `"*new*"`)
+	})
+
+	t.Run("transmission Robotizirovannaya expands to ROBOT and DSG and MKPP includes latin homoglyph", func(t *testing.T) {
+		qRobot := BuildElasticsearchQuery(domain.InventoryQueryParams{Transmission: " Роботизированная "})
+		rawRobot, err := json.Marshal(qRobot)
+		require.NoError(t, err)
+		sRobot := string(rawRobot)
+		assert.Contains(t, sRobot, `"Роботизированная"`)
+		assert.Contains(t, sRobot, `"Робот"`)
+		assert.Contains(t, sRobot, `"DSG"`)
+
+		qMkpp := BuildElasticsearchQuery(domain.InventoryQueryParams{Transmission: " МКПП "})
+		rawMkpp, err := json.Marshal(qMkpp)
+		require.NoError(t, err)
+		sMkpp := string(rawMkpp)
+		assert.Contains(t, sMkpp, `"МКПП"`)
+		assert.Contains(t, sMkpp, `"MКПП"`)
+	})
+
+	t.Run("drive Zadniy expands to Zadniy 2WD", func(t *testing.T) {
+		qDrive := BuildElasticsearchQuery(domain.InventoryQueryParams{Drive: " Задний "})
+		rawDrive, err := json.Marshal(qDrive)
+		require.NoError(t, err)
+		sDrive := string(rawDrive)
+		assert.Contains(t, sDrive, `"Задний"`)
+		assert.Contains(t, sDrive, `"Задний 2WD"`)
+		assert.Contains(t, sDrive, `"задний "`)
+	})
+
+	t.Run("custom transmission AKPP-Variator keeps single exact term", func(t *testing.T) {
+		qCustom := BuildElasticsearchQuery(domain.InventoryQueryParams{Transmission: " АКПП-Вариатор "})
+		bq := qCustom["bool"].(map[string]interface{})
+		filters := bq["filter"].([]map[string]interface{})
+		require.Len(t, filters, 2)
+		termQ, ok := filters[1]["term"].(map[string]interface{})
+		require.True(t, ok)
+		cfg := termQ["transmission"].(map[string]interface{})
+		assert.Equal(t, "АКПП-Вариатор", cfg["value"])
 	})
 }
 
@@ -558,7 +618,7 @@ func TestMatchPhrasePrefixTargetsOnlyTextFieldsInSchema(t *testing.T) {
 	assert.Equal(t, "trimmed_lowercase", parsed.Mappings.Properties["defect"].Fields["keyword"].Normalizer)
 }
 
-func TestPartToESPart_TrimsWhitespace(t *testing.T) {
+func TestPartToESPart_TrimsWhitespaceAndCleansPhotos(t *testing.T) {
 	part := &domain.Part{
 		PartCore: domain.PartCore{
 			ID:       77,
@@ -568,6 +628,7 @@ func TestPartToESPart_TrimsWhitespace(t *testing.T) {
 			Model:    " Camry ",
 			Location: " Полка 1 ",
 			Address:  " Склад 2 ",
+			Photos:   []string{"", "   ", " uploads/77.jpg "},
 		},
 		PartSpecifications: domain.PartSpecifications{
 			Number:            " 123-AB ",
@@ -588,6 +649,7 @@ func TestPartToESPart_TrimsWhitespace(t *testing.T) {
 	assert.Equal(t, "Camry", doc.Model)
 	assert.Equal(t, "Полка 1", doc.Location)
 	assert.Equal(t, "Склад 2", doc.Address)
+	assert.Equal(t, []string{"uploads/77.jpg"}, doc.Photos)
 	assert.Equal(t, "123-AB", doc.Number)
 	assert.Equal(t, "Б/У", doc.Condition)
 	assert.Equal(t, "АКПП", doc.Transmission)
@@ -596,4 +658,9 @@ func TestPartToESPart_TrimsWhitespace(t *testing.T) {
 	assert.Equal(t, "SUP-9", doc.SupplierCode)
 	assert.Equal(t, "Черный", doc.Color)
 	assert.Equal(t, "U660E", doc.TransmissionModel)
+
+	emptyPhotosDoc := partToESPart(&domain.Part{
+		PartCore: domain.PartCore{ID: 78, Photos: []string{"", "   "}},
+	})
+	assert.Nil(t, emptyPhotosDoc.Photos)
 }

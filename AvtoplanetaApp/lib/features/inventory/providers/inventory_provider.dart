@@ -14,6 +14,26 @@ final inventoryFilterProvider = StateProvider<InventoryFilter>(
 String _cleanPartNumber(String raw) =>
     raw.toLowerCase().replaceAll(RegExp(r'[^a-z0-9а-яё]+'), '');
 
+String _normalizeCyrillicLookalikes(String raw) {
+  const map = {
+    'a': 'а',
+    'c': 'с',
+    'e': 'е',
+    'k': 'к',
+    'm': 'м',
+    'o': 'о',
+    'p': 'р',
+    't': 'т',
+    'x': 'х',
+  };
+  final buf = StringBuffer();
+  for (final code in raw.trim().toLowerCase().runes) {
+    final ch = String.fromCharCode(code);
+    buf.write(map[ch] ?? ch);
+  }
+  return buf.toString();
+}
+
 bool _matchesCodeField(String? partVal, String filterVal) {
   final f = filterVal.trim().toLowerCase();
   if (f.isEmpty) return true;
@@ -31,6 +51,91 @@ bool _matchesExactField(String? partVal, String filterVal) {
   final p = partVal?.trim().toLowerCase() ?? '';
   if (p.isEmpty) return false;
   return p == f;
+}
+
+bool _matchesTransmission(String? partVal, String filterVal) {
+  final rawF = filterVal.trim().toLowerCase();
+  if (rawF.isEmpty) return true;
+  final rawP = partVal?.trim().toLowerCase() ?? '';
+  if (rawP.isEmpty) return false;
+
+  final f = _normalizeCyrillicLookalikes(rawF);
+  final p = _normalizeCyrillicLookalikes(rawP);
+  if (p == f) return true;
+
+  if (f == 'акпп' || f == 'акрр' || f == 'автомат' || f == 'ат' || rawF == 'at') {
+    return p == 'акпп' ||
+        p == 'акрр' ||
+        p.startsWith('акпп ') ||
+        p.startsWith('типтрон') ||
+        p == 'автомат' ||
+        p == 'ат' ||
+        rawP == 'at';
+  }
+  if (f == 'мкпп' || f == 'мкрр' || f == 'механика' || f == 'мт' || rawF == 'mt') {
+    return p == 'мкпп' ||
+        p == 'мкрр' ||
+        p.startsWith('мкпп ') ||
+        p == 'механика' ||
+        p == 'мт' ||
+        rawP == 'mt';
+  }
+  if (f == 'вариатор' || f == 'свт' || rawF == 'cvt') {
+    return p == 'вариатор' ||
+        p.startsWith('вариатор ') ||
+        rawP == 'cvt' ||
+        rawP.startsWith('cvt ');
+  }
+  if (f == 'роботизированная' ||
+      f == 'робот' ||
+      f == 'ркпп' ||
+      f == 'ркрр' ||
+      f == 'амт' ||
+      rawF == 'amt') {
+    return p.startsWith('робот') ||
+        p == 'ркпп' ||
+        rawP == 'dsg' ||
+        rawP.startsWith('dsg ') ||
+        f == 'амт' && (p == 'амт' || rawP == 'amt') ||
+        p == 'амт';
+  }
+  if (rawF == 'dsg' || f == 'дсг') {
+    return rawP == 'dsg' || rawP.startsWith('dsg ');
+  }
+  return false;
+}
+
+bool _matchesDrive(String? partVal, String filterVal) {
+  final rawF = filterVal.trim().toLowerCase();
+  if (rawF.isEmpty) return true;
+  final rawP = partVal?.trim().toLowerCase() ?? '';
+  if (rawP.isEmpty) return false;
+
+  final f = _normalizeCyrillicLookalikes(rawF);
+  final p = _normalizeCyrillicLookalikes(rawP);
+  if (p == f) return true;
+
+  if (f.startsWith('перед') || rawF == 'fwd') {
+    return p == 'передний' ||
+        p.startsWith('передний ') ||
+        p.startsWith('перед ') ||
+        rawP == 'fwd';
+  }
+  if (f.startsWith('зад') || rawF == 'rwd') {
+    return p == 'задний' ||
+        p.startsWith('задний ') ||
+        p.startsWith('зад ') ||
+        rawP == 'rwd';
+  }
+  if (f.startsWith('полн') || rawF == '4wd' || f == '4вд' || rawF == 'awd' || f == 'авд') {
+    return p == 'полный' ||
+        p.startsWith('полный ') ||
+        rawP == '4wd' ||
+        rawP.startsWith('4wd ') ||
+        rawP == 'awd' ||
+        rawP.startsWith('awd ');
+  }
+  return false;
 }
 
 bool _matchesContainsField(String? partVal, String filterVal) {
@@ -284,12 +389,12 @@ List<Part> filterPartsOffline(List<Part> parts, InventoryFilter filter) {
   }
   if (filter.transmission.trim().isNotEmpty) {
     filteredList = filteredList
-        .where((part) => _matchesExactField(part.transmission, filter.transmission))
+        .where((part) => _matchesTransmission(part.transmission, filter.transmission))
         .toList();
   }
   if (filter.drive.trim().isNotEmpty) {
     filteredList = filteredList
-        .where((part) => _matchesExactField(part.drive, filter.drive))
+        .where((part) => _matchesDrive(part.drive, filter.drive))
         .toList();
   }
   if (filter.condition.trim().isNotEmpty) {
