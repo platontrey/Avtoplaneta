@@ -3,6 +3,7 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 import '../../../app/theme.dart';
 import '../models/messaging_models.dart';
 import '../providers/messaging_providers.dart';
+import 'drom_webview_login_page.dart';
 
 class DromAuthDialog extends StatefulWidget {
   final VoidCallback onSuccess;
@@ -93,6 +94,7 @@ class _DromAuthDialogState extends State<DromAuthDialog> with SingleTickerProvid
 
       final success = res['success'] == true;
       final needCode = res['need_code'] == true;
+      final captchaRequired = res['captcha_required'] == true;
 
       if (success) {
         if (mounted) {
@@ -113,10 +115,45 @@ class _DromAuthDialogState extends State<DromAuthDialog> with SingleTickerProvid
                 'Требуется ввести код подтверждения из SMS или приложения Drom';
           });
         }
+      } else if (captchaRequired) {
+        if (mounted) {
+          setState(() => _errorMessage =
+              '${res['error'] ?? 'Drom запросил проверку reCAPTCHA.'} Нажмите «Войти через окно Drom» выше.');
+        }
       } else {
         if (mounted) {
           setState(() => _errorMessage = res['error']?.toString() ?? 'Не удалось войти на Drom');
         }
+      }
+    } catch (e) {
+      if (mounted) setState(() => _errorMessage = 'Ошибка: $e');
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  Future<void> _openWebViewLogin() async {
+    final cookieHeader = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const DromWebViewLoginPage()),
+    );
+    if (!mounted || cookieHeader == null || cookieHeader.trim().isEmpty) return;
+
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+      _successMessage = null;
+    });
+
+    try {
+      final res = await MessagingRepository.saveDromSession(cookieHeader);
+      if (res['success'] == true) {
+        if (mounted) {
+          setState(() => _successMessage = 'Сессия Drom через браузер сохранена и проверена!');
+          await _checkStatus();
+          widget.onSuccess();
+        }
+      } else if (mounted) {
+        setState(() => _errorMessage = res['error']?.toString() ?? 'Ошибка сохранения сессии');
       }
     } catch (e) {
       if (mounted) setState(() => _errorMessage = 'Ошибка: $e');
@@ -320,6 +357,17 @@ class _DromAuthDialogState extends State<DromAuthDialog> with SingleTickerProvid
 
               const SizedBox(height: 14),
 
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  icon: const Icon(LucideIcons.globe, size: 18),
+                  label: const Text('Войти через окно Drom (Рекомендуется)'),
+                  onPressed: _isSubmitting ? null : _openWebViewLogin,
+                ),
+              ),
+
+              const SizedBox(height: 12),
+
               // Tabs
               Container(
                 decoration: BoxDecoration(
@@ -364,6 +412,14 @@ class _DromAuthDialogState extends State<DromAuthDialog> with SingleTickerProvid
                         children: [
                           TextField(
                             controller: _loginController,
+                            onChanged: (_) {
+                              if (_needCode) {
+                                setState(() {
+                                  _needCode = false;
+                                  _codeController.clear();
+                                });
+                              }
+                            },
                             decoration: const InputDecoration(
                               labelText: 'Телефон или Логин на Drom',
                               hintText: '+79991234567 или логин',
@@ -417,8 +473,8 @@ class _DromAuthDialogState extends State<DromAuthDialog> with SingleTickerProvid
                             controller: _cookieController,
                             maxLines: 5,
                             decoration: const InputDecoration(
-                              labelText: 'Cookie / Session JSON',
-                              hintText: 'Вставьте cookie из браузера или сессию drom_session.json',
+                              labelText: 'Cookie / Copy as cURL / Session JSON',
+                              hintText: 'Вставьте Copy as cURL, строку cookie, JSON из Cookie-Editor или drom_session.json',
                             ),
                           ),
                           const SizedBox(height: 12),

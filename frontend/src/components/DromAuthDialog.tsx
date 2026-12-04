@@ -16,8 +16,35 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { CheckCircle2, AlertCircle, RefreshCw, KeyRound, FileCode2 } from 'lucide-react';
+import { CheckCircle2, AlertCircle, RefreshCw, KeyRound, FileCode2, Clipboard, ExternalLink } from 'lucide-react';
 import { messagingApi } from '../features/messaging/api/messagingApi';
+
+type SessionInputFormat = 'cURL' | 'JSON' | 'Netscape cookies.txt' | 'Cookie-строка';
+
+function detectSessionFormat(raw: string): { format: SessionInputFormat; hasAuthHint: boolean; hasRingHint: boolean } {
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+
+  let format: SessionInputFormat = 'Cookie-строка';
+  if (/^curl[\s\r\n]/i.test(trimmed)) {
+    format = 'cURL';
+  } else if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    format = 'JSON';
+  } else if (trimmed.split('\n').some((line) => line.includes('\t') && line.split('\t').length >= 7)) {
+    format = 'Netscape cookies.txt';
+  }
+
+  const hasAuthHint =
+    /(?:^|[;\s'"\t])(?:uid|login|boobs)\s*=/.test(lower) ||
+    /"name"\s*:\s*"(?:uid|login|boobs)"/.test(lower) ||
+    /\t(?:uid|login|boobs)\t/.test(lower);
+  const hasRingHint =
+    /(?:^|[;\s'"\t])ring(?:_session)?\s*=/.test(lower) ||
+    /"name"\s*:\s*"ring(?:_session)?"/.test(lower) ||
+    /\tring(?:_session)?\t/.test(lower);
+
+  return { format, hasAuthHint, hasRingHint };
+}
 
 interface DromAuthDialogProps {
   isOpen: boolean;
@@ -47,6 +74,26 @@ export default function DromAuthDialog({ isOpen, onClose, onSuccess }: DromAuthD
   // Raw session states
   const [rawSession, setRawSession] = useState('');
   const [isSavingSession, setIsSavingSession] = useState(false);
+
+  const detectedSession = rawSession.trim() ? detectSessionFormat(rawSession) : null;
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      if (!navigator.clipboard?.readText) {
+        setErrorMessage('Браузер не разрешает чтение буфера обмена — вставьте текст вручную (Ctrl+V)');
+        return;
+      }
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) {
+        setErrorMessage('Буфер обмена пуст');
+        return;
+      }
+      setErrorMessage(null);
+      setRawSession(text);
+    } catch {
+      setErrorMessage('Нет доступа к буферу обмена — нажмите в поле ввода и используйте Ctrl+V');
+    }
+  };
 
   useEffect(() => {
     if (isOpen) {
@@ -215,7 +262,7 @@ export default function DromAuthDialog({ isOpen, onClose, onSuccess }: DromAuthD
           <TabsList className="grid w-full grid-cols-2">
             <TabsTrigger value="session" className="text-xs gap-1.5 font-medium">
               <FileCode2 className="w-3.5 h-3.5" />
-              Вставка Cookie (Надёжно)
+              Cookie / cURL (Надёжно)
             </TabsTrigger>
             <TabsTrigger value="password" className="text-xs gap-1.5">
               <KeyRound className="w-3.5 h-3.5" />
@@ -223,30 +270,74 @@ export default function DromAuthDialog({ isOpen, onClose, onSuccess }: DromAuthD
             </TabsTrigger>
           </TabsList>
 
-          {/* Tab 1: Manual Cookie input */}
+          {/* Tab 1: Manual Cookie / cURL input */}
           <TabsContent value="session" className="space-y-3 pt-2">
             <form onSubmit={handleSessionSubmit} className="space-y-3">
               <div className="bg-muted/40 p-2.5 rounded-md border border-border text-[11px] space-y-1.5 text-muted-foreground">
-                <p className="font-semibold text-foreground">Инструкция по копированию Cookie (1 минута):</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-semibold text-foreground">Быстрое подключение за 2 клика (Copy as cURL):</p>
+                  <a
+                    href="https://my.drom.ru"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-primary hover:underline font-medium shrink-0"
+                  >
+                    Открыть my.drom.ru
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
                 <ol className="list-decimal list-inside space-y-1">
-                  <li>Откройте <a href="https://my.drom.ru" target="_blank" rel="noreferrer" className="text-primary hover:underline">my.drom.ru</a> в браузере под вашим аккаунтом.</li>
+                  <li>Войдите на <a href="https://my.drom.ru" target="_blank" rel="noreferrer" className="text-primary hover:underline">my.drom.ru</a> в своём браузере (пройдите капчу/SMS, если запросит).</li>
                   <li>Нажмите <kbd className="px-1 py-0.5 bg-muted rounded border text-[10px] font-mono">F12</kbd> (или Ctrl+Shift+I) &rarr; вкладка <strong>Сеть (Network)</strong> &rarr; обновите страницу.</li>
-                  <li>Кликните на верхний запрос &rarr; скопируйте заголовок <strong>Cookie</strong> (содержит <code>ring=...</code>) и вставьте в поле ниже.</li>
+                  <li>ПКМ по верхнему запросу к <code>my.drom.ru</code> &rarr; <strong>Копировать &rarr; Копировать как cURL</strong> и вставьте целиком ниже (также поддерживаются <code>Cookie: ...</code>, JSON из Cookie-Editor и <code>cookies.txt</code>).</li>
                 </ol>
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="drom-raw-session" className="text-xs">
-                  Заголовок Cookie или содержимое drom_session.json
-                </Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="drom-raw-session" className="text-xs">
+                    Copy as cURL, Cookie, Cookie-Editor JSON или drom_session.json
+                  </Label>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={handlePasteFromClipboard}
+                    disabled={isSavingSession}
+                    className="h-6 px-2 text-[11px] gap-1 text-muted-foreground hover:text-foreground"
+                  >
+                    <Clipboard className="w-3 h-3" />
+                    Вставить из буфера
+                  </Button>
+                </div>
                 <Textarea
                   id="drom-raw-session"
                   value={rawSession}
                   onChange={(e) => setRawSession(e.target.value)}
-                  placeholder='Вставьте куки (например: ring=...; ring_session=...) или JSON'
+                  placeholder="Вставьте целиком команду curl '...' или строку ring=...; uid=... или JSON"
                   disabled={isSavingSession}
                   className="text-xs font-mono min-h-[90px] resize-none"
                 />
+                {detectedSession && (
+                  <div className="flex items-center justify-between gap-2 text-[11px] px-1">
+                    <span className="text-muted-foreground">
+                      Формат: <strong className="text-foreground">{detectedSession.format}</strong>
+                    </span>
+                    {detectedSession.hasAuthHint ? (
+                      <span className="text-emerald-600 dark:text-emerald-400">
+                        Ключи авторизации найдены
+                      </span>
+                    ) : detectedSession.hasRingHint ? (
+                      <span className="text-amber-600 dark:text-amber-400">
+                        Найден ring, но не видны uid/login — проверьте, что вход в Drom выполнен
+                      </span>
+                    ) : (
+                      <span className="text-amber-600 dark:text-amber-400">
+                        Ключи сессии (uid/login/ring) пока не видны
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               <Button

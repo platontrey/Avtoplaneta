@@ -241,3 +241,89 @@ func TestInspectSessionCookies_IgnoresAnonymousRing(t *testing.T) {
 		t.Errorf("expected hasAuth=true when uid/login cookies are set")
 	}
 }
+
+func TestParseDromCookies_CopyAsCurlBash(t *testing.T) {
+	curlCmd := `curl 'https://my.drom.ru/personal/messaging/inbox-list?ajax=1' \
+  -H 'accept: application/json' \
+  -H 'cookie: ring=abc123; uid=987654; login=avto-planeta; ring_session=1.2.3' \
+  -H 'user-agent: Mozilla/5.0'`
+
+	cookies := parseDromCookies([]byte(curlCmd))
+	if len(cookies) != 4 {
+		t.Fatalf("expected 4 cookies, got %d: %+v", len(cookies), cookies)
+	}
+	expected := map[string]string{
+		"ring":         "abc123",
+		"uid":          "987654",
+		"login":        "avto-planeta",
+		"ring_session": "1.2.3",
+	}
+	for _, c := range cookies {
+		if want, ok := expected[c.Name]; !ok || c.Value != want {
+			t.Errorf("unexpected cookie %+v", c)
+		}
+	}
+}
+
+func TestParseDromCookies_CopyAsCurlShortFlag(t *testing.T) {
+	curlCmd := `curl 'https://my.drom.ru/' -b 'ring=abc; uid=123'`
+	cookies := parseDromCookies([]byte(curlCmd))
+	if len(cookies) != 2 {
+		t.Fatalf("expected 2 cookies, got %d: %+v", len(cookies), cookies)
+	}
+	if cookies[0].Name != "ring" || cookies[0].Value != "abc" || cookies[1].Name != "uid" || cookies[1].Value != "123" {
+		t.Errorf("unexpected cookies: %+v", cookies)
+	}
+}
+
+func TestParseDromCookies_CopyAsCurlCmd(t *testing.T) {
+	curlCmd := "curl ^\"https://my.drom.ru/personal^\" ^\r\n  -H ^\"cookie: ring=cmdring; uid=555; boobs=secret^\" ^\r\n  -H ^\"user-agent: Chrome^\""
+	cookies := parseDromCookies([]byte(curlCmd))
+	if len(cookies) != 3 {
+		t.Fatalf("expected 3 cookies, got %d: %+v", len(cookies), cookies)
+	}
+	if cookies[1].Name != "uid" || cookies[1].Value != "555" || cookies[2].Name != "boobs" || cookies[2].Value != "secret" {
+		t.Errorf("unexpected cmd cookies: %+v", cookies)
+	}
+}
+
+func TestParseDromCookies_CookieEditorJSONArray(t *testing.T) {
+	raw := `[{"name":"ring","value":"a","domain":".drom.ru"},{"name":"uid","value":"99","httpOnly":true}]`
+	cookies := parseDromCookies([]byte(raw))
+	if len(cookies) != 2 {
+		t.Fatalf("expected 2 cookies, got %d: %+v", len(cookies), cookies)
+	}
+	if cookies[0].Name != "ring" || cookies[0].Value != "a" || cookies[1].Name != "uid" || cookies[1].Value != "99" {
+		t.Errorf("unexpected json array cookies: %+v", cookies)
+	}
+}
+
+func TestParseDromCookies_NetscapeCookiesTxt(t *testing.T) {
+	raw := strings.Join([]string{
+		"# Netscape HTTP Cookie File",
+		".drom.ru\tTRUE\t/\tTRUE\t1800000000\tring\tring-val",
+		"#HttpOnly_.drom.ru\tTRUE\t/\tTRUE\t0\tboobs\txyz",
+		".example.com\tTRUE\t/\tFALSE\t0\tother\tignored",
+	}, "\n")
+	cookies := parseDromCookies([]byte(raw))
+	if len(cookies) != 2 {
+		t.Fatalf("expected 2 drom cookies, got %d: %+v", len(cookies), cookies)
+	}
+	if cookies[0].Name != "ring" || cookies[0].Value != "ring-val" || cookies[1].Name != "boobs" || cookies[1].Value != "xyz" {
+		t.Errorf("unexpected netscape cookies: %+v", cookies)
+	}
+}
+
+func TestParseDromCookies_DeduplicatesAndSkipsAttributes(t *testing.T) {
+	raw := "Cookie: ring=old; Path=/; Domain=.drom.ru; SameSite=None; uid=42; ring=new"
+	cookies := parseDromCookies([]byte(raw))
+	if len(cookies) != 2 {
+		t.Fatalf("expected 2 deduplicated cookies, got %d: %+v", len(cookies), cookies)
+	}
+	if cookies[0].Name != "ring" || cookies[0].Value != "new" {
+		t.Errorf("expected latest value for ring, got %+v", cookies[0])
+	}
+	if cookies[1].Name != "uid" || cookies[1].Value != "42" {
+		t.Errorf("expected uid=42, got %+v", cookies[1])
+	}
+}

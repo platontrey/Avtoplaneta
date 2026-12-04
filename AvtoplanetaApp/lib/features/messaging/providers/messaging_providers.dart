@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/api/api_client.dart';
+import '../../../core/api/api_endpoints.dart';
 import '../../../core/storage/cache_storage.dart';
 import '../models/messaging_models.dart';
 
@@ -8,7 +9,7 @@ import '../models/messaging_models.dart';
 class MessagingRepository {
   // --- Conversations ---
   static Future<List<Conversation>> getConversations() async {
-    final response = await apiClient.dio.get('/api/messaging/conversations');
+    final response = await apiClient.dio.get(ApiEndpoints.conversations);
     final data = response.data;
     List<dynamic> list = [];
     if (data is List) {
@@ -30,7 +31,7 @@ class MessagingRepository {
       payload['title'] = title.trim();
     }
     final response = await apiClient.dio.post(
-      '/api/messaging/conversations',
+      ApiEndpoints.conversations,
       data: payload,
     );
     return Conversation.fromJson(Map<String, dynamic>.from(response.data as Map));
@@ -44,23 +45,23 @@ class MessagingRepository {
       payload['participants'] = participants;
     }
     final response = await apiClient.dio.put(
-      '/api/messaging/conversations/$convId',
+      '${ApiEndpoints.conversations}/$convId',
       data: payload,
     );
     return Conversation.fromJson(Map<String, dynamic>.from(response.data as Map));
   }
 
   static Future<void> deleteConversation(int convId) async {
-    await apiClient.dio.delete('/api/messaging/conversations/$convId');
+    await apiClient.dio.delete('${ApiEndpoints.conversations}/$convId');
   }
 
   static Future<void> removeParticipant(int convId, int participantId) async {
-    await apiClient.dio.delete('/api/messaging/conversations/$convId/participants/$participantId');
+    await apiClient.dio.delete('${ApiEndpoints.conversations}/$convId/participants/$participantId');
   }
 
   // --- Messages ---
   static Future<List<Message>> getMessages(int convId) async {
-    final response = await apiClient.dio.get('/api/messaging/conversations/$convId/messages');
+    final response = await apiClient.dio.get('${ApiEndpoints.conversations}/$convId/messages');
     final data = response.data;
     List<dynamic> list = [];
     if (data is Map && data['messages'] is List) {
@@ -76,7 +77,7 @@ class MessagingRepository {
 
   static Future<Message> sendMessage(int convId, String content, [List<String>? attachments]) async {
     final response = await apiClient.dio.post(
-      '/api/messaging/conversations/$convId/messages',
+      '${ApiEndpoints.conversations}/$convId/messages',
       data: {
         'content': content,
         if (attachments != null && attachments.isNotEmpty) 'attachments': attachments,
@@ -107,7 +108,7 @@ class MessagingRepository {
 
   // --- Users & Statuses ---
   static Future<Map<int, ChatUser>> getUsers() async {
-    final response = await apiClient.dio.get('/api/messaging/users');
+    final response = await apiClient.dio.get(ApiEndpoints.messagingUsers);
     final data = response.data;
     final list = data is Map && data['users'] is List ? data['users'] as List : const [];
     final map = <int, ChatUser>{};
@@ -140,7 +141,7 @@ class MessagingRepository {
 
   // --- Drom API ---
   static Future<List<DromDialog>> getDromDialogs() async {
-    final response = await apiClient.dio.get('/api/messaging/drom/dialogs');
+    final response = await apiClient.dio.get(ApiEndpoints.dromDialogs);
     final data = response.data;
     List<dynamic> list = [];
     if (data is List) {
@@ -156,7 +157,7 @@ class MessagingRepository {
 
   static Future<Map<String, dynamic>> getDromMessages(String dialogId) async {
     final response = await apiClient.dio.get(
-      '/api/messaging/drom/messages',
+      ApiEndpoints.dromMessages,
       queryParameters: {'dialog_id': dialogId},
     );
     final data = response.data;
@@ -188,7 +189,7 @@ class MessagingRepository {
 
   static Future<DromMessage> sendDromMessage(String dialogId, String content) async {
     final response = await apiClient.dio.post(
-      '/api/messaging/drom/messages',
+      ApiEndpoints.dromMessages,
       data: {
         'dialog_id': dialogId,
         'content': content,
@@ -198,7 +199,7 @@ class MessagingRepository {
   }
 
   static Future<DromAuthStatus> getDromAuthStatus() async {
-    final response = await apiClient.dio.get('/api/messaging/drom/auth/status');
+    final response = await apiClient.dio.get(ApiEndpoints.dromAuthStatus);
     return DromAuthStatus.fromJson(Map<String, dynamic>.from(response.data as Map));
   }
 
@@ -211,7 +212,7 @@ class MessagingRepository {
       payload['code'] = code.trim();
     }
     final response = await apiClient.dio.post(
-      '/api/messaging/drom/auth/login',
+      ApiEndpoints.dromAuthLogin,
       data: payload,
     );
     return Map<String, dynamic>.from(response.data as Map);
@@ -219,7 +220,7 @@ class MessagingRepository {
 
   static Future<Map<String, dynamic>> saveDromSession(String sessionData) async {
     final response = await apiClient.dio.post(
-      '/api/messaging/drom/auth/session',
+      ApiEndpoints.dromAuthSession,
       data: sessionData,
     );
     return Map<String, dynamic>.from(response.data as Map);
