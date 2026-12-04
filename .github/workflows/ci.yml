@@ -5,10 +5,16 @@ on:
     branches:
       - main
       - OptimizedBackend
+    paths-ignore:
+      - "AvtoplanetaApp/**"
+      - ".github/workflows/mobile-android.yml"
   pull_request:
     branches:
       - main
       - OptimizedBackend
+    paths-ignore:
+      - "AvtoplanetaApp/**"
+      - ".github/workflows/mobile-android.yml"
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -30,16 +36,73 @@ jobs:
           git checkout HEAD -- . 2>/dev/null || true
           git clean -fd
 
+      - name: Detect local toolchains on runner
+        id: tools
+        shell: bash
+        run: |
+          has_go=false
+          has_buf=false
+          has_node=false
+
+          GO_VER="$(grep -E '^go ' go.work | awk '{print $2}' | head -n 1)"
+          for cand in \
+            "${RUNNER_TOOL_CACHE}/go/${GO_VER}/x64/bin" \
+            "/usr/local/go/bin"; do
+            if [ -x "${cand}/go" ] && "${cand}/go" version | grep -q "go${GO_VER}"; then
+              echo "${cand}" >> "$GITHUB_PATH"
+              has_go=true
+              echo "✅ Используется локальный Go ${GO_VER}: ${cand}"
+              break
+            fi
+          done
+
+          for cand in "${RUNNER_TOOL_CACHE}"/buf/*/x64/bin; do
+            if [ -x "${cand}/buf" ]; then
+              echo "${cand}" >> "$GITHUB_PATH"
+              has_buf=true
+              echo "✅ Используется локальный Buf CLI: ${cand}"
+              break
+            fi
+          done
+          if [ "$has_buf" != "true" ] && command -v buf >/dev/null 2>&1; then
+            has_buf=true
+            echo "✅ Используется системный Buf CLI: $(command -v buf)"
+          fi
+
+          for cand in "${RUNNER_TOOL_CACHE}"/node/22.*/x64/bin; do
+            if [ -x "${cand}/node" ]; then
+              echo "${cand}" >> "$GITHUB_PATH"
+              has_node=true
+              echo "✅ Используется локальный Node.js: ${cand}"
+              break
+            fi
+          done
+          if [ "$has_node" != "true" ] && command -v node >/dev/null 2>&1 && node -v | grep -qE '^v22\.'; then
+            has_node=true
+            echo "✅ Используется системный Node.js: $(node -v)"
+          fi
+
+          if [ -d "$HOME/.cache/buf" ]; then
+            echo "BUF_CACHE_DIR=$HOME/.cache/buf" >> "$GITHUB_ENV"
+          fi
+
+          echo "has_go=${has_go}" >> "$GITHUB_OUTPUT"
+          echo "has_buf=${has_buf}" >> "$GITHUB_OUTPUT"
+          echo "has_node=${has_node}" >> "$GITHUB_OUTPUT"
+
       - name: Setup Go
+        if: steps.tools.outputs.has_go != 'true'
         uses: actions/setup-go@v5
         with:
           go-version-file: go.work
           cache: false
 
       - name: Setup Buf CLI
+        if: steps.tools.outputs.has_buf != 'true'
         uses: bufbuild/buf-setup-action@v1
 
       - name: Setup Node.js
+        if: steps.tools.outputs.has_node != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "22"

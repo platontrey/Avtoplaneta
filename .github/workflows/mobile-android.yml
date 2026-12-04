@@ -55,7 +55,73 @@ jobs:
           git checkout HEAD -- . 2>/dev/null || true
           git clean -fd
 
+      - name: Detect local Flutter, Java & Android SDK
+        id: tools
+        working-directory: .
+        shell: bash
+        run: |
+          has_flutter=false
+          has_java=false
+          has_android=false
+
+          for cand in \
+            "${RUNNER_TOOL_CACHE}/flutter/stable-3.41.6-x64/flutter" \
+            "$HOME/flutter"; do
+            if [ -x "${cand}/bin/flutter" ]; then
+              ver="$("${cand}/bin/flutter" --version 2>/dev/null | head -n 1 || true)"
+              if echo "$ver" | grep -q "3\.41\.6"; then
+                echo "${cand}/bin" >> "$GITHUB_PATH"
+                echo "${cand}/bin/cache/dart-sdk/bin" >> "$GITHUB_PATH"
+                echo "FLUTTER_ROOT=${cand}" >> "$GITHUB_ENV"
+                has_flutter=true
+                echo "✅ Используется локальный Flutter ($ver): ${cand}"
+                break
+              fi
+            fi
+          done
+
+          for cand in \
+            "${RUNNER_TOOL_CACHE}"/Java_Temurin-Hotspot_jdk/17.*/x64 \
+            /usr/lib/jvm/java-17-openjdk-amd64; do
+            if [ -x "${cand}/bin/java" ]; then
+              echo "${cand}/bin" >> "$GITHUB_PATH"
+              echo "JAVA_HOME=${cand}" >> "$GITHUB_ENV"
+              has_java=true
+              echo "✅ Используется локальная Java 17: ${cand}"
+              break
+            fi
+          done
+
+          for cand in \
+            "${ANDROID_HOME:-}" \
+            "${ANDROID_SDK_ROOT:-}" \
+            "$HOME/.android/sdk" \
+            "$HOME/Android/Sdk"; do
+            if [ -n "$cand" ] && \
+               [ -d "${cand}/platform-tools" ] && \
+               [ -d "${cand}/platforms/android-36" ] && \
+               [ -d "${cand}/build-tools/36.0.0" ] && \
+               [ -d "${cand}/ndk/27.0.12077973" ]; then
+              echo "ANDROID_HOME=${cand}" >> "$GITHUB_ENV"
+              echo "ANDROID_SDK_ROOT=${cand}" >> "$GITHUB_ENV"
+              echo "${cand}/platform-tools" >> "$GITHUB_PATH"
+              for ct in "${cand}"/cmdline-tools/*/bin; do
+                if [ -d "$ct" ]; then
+                  echo "$ct" >> "$GITHUB_PATH"
+                fi
+              done
+              has_android=true
+              echo "✅ Используется локальный Android SDK/NDK: ${cand}"
+              break
+            fi
+          done
+
+          echo "has_flutter=${has_flutter}" >> "$GITHUB_OUTPUT"
+          echo "has_java=${has_java}" >> "$GITHUB_OUTPUT"
+          echo "has_android=${has_android}" >> "$GITHUB_OUTPUT"
+
       - name: Set up Flutter
+        if: steps.tools.outputs.has_flutter != 'true'
         uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.41.6"
@@ -71,17 +137,20 @@ jobs:
         run: flutter test --no-pub
 
       - name: Set up Java
+        if: steps.tools.outputs.has_java != 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Set up Android SDK
+        if: steps.tools.outputs.has_android != 'true'
         uses: android-actions/setup-android@v3
         with:
           packages: ''
 
       - name: Install Android toolchain (if missing)
+        if: steps.tools.outputs.has_android != 'true'
         shell: bash
         run: |
           if [ ! -d "${ANDROID_HOME}/platform-tools" ] || \
@@ -95,6 +164,7 @@ jobs:
           fi
 
       - name: Build release APKs (split per ABI)
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           BUILD_NUM="${{ github.run_number }}"

@@ -1,38 +1,26 @@
 name: Deploy to Server
 
 on:
-  push:
+  workflow_dispatch:
+  workflow_run:
+    workflows:
+      - "CI Quality Gate"
+    types:
+      - completed
     branches:
       - OptimizedBackend
       - main
-    paths-ignore:
-      - "AvtoplanetaApp/**"
-      - ".github/workflows/mobile-android.yml"
-      - ".github/workflows/migrate-joomshopping.yml"
-      - ".github/workflows/reset-db.yml"
-      - ".github/workflows/server-command.yml"
-      - ".github/workflows/setup-tailscale.yml"
-      - "scripts/migration/**"
-      - "backend/bin/**"
-      - "backend/**/*.exe"
-      - "backend/main"
-      - "backend/avtoplaneta-backend"
-      - "backend/gateway"
-      - "backend/*-service/*-service"
-      - "backend/*-service/*-test"
-  pull_request:
-    branches:
-      - OptimizedBackend
-      - main
-    paths-ignore:
-      - "AvtoplanetaApp/**"
-      - ".github/workflows/mobile-android.yml"
-      - "scripts/migration/**"
+
+concurrency:
+  group: deploy-${{ github.workflow }}-${{ github.event.workflow_run.head_branch || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   deploy:
     name: Deploy to Production
-    if: github.event_name == 'push'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
     runs-on: self-hosted
     env:
       DOCKER_BUILDKIT: "1"
@@ -41,6 +29,7 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           clean: false
           fetch-depth: 0
 
