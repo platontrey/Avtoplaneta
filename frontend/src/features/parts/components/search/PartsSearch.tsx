@@ -131,6 +131,7 @@ export const PartsSearch: React.FC<PartsSearchProps> = ({
   const abortControllerRef = useRef<AbortController | null>(null);
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const prevResultsRef = useRef<Part[]>([]);
+  const prevSerializedFiltersRef = useRef<string>(JSON.stringify(toPartFilters(initialSearchFiltersState)));
 
   const { data: partCatalog } = usePartCatalog();
 
@@ -259,10 +260,15 @@ export const PartsSearch: React.FC<PartsSearchProps> = ({
   }, [filters.searchQuery, performSearch]);
 
   useEffect(() => {
+    const nextPartFilters = toPartFilters(filters);
+    const serialized = JSON.stringify(nextPartFilters);
+    if (serialized === prevSerializedFiltersRef.current) {
+      return;
+    }
+
     const timeoutId = setTimeout(() => {
-      if (onFiltersChange) {
-        onFiltersChange(toPartFilters(filters));
-      }
+      prevSerializedFiltersRef.current = serialized;
+      onFiltersChange?.(nextPartFilters);
     }, FILTER_DEBOUNCE_DELAY);
 
     return () => clearTimeout(timeoutId);

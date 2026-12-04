@@ -1,6 +1,8 @@
 package search
 
 import (
+	"strings"
+
 	"avtoplaneta/pkg/constants"
 	"parts-service/internal/domain"
 )
@@ -15,8 +17,8 @@ func BuildElasticsearchQuery(params domain.InventoryQueryParams) esClause {
 	filter = append(filter, esRange("quantity", esClause{"gte": constants.PartQuantityDefective}))
 	filter = append(filter, buildQueryFilters(params)...)
 
-	if params.Search != "" {
-		fragments := SplitMultiSearchQuery(params.Search)
+	if trimmedSearch := strings.TrimSpace(params.Search); trimmedSearch != "" {
+		fragments := SplitMultiSearchQuery(trimmedSearch)
 		switch len(fragments) {
 		case 0:
 		case 1:

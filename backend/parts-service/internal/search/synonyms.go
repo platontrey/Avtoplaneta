@@ -16,9 +16,14 @@ func ExpandLeftRightSynonyms(val string) []string {
 	return catalog.ExpandLeftRightSynonyms(val)
 }
 
-// ExpandTopBottomSynonyms разворачивает любое обозначение вертикального положения верх/низ.
+// ExpandTopBottomSynonyms разворачивает любое обозначение вертикального положения верх/низ/середина.
 func ExpandTopBottomSynonyms(val string) []string {
 	return catalog.ExpandTopBottomSynonyms(val)
+}
+
+// ExpandConditionSynonyms разворачивает состояние детали ("Б/У", "Новое") в синонимы.
+func ExpandConditionSynonyms(val string) []string {
+	return catalog.ExpandConditionSynonyms(val)
 }
 
 // ExpandCategorySynonyms разворачивает категорию в синонимы и подкатегории.
@@ -69,6 +74,12 @@ var positionRules = []positionRule{
 		prefixes: []string{"низ"},
 		exacts:   []string{"bottom", "lower"},
 		values:   []string{"B", "b", "L", "l", "Bottom", "bottom", "Lower", "lower", "низ", "нижний", "нижняя", "верх / низ"},
+	},
+	{
+		field:    "top_bottom",
+		prefixes: []string{"серед", "средн"},
+		exacts:   []string{"mid", "middle"},
+		values:   []string{"Середина", "середина", "Средний", "средний", "Средняя", "средняя", "M", "m", "Mid", "mid", "Middle", "middle", "Center", "center", "Центр", "центр"},
 	},
 }
 

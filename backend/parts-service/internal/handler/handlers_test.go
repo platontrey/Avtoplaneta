@@ -378,8 +378,13 @@ func (suite *HandlersTestSuite) TestAddPartHandler_InvalidJSON() {
 // TestUpdatePartHandler - тест обновления запчасти
 func (suite *HandlersTestSuite) TestUpdatePartHandler() {
 	updates := map[string]interface{}{
-		"name":     "Updated Name",
-		"quantity": 20,
+		"name":                   "Updated Name",
+		"quantity":               20,
+		"to_delete_at_formatted": "через 14 дней",
+		"time_until_deletion":    "14d",
+		"toDeleteAtFormatted":    "14d",
+		"timeUntilDeletion":      "14d",
+		"photoPreview":           "data:image/png;base64,...",
 	}
 
 	suite.mockService.On("UpdatePart", mock.Anything, int64(1), map[string]interface{}{"name": "Updated Name", "quantity": float64(20)}).Return(nil)
@@ -538,10 +543,18 @@ func (suite *HandlersTestSuite) TestDeletePartPhotoHandler() {
 // TestBulkUpdatePartsHandler - тест массового обновления
 func (suite *HandlersTestSuite) TestBulkUpdatePartsHandler() {
 	updates := []map[string]interface{}{
-		{"id": 1, "name": "Updated Part"},
+		{"id": 1, "name": "Updated Part", "to_delete_at_formatted": "ignored", "photoPreview": "ignored"},
 	}
 
-	suite.mockService.On("BulkUpdateParts", mock.Anything, mock.Anything).Return(1, nil)
+	suite.mockService.On("BulkUpdateParts", mock.Anything, mock.MatchedBy(func(req *partsv1.BulkUpdatePartsRequest) bool {
+		if len(req.GetParts()) != 1 {
+			return false
+		}
+		fields := req.GetParts()[0].GetFields()
+		_, hasFormatted := fields["to_delete_at_formatted"]
+		_, hasPreview := fields["photoPreview"]
+		return fields["name"] == "Updated Part" && !hasFormatted && !hasPreview
+	})).Return(1, nil)
 
 	jsonData, _ := json.Marshal(updates)
 

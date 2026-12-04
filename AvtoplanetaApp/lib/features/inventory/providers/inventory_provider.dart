@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/api/api_endpoints.dart';
@@ -10,61 +11,424 @@ final inventoryFilterProvider = StateProvider<InventoryFilter>(
   (ref) => const InventoryFilter(),
 );
 
+String _cleanPartNumber(String raw) =>
+    raw.toLowerCase().replaceAll(RegExp(r'[^a-z0-9а-яё]+'), '');
+
+bool _matchesCodeField(String? partVal, String filterVal) {
+  final f = filterVal.trim().toLowerCase();
+  if (f.isEmpty) return true;
+  final p = partVal?.trim().toLowerCase() ?? '';
+  if (p.isEmpty) return false;
+  if (p == f) return true;
+  final cleanF = _cleanPartNumber(f);
+  if (cleanF.isEmpty) return false;
+  return _cleanPartNumber(p) == cleanF;
+}
+
+bool _matchesExactField(String? partVal, String filterVal) {
+  final f = filterVal.trim().toLowerCase();
+  if (f.isEmpty) return true;
+  final p = partVal?.trim().toLowerCase() ?? '';
+  if (p.isEmpty) return false;
+  return p == f;
+}
+
+bool _matchesContainsField(String? partVal, String filterVal) {
+  final f = filterVal.trim().toLowerCase();
+  if (f.isEmpty) return true;
+  final p = partVal?.trim().toLowerCase() ?? '';
+  if (p.isEmpty) return false;
+  return p.contains(f);
+}
+
+bool _matchesCondition(String? partVal, String filterVal) {
+  final value = filterVal.trim().toLowerCase();
+  if (value.isEmpty) return true;
+  final c = partVal?.trim().toLowerCase() ?? '';
+  if (c.isEmpty) return false;
+
+  final isBu = value == 'б/у' ||
+      value == 'б.у.' ||
+      value == 'б.у' ||
+      value == 'бу' ||
+      value == 'б у' ||
+      value.contains('б/у') ||
+      value.contains('б.у');
+  final isNew = value.startsWith('нов') || value == 'new';
+
+  if (isBu) {
+    return c == 'бу' || c == 'б у' || c.contains('б/у') || c.contains('б.у');
+  }
+  if (isNew) {
+    return c.contains('нов') || c == 'new';
+  }
+  return c.contains(value);
+}
+
 bool _matchesFrontRear(String? partVal, String filterVal) {
-  if (partVal == null || partVal.isEmpty) return false;
+  if (partVal == null || partVal.trim().isEmpty) return false;
   final p = partVal.trim().toLowerCase();
   final f = filterVal.trim().toLowerCase();
-  if (p == f || p.contains(f)) return true;
+  if (p == f) return true;
 
-  if (f == 'перед' || f == 'передний' || f == 'f' || f == 'front') {
-    return p == 'f' || p.contains('перед') || p.contains('front') || p.contains('f/r');
+  if (f == 'перед' || f == 'передний' || f == 'f' || f == 'front' || f.startsWith('перед')) {
+    return p == 'f' || p.startsWith('перед') || p == 'front' || p == 'f/r' || p == 'f / r' || p == 'перед / зад' || p == 'перед/зад';
   }
-  if (f == 'зад' || f == 'задний' || f == 'r' || f == 'rear') {
-    return p == 'r' || p.contains('зад') || p.contains('rear') || p.contains('f/r');
+  if (f == 'зад' || f == 'задний' || f == 'r' || f == 'rear' || f.startsWith('зад')) {
+    return p == 'r' || p.startsWith('зад') || p == 'rear' || p == 'f/r' || p == 'f / r' || p == 'перед / зад' || p == 'перед/зад';
   }
-  if (f == 'перед / зад' || f == 'перед/зад' || f == 'f/r') {
-    return p.contains('перед') || p.contains('зад') || p == 'f' || p == 'r' || p.contains('f/r');
+  if (f == 'перед / зад' || f == 'перед/зад' || f == 'f/r' || f == 'f / r') {
+    return p == 'перед / зад' || p == 'перед/зад' || p == 'f/r' || p == 'f / r' || p == 'f' || p == 'r';
   }
   return false;
 }
 
 bool _matchesLeftRight(String? partVal, String filterVal) {
-  if (partVal == null || partVal.isEmpty) return false;
+  if (partVal == null || partVal.trim().isEmpty) return false;
   final p = partVal.trim().toLowerCase();
   final f = filterVal.trim().toLowerCase();
-  if (p == f || p.contains(f)) return true;
+  if (p == f) return true;
 
-  if (f == 'право' || f == 'правый' || f == 'r' || f == 'right') {
-    return p == 'r' || p.contains('прав') || p.contains('right') || p.contains('l/r');
+  if (f == 'право' || f == 'правый' || f == 'r' || f == 'right' || f.startsWith('прав')) {
+    return p == 'r' || p.startsWith('прав') || p == 'right' || p == 'l/r' || p == 'l / r' || p == 'лево / право' || p == 'лево/право';
   }
-  if (f == 'лево' || f == 'левый' || f == 'l' || f == 'left') {
-    return p == 'l' || p.contains('лев') || p.contains('left') || p.contains('l/r');
+  if (f == 'лево' || f == 'левый' || f == 'l' || f == 'left' || f.startsWith('лев')) {
+    return p == 'l' || p.startsWith('лев') || p == 'left' || p == 'l/r' || p == 'l / r' || p == 'лево / право' || p == 'лево/право';
   }
-  if (f == 'лево / право' || f == 'лево/право' || f == 'l/r') {
-    return p.contains('лев') || p.contains('прав') || p == 'l' || p == 'r' || p.contains('l/r');
+  if (f == 'лево / право' || f == 'лево/право' || f == 'l/r' || f == 'l / r') {
+    return p == 'лево / право' || p == 'лево/право' || p == 'l/r' || p == 'l / r' || p == 'l' || p == 'r';
   }
   return false;
 }
 
 bool _matchesTopBottom(String? partVal, String filterVal) {
-  if (partVal == null || partVal.isEmpty) return false;
+  if (partVal == null || partVal.trim().isEmpty) return false;
   final p = partVal.trim().toLowerCase();
   final f = filterVal.trim().toLowerCase();
-  if (p == f || p.contains(f)) return true;
+  if (p == f) return true;
 
-  if (f == 'верх' || f == 'верхний' || f == 't' || f == 'u' || f == 'top' || f == 'upper') {
-    return p == 't' || p == 'u' || p.contains('верх') || p.contains('top') || p.contains('upper');
+  if (f == 'верх' || f == 'верхний' || f == 't' || f == 'u' || f == 'top' || f == 'upper' || f.startsWith('верх')) {
+    return p == 't' || p == 'u' || p.startsWith('верх') || p == 'top' || p == 'upper' || p == 'верх / низ' || p == 'верх/низ';
   }
-  if (f == 'низ' || f == 'нижний' || f == 'b' || f == 'l' || f == 'bottom' || f == 'lower') {
-    return p == 'b' || p == 'l' || p.contains('низ') || p.contains('bottom') || p.contains('lower');
+  if (f == 'низ' || f == 'нижний' || f == 'b' || f == 'l' || f == 'bottom' || f == 'lower' || f.startsWith('низ')) {
+    return p == 'b' || p == 'l' || p.startsWith('низ') || p == 'bottom' || p == 'lower' || p == 'верх / низ' || p == 'верх/низ';
   }
-  if (f == 'середина' || f == 'средний' || f == 'm' || f == 'mid' || f == 'middle') {
-    return p.contains('середина') || p.contains('средн') || p == 'm' || p == 'mid';
+  if (f == 'm' || f == 'mid' || f == 'middle' || f == 'center' || f == 'центр' || f.startsWith('серед') || f.startsWith('средн')) {
+    return p == 'm' || p == 'mid' || p == 'middle' || p == 'center' || p == 'центр' || p.startsWith('серед') || p.startsWith('средн');
   }
-  if (f == 'верх / низ' || f == 'верх/низ') {
-    return p.contains('верх') || p.contains('низ') || p == 't' || p == 'b';
+  if (f == 'верх / низ' || f == 'верх/низ' || f == 't/b' || f == 'u/l') {
+    return p == 'верх / низ' || p == 'верх/низ' || p == 't/b' || p == 'u/l' || p == 't' || p == 'b';
   }
   return false;
+}
+
+/// Локальная фильтрация списка запчастей (используется в оффлайн-режиме),
+/// согласованная с семантикой бэкенда (`parts-service`).
+@visibleForTesting
+List<Part> filterPartsOffline(List<Part> parts, InventoryFilter filter) {
+  var filteredList = parts;
+
+  final searchTrimmed = filter.search.trim();
+  if (searchTrimmed.isNotEmpty) {
+    final fragments = searchTrimmed
+        .split(RegExp(r'(?:\s+(?:или|or)\s+|[\,\n\r;|]+)', caseSensitive: false))
+        .map((f) => f.trim().toLowerCase())
+        .where((f) => f.isNotEmpty)
+        .toList();
+
+    filteredList = filteredList.where((p) {
+      final name = p.name.trim().toLowerCase();
+      final brand = p.brand?.trim().toLowerCase() ?? '';
+      final model = p.model?.trim().toLowerCase() ?? '';
+      final oem = p.oemCode?.trim().toLowerCase() ?? '';
+      final number = p.number?.trim().toLowerCase() ?? '';
+      final oemClean = _cleanPartNumber(oem);
+      final numberClean = _cleanPartNumber(number);
+
+      // Хотя бы один фрагмент должен совпасть (OR)
+      return fragments.any((fragment) {
+        final terms = fragment
+            .split(RegExp(r'\s+'))
+            .where((t) => t.isNotEmpty)
+            .toList();
+        if (terms.isEmpty) return true;
+
+        // Внутри фрагмента все термины должны совпасть (AND)
+        for (final term in terms) {
+          final termClean = _cleanPartNumber(term);
+          final inText = name.contains(term) ||
+              brand.contains(term) ||
+              model.contains(term) ||
+              oem.contains(term) ||
+              number.contains(term) ||
+              (termClean.length >= 3 &&
+                  (oemClean.contains(termClean) || numberClean.contains(termClean)));
+          if (inText) continue;
+
+          if ((term.startsWith('перед') || term == 'front') &&
+              _matchesFrontRear(p.frontRear, 'перед')) {
+            continue;
+          }
+          if ((term.startsWith('зад') || term == 'rear') &&
+              _matchesFrontRear(p.frontRear, 'зад')) {
+            continue;
+          }
+          if ((term.startsWith('прав') || term == 'right') &&
+              _matchesLeftRight(p.leftRight, 'право')) {
+            continue;
+          }
+          if ((term.startsWith('лев') || term == 'left') &&
+              _matchesLeftRight(p.leftRight, 'лево')) {
+            continue;
+          }
+          if ((term.startsWith('верх') || term == 'top' || term == 'upper') &&
+              _matchesTopBottom(p.topBottom, 'верх')) {
+            continue;
+          }
+          if ((term.startsWith('низ') || term == 'bottom' || term == 'lower') &&
+              _matchesTopBottom(p.topBottom, 'низ')) {
+            continue;
+          }
+          if ((term.startsWith('серед') || term.startsWith('средн') || term == 'mid' || term == 'middle') &&
+              _matchesTopBottom(p.topBottom, 'середина')) {
+            continue;
+          }
+
+          return false;
+        }
+        return true;
+      });
+    }).toList();
+  }
+
+  if (filter.category.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.category, filter.category))
+        .toList();
+  }
+  if (filter.brand.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.brand, filter.brand))
+        .toList();
+  }
+  if (filter.model.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.model, filter.model))
+        .toList();
+  }
+  if (filter.location.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.location, filter.location))
+        .toList();
+  }
+  if (filter.salesman.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.salesman, filter.salesman))
+        .toList();
+  }
+  if (filter.status.trim().isNotEmpty) {
+    final normStatus = filter.status.trim().toLowerCase();
+    final isAvailable = normStatus == 'true' ||
+        normStatus == 'active' ||
+        normStatus == '1' ||
+        normStatus == 'yes' ||
+        normStatus == 'on';
+    filteredList = filteredList
+        .where((part) => part.isAvailable == isAvailable)
+        .toList();
+  }
+  final normHasPhoto = filter.hasPhoto.trim().toLowerCase();
+  if (normHasPhoto == 'with') {
+    filteredList = filteredList
+        .where((part) => part.photos.isNotEmpty)
+        .toList();
+  } else if (normHasPhoto == 'without') {
+    filteredList = filteredList
+        .where((part) => part.photos.isEmpty)
+        .toList();
+  }
+  if (filter.number.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesCodeField(part.number, filter.number))
+        .toList();
+  }
+  if (filter.oemCode.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesCodeField(part.oemCode, filter.oemCode))
+        .toList();
+  }
+  if (filter.vin.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.vin, filter.vin))
+        .toList();
+  }
+  if (filter.carReleasePeriod.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.carReleasePeriod, filter.carReleasePeriod))
+        .toList();
+  }
+  if (filter.bodyBrand.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.bodyBrand, filter.bodyBrand))
+        .toList();
+  }
+  if (filter.engineBrand.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.engineBrand, filter.engineBrand))
+        .toList();
+  }
+  if (filter.carReleaseDate.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.carReleaseDate, filter.carReleaseDate))
+        .toList();
+  }
+  if (filter.transmission.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesExactField(part.transmission, filter.transmission))
+        .toList();
+  }
+  if (filter.drive.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesExactField(part.drive, filter.drive))
+        .toList();
+  }
+  if (filter.condition.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesCondition(part.condition, filter.condition))
+        .toList();
+  }
+  if (filter.manufacturer.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.manufacturer, filter.manufacturer))
+        .toList();
+  }
+  if (filter.defect.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.defect, filter.defect))
+        .toList();
+  }
+  if (filter.color.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.color, filter.color))
+        .toList();
+  }
+  if (filter.address.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.address, filter.address))
+        .toList();
+  }
+  if (filter.minPrice.trim().isNotEmpty) {
+    final minP = double.tryParse(filter.minPrice.trim());
+    if (minP != null) {
+      filteredList = filteredList.where((p) => p.price >= minP).toList();
+    }
+  }
+  if (filter.maxPrice.trim().isNotEmpty) {
+    final maxP = double.tryParse(filter.maxPrice.trim());
+    if (maxP != null) {
+      filteredList = filteredList.where((p) => p.price <= maxP).toList();
+    }
+  }
+  if (filter.minQuantity.trim().isNotEmpty) {
+    final minQ = int.tryParse(filter.minQuantity.trim());
+    if (minQ != null) {
+      filteredList = filteredList.where((p) => p.quantity >= minQ).toList();
+    }
+  }
+  if (filter.maxQuantity.trim().isNotEmpty) {
+    final maxQ = int.tryParse(filter.maxQuantity.trim());
+    if (maxQ != null) {
+      filteredList = filteredList.where((p) => p.quantity <= maxQ).toList();
+    }
+  }
+  if (filter.frontRear.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesFrontRear(part.frontRear, filter.frontRear))
+        .toList();
+  }
+  if (filter.leftRight.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesLeftRight(part.leftRight, filter.leftRight))
+        .toList();
+  }
+  if (filter.topBottom.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesTopBottom(part.topBottom, filter.topBottom))
+        .toList();
+  }
+  if (filter.manufacturerCode.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesCodeField(part.manufacturerCode, filter.manufacturerCode))
+        .toList();
+  }
+  if (filter.supplierCode.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesExactField(part.supplierCode, filter.supplierCode))
+        .toList();
+  }
+  if (filter.transmissionModel.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.transmissionModel, filter.transmissionModel))
+        .toList();
+  }
+  if (filter.wearPercentage.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.wearPercentage, filter.wearPercentage))
+        .toList();
+  }
+  if (filter.season.trim().isNotEmpty) {
+    final value = filter.season.trim().toLowerCase();
+    final stem = value.length > 3 ? value.substring(0, 3) : value;
+    filteredList = filteredList
+        .where((part) {
+          final s = part.season?.trim().toLowerCase();
+          if (s == null || s.isEmpty) return false;
+          return s.contains(value) || s.contains(stem);
+        })
+        .toList();
+  }
+  if (filter.diameter.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.diameter, filter.diameter))
+        .toList();
+  }
+  if (filter.width.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.width, filter.width))
+        .toList();
+  }
+  if (filter.profile.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.profile, filter.profile))
+        .toList();
+  }
+  if (filter.tireQuantity.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.tireQuantity, filter.tireQuantity))
+        .toList();
+  }
+  if (filter.drilling.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.drilling, filter.drilling))
+        .toList();
+  }
+  if (filter.offset.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.offset, filter.offset))
+        .toList();
+  }
+  if (filter.centerHoleDiameter.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.centerHoleDiameter, filter.centerHoleDiameter))
+        .toList();
+  }
+  if (filter.tireModel.trim().isNotEmpty) {
+    filteredList = filteredList
+        .where((part) => _matchesContainsField(part.tireModel, filter.tireModel))
+        .toList();
+  }
+
+  return filteredList;
 }
 
 Future<InventoryResponse> _fetchInventoryFromApi(
@@ -137,340 +501,11 @@ final inventoryProvider =
 
         final cachedList = CacheStorage.getPartsCache();
         if (cachedList != null) {
-          var filteredList = cachedList
+          final parsedList = cachedList
               .map((e) => Part.fromJson(Map<String, dynamic>.from(e as Map)))
               .toList();
 
-          // Локальная фильтрация в кэше с поддержкой мультипоиска
-          if (filter.search.isNotEmpty) {
-            final fragments = filter.search
-                .split(RegExp(r'(?:\s+(?:или|or)\s+|[\,\n\r;|]+)', caseSensitive: false))
-                .map((f) => f.trim().toLowerCase())
-                .where((f) => f.isNotEmpty)
-                .toList();
-
-            filteredList = filteredList.where((p) {
-              final name = p.name.toLowerCase();
-              final brand = p.brand?.toLowerCase() ?? '';
-              final model = p.model?.toLowerCase() ?? '';
-              final oem = p.oemCode?.toLowerCase() ?? '';
-              final number = p.number?.toLowerCase() ?? '';
-
-              // Хотя бы один фрагмент должен совпасть (OR)
-              return fragments.any((fragment) {
-                final terms = fragment
-                    .split(RegExp(r'\s+'))
-                    .where((t) => t.isNotEmpty)
-                    .toList();
-                if (terms.isEmpty) return true;
-
-                // Внутри фрагмента все термины должны совпасть (AND)
-                for (final term in terms) {
-                  final inText = name.contains(term) ||
-                      brand.contains(term) ||
-                      model.contains(term) ||
-                      oem.contains(term) ||
-                      number.contains(term);
-                  if (inText) continue;
-
-                  // Проверка совпадения со свойствами положения
-                  if ((term.startsWith('перед') || term == 'front') &&
-                      _matchesFrontRear(p.frontRear, 'перед')) {
-                    continue;
-                  }
-                  if ((term.startsWith('зад') || term == 'rear') &&
-                      _matchesFrontRear(p.frontRear, 'зад')) {
-                    continue;
-                  }
-                  if ((term.startsWith('прав') || term == 'right') &&
-                      _matchesLeftRight(p.leftRight, 'право')) {
-                    continue;
-                  }
-                  if ((term.startsWith('лев') || term == 'left') &&
-                      _matchesLeftRight(p.leftRight, 'лево')) {
-                    continue;
-                  }
-                  if ((term.startsWith('верх') || term == 'top') &&
-                      _matchesTopBottom(p.topBottom, 'верх')) {
-                    continue;
-                  }
-                  if ((term.startsWith('низ') || term == 'bottom') &&
-                      _matchesTopBottom(p.topBottom, 'низ')) {
-                    continue;
-                  }
-
-                  return false;
-                }
-                return true;
-              });
-            }).toList();
-          }
-          if (filter.category.isNotEmpty) {
-            final value = filter.category.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.category.toLowerCase().contains(value))
-                .toList();
-          }
-          if (filter.brand.isNotEmpty) {
-            final value = filter.brand.toLowerCase();
-            filteredList = filteredList
-                .where(
-                  (part) => part.brand?.toLowerCase().contains(value) == true,
-                )
-                .toList();
-          }
-          if (filter.model.isNotEmpty) {
-            final value = filter.model.toLowerCase();
-            filteredList = filteredList
-                .where(
-                  (part) => part.model?.toLowerCase().contains(value) == true,
-                )
-                .toList();
-          }
-          if (filter.location.isNotEmpty) {
-            final value = filter.location.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.location.toLowerCase().contains(value))
-                .toList();
-          }
-          if (filter.salesman.isNotEmpty) {
-            final value = filter.salesman.toLowerCase();
-            filteredList = filteredList
-                .where(
-                  (part) =>
-                      part.salesman?.toLowerCase().contains(value) == true,
-                )
-                .toList();
-          }
-          if (filter.status.isNotEmpty) {
-            final isAvailable = filter.status == 'true';
-            filteredList = filteredList
-                .where((part) => part.isAvailable == isAvailable)
-                .toList();
-          }
-          if (filter.hasPhoto == 'with') {
-            filteredList = filteredList
-                .where((part) => part.photos.isNotEmpty)
-                .toList();
-          } else if (filter.hasPhoto == 'without') {
-            filteredList = filteredList
-                .where((part) => part.photos.isEmpty)
-                .toList();
-          }
-          if (filter.number.isNotEmpty) {
-            final value = filter.number.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.number?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.oemCode.isNotEmpty) {
-            final value = filter.oemCode.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.oemCode?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.vin.isNotEmpty) {
-            final value = filter.vin.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.vin?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.carReleasePeriod.isNotEmpty) {
-            final value = filter.carReleasePeriod.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.carReleasePeriod?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.bodyBrand.isNotEmpty) {
-            final value = filter.bodyBrand.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.bodyBrand?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.engineBrand.isNotEmpty) {
-            final value = filter.engineBrand.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.engineBrand?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.carReleaseDate.isNotEmpty) {
-            final value = filter.carReleaseDate.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.carReleaseDate?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.transmission.isNotEmpty) {
-            final value = filter.transmission.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.transmission?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.drive.isNotEmpty) {
-            final value = filter.drive.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.drive?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.condition.isNotEmpty) {
-            final value = filter.condition.toLowerCase();
-            final isBu = value.contains('б/у') || value.contains('бу');
-            final isNew = value.contains('нов');
-            filteredList = filteredList
-                .where((part) {
-                  final c = part.condition?.toLowerCase();
-                  if (c == null) return false;
-                  if (isBu && (c.contains('б/у') || c.contains('бу') || c.contains('б.у'))) return true;
-                  if (isNew && c.contains('нов')) return true;
-                  return c.contains(value);
-                })
-                .toList();
-          }
-          if (filter.manufacturer.isNotEmpty) {
-            final value = filter.manufacturer.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.manufacturer?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.defect.isNotEmpty) {
-            final value = filter.defect.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.defect?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.color.isNotEmpty) {
-            final value = filter.color.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.color?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.address.isNotEmpty) {
-            final value = filter.address.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.address.toLowerCase().contains(value))
-                .toList();
-          }
-          if (filter.minPrice.isNotEmpty) {
-            final minP = double.tryParse(filter.minPrice);
-            if (minP != null) {
-              filteredList = filteredList.where((p) => p.price >= minP).toList();
-            }
-          }
-          if (filter.maxPrice.isNotEmpty) {
-            final maxP = double.tryParse(filter.maxPrice);
-            if (maxP != null) {
-              filteredList = filteredList.where((p) => p.price <= maxP).toList();
-            }
-          }
-          if (filter.minQuantity.isNotEmpty) {
-            final minQ = int.tryParse(filter.minQuantity);
-            if (minQ != null) {
-              filteredList = filteredList.where((p) => p.quantity >= minQ).toList();
-            }
-          }
-          if (filter.maxQuantity.isNotEmpty) {
-            final maxQ = int.tryParse(filter.maxQuantity);
-            if (maxQ != null) {
-              filteredList = filteredList.where((p) => p.quantity <= maxQ).toList();
-            }
-          }
-          if (filter.frontRear.isNotEmpty) {
-            filteredList = filteredList
-                .where((part) => _matchesFrontRear(part.frontRear, filter.frontRear))
-                .toList();
-          }
-          if (filter.leftRight.isNotEmpty) {
-            filteredList = filteredList
-                .where((part) => _matchesLeftRight(part.leftRight, filter.leftRight))
-                .toList();
-          }
-          if (filter.topBottom.isNotEmpty) {
-            filteredList = filteredList
-                .where((part) => _matchesTopBottom(part.topBottom, filter.topBottom))
-                .toList();
-          }
-          if (filter.manufacturerCode.isNotEmpty) {
-            final value = filter.manufacturerCode.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.manufacturerCode?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.supplierCode.isNotEmpty) {
-            final value = filter.supplierCode.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.supplierCode?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.transmissionModel.isNotEmpty) {
-            final value = filter.transmissionModel.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.transmissionModel?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.wearPercentage.isNotEmpty) {
-            final value = filter.wearPercentage.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.wearPercentage?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.season.isNotEmpty) {
-            final value = filter.season.toLowerCase();
-            final stem = value.length > 3 ? value.substring(0, 3) : value;
-            filteredList = filteredList
-                .where((part) {
-                  final s = part.season?.toLowerCase();
-                  if (s == null) return false;
-                  return s.contains(value) || s.contains(stem);
-                })
-                .toList();
-          }
-          if (filter.diameter.isNotEmpty) {
-            final value = filter.diameter.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.diameter?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.width.isNotEmpty) {
-            final value = filter.width.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.width?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.profile.isNotEmpty) {
-            final value = filter.profile.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.profile?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.tireQuantity.isNotEmpty) {
-            final value = filter.tireQuantity.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.tireQuantity?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.drilling.isNotEmpty) {
-            final value = filter.drilling.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.drilling?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.offset.isNotEmpty) {
-            final value = filter.offset.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.offset?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.centerHoleDiameter.isNotEmpty) {
-            final value = filter.centerHoleDiameter.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.centerHoleDiameter?.toLowerCase().contains(value) == true)
-                .toList();
-          }
-          if (filter.tireModel.isNotEmpty) {
-            final value = filter.tireModel.toLowerCase();
-            filteredList = filteredList
-                .where((part) => part.tireModel?.toLowerCase().contains(value) == true)
-                .toList();
-          }
+          final filteredList = filterPartsOffline(parsedList, filter);
 
           // Локальная курсорная пагинация в оффлайн-режиме
           final effectiveLimit = filter.pageSize == 'all'

@@ -243,3 +243,12 @@ export function toPartFilters(f: SearchFiltersState): PartFilters {
     tire_model: f.tireModel,
   };
 }
+
+export function hasCustomInventoryFilters(filters: PartFilters): boolean {
+  return Object.entries(filters).some(([key, value]) => {
+    if (key === 'hasPhoto') {
+      return value !== undefined && value !== 'with';
+    }
+    return value !== undefined && value !== '';
+  });
+}

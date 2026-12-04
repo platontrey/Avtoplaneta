@@ -4,6 +4,11 @@
 
 import { describe, it, expect } from 'vitest';
 import type { Part } from './types';
+import {
+  initialSearchFiltersState,
+  toPartFilters,
+  hasCustomInventoryFilters,
+} from './components/search/searchTypes';
 
 describe('Inventory Quantity Business Logic', () => {
   // Функция проверки видимости запчасти в каталоге / инвентаре
@@ -44,5 +49,26 @@ describe('Inventory Quantity Business Logic', () => {
     const newQuantity = (currentQuantity - soldAmount <= 0) ? -1 : currentQuantity - soldAmount;
     expect(newQuantity).toBe(-1);
     expect(isPartVisibleInCatalog({ quantity: newQuantity })).toBe(false);
+  });
+});
+
+describe('Inventory Filter Defaults & Single Part Mode', () => {
+  it('keeps hasPhoto="with" as default without triggering custom filter detection (?partId=...)', () => {
+    expect(initialSearchFiltersState.hasPhoto).toBe('with');
+    const defaults = toPartFilters(initialSearchFiltersState);
+    expect(defaults.hasPhoto).toBe('with');
+    expect(hasCustomInventoryFilters(defaults)).toBe(false);
+  });
+
+  it('detects user-selected photo changes and other filters as custom', () => {
+    const allPhotos = toPartFilters({ ...initialSearchFiltersState, hasPhoto: 'all' });
+    expect(allPhotos.hasPhoto).toBe('');
+    expect(hasCustomInventoryFilters(allPhotos)).toBe(true);
+
+    const withoutPhotos = toPartFilters({ ...initialSearchFiltersState, hasPhoto: 'without' });
+    expect(hasCustomInventoryFilters(withoutPhotos)).toBe(true);
+
+    const withCondition = toPartFilters({ ...initialSearchFiltersState, condition: 'Б/У' });
+    expect(hasCustomInventoryFilters(withCondition)).toBe(true);
   });
 });

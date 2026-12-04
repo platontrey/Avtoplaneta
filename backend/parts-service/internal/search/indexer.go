@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/elastic/go-elasticsearch/v8"
 	"github.com/elastic/go-elasticsearch/v8/esapi"
@@ -15,50 +16,53 @@ import (
 )
 
 func partToESPart(part *domain.Part) ElasticsearchPart {
+	if part == nil {
+		return ElasticsearchPart{}
+	}
 	return ElasticsearchPart{
 		ID:                 part.ID,
-		Name:               part.Name,
+		Name:               strings.TrimSpace(part.Name),
 		Quantity:           part.Quantity,
-		Description:        part.Description,
-		Category:           part.Category,
+		Description:        strings.TrimSpace(part.Description),
+		Category:           strings.TrimSpace(part.Category),
 		Price:              part.Price,
-		Salesman:           part.Salesman,
-		Location:           part.Location,
-		Address:            part.Address,
+		Salesman:           strings.TrimSpace(part.Salesman),
+		Location:           strings.TrimSpace(part.Location),
+		Address:            strings.TrimSpace(part.Address),
 		Status:             part.Status,
-		Brand:              part.Brand,
-		Model:              part.Model,
+		Brand:              strings.TrimSpace(part.Brand),
+		Model:              strings.TrimSpace(part.Model),
 		Photos:             part.Photos,
 		ToDeleteAt:         part.ToDeleteAt,
-		FrontRear:          part.FrontRear,
-		LeftRight:          part.LeftRight,
-		TopBottom:          part.TopBottom,
-		OEMCode:            part.OEMCode,
-		ManufacturerCode:   part.ManufacturerCode,
-		Manufacturer:       part.Manufacturer,
-		Color:              part.Color,
-		Condition:          part.Condition,
-		BodyBrand:          part.BodyBrand,
-		EngineBrand:        part.EngineBrand,
-		CarReleaseDate:     part.CarReleaseDate,
-		CarReleasePeriod:   part.CarReleasePeriod,
-		Transmission:       part.Transmission,
-		TransmissionModel:  part.TransmissionModel,
-		Drive:              part.Drive,
-		Defect:             part.Defect,
-		Number:             part.Number,
-		SupplierCode:       part.SupplierCode,
-		WearPercentage:     part.WearPercentage,
-		VIN:                part.VIN,
-		Season:             part.Season,
-		Diameter:           part.Diameter,
-		Width:              part.Width,
-		Profile:            part.Profile,
-		TireQuantity:       part.TireQuantity,
-		Drilling:           part.Drilling,
-		Offset:             part.Offset,
-		CenterHoleDiameter: part.CenterHoleDiameter,
-		TireModel:          part.TireModel,
+		FrontRear:          strings.TrimSpace(part.FrontRear),
+		LeftRight:          strings.TrimSpace(part.LeftRight),
+		TopBottom:          strings.TrimSpace(part.TopBottom),
+		OEMCode:            strings.TrimSpace(part.OEMCode),
+		ManufacturerCode:   strings.TrimSpace(part.ManufacturerCode),
+		Manufacturer:       strings.TrimSpace(part.Manufacturer),
+		Color:              strings.TrimSpace(part.Color),
+		Condition:          strings.TrimSpace(part.Condition),
+		BodyBrand:          strings.TrimSpace(part.BodyBrand),
+		EngineBrand:        strings.TrimSpace(part.EngineBrand),
+		CarReleaseDate:     strings.TrimSpace(part.CarReleaseDate),
+		CarReleasePeriod:   strings.TrimSpace(part.CarReleasePeriod),
+		Transmission:       strings.TrimSpace(part.Transmission),
+		TransmissionModel:  strings.TrimSpace(part.TransmissionModel),
+		Drive:              strings.TrimSpace(part.Drive),
+		Defect:             strings.TrimSpace(part.Defect),
+		Number:             strings.TrimSpace(part.Number),
+		SupplierCode:       strings.TrimSpace(part.SupplierCode),
+		WearPercentage:     strings.TrimSpace(part.WearPercentage),
+		VIN:                strings.TrimSpace(part.VIN),
+		Season:             strings.TrimSpace(part.Season),
+		Diameter:           strings.TrimSpace(part.Diameter),
+		Width:              strings.TrimSpace(part.Width),
+		Profile:            strings.TrimSpace(part.Profile),
+		TireQuantity:       strings.TrimSpace(part.TireQuantity),
+		Drilling:           strings.TrimSpace(part.Drilling),
+		Offset:             strings.TrimSpace(part.Offset),
+		CenterHoleDiameter: strings.TrimSpace(part.CenterHoleDiameter),
+		TireModel:          strings.TrimSpace(part.TireModel),
 	}
 }
 

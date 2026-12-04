@@ -2,6 +2,29 @@ package handler
 
 import "parts-service/internal/domain"
 
+var uiOnlyPartFields = []string{
+	"to_delete_at_formatted",
+	"time_until_deletion",
+	"toDeleteAtFormatted",
+	"timeUntilDeletion",
+	"photoPreview",
+}
+
+func sanitizePartUpdatePayload(updates map[string]interface{}) {
+	for _, key := range uiOnlyPartFields {
+		delete(updates, key)
+	}
+}
+
+func isUIOnlyPartField(key string) bool {
+	for _, k := range uiOnlyPartFields {
+		if k == key {
+			return true
+		}
+	}
+	return false
+}
+
 // StatisticsResponse HTTP DTO для ответа эндпоинта статистики склада.
 type StatisticsResponse struct {
 	TotalParts     int             `json:"total_parts"`

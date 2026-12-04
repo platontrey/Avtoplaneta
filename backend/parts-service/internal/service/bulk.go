@@ -21,20 +21,22 @@ func isFilterEmpty(f *partsv1.GetInventoryRequest) bool {
 	if f == nil {
 		return true
 	}
-	hasPhotoFilter := f.GetHasPhoto() != "" && f.GetHasPhoto() != "all"
-	return !hasPhotoFilter &&
-		f.GetSearch() == "" && f.GetCategory() == "" && f.GetBrand() == "" && f.GetModel() == "" &&
-		f.GetLocation() == "" && f.GetSalesman() == "" && f.GetStatus() == "" && f.GetAddress() == "" &&
-		f.GetNumber() == "" && f.GetOemCode() == "" && f.GetVin() == "" && f.GetBodyBrand() == "" &&
-		f.GetEngineBrand() == "" && f.GetCarReleaseDate() == "" && f.GetCarReleasePeriod() == "" &&
-		f.GetTransmission() == "" && f.GetDrive() == "" && f.GetCondition() == "" &&
-		f.GetManufacturer() == "" && f.GetDefect() == "" && f.GetColor() == "" &&
-		f.GetMinPrice() == "" && f.GetMaxPrice() == "" && f.GetMinQuantity() == "" && f.GetMaxQuantity() == "" &&
-		f.GetFrontRear() == "" && f.GetLeftRight() == "" && f.GetTopBottom() == "" &&
-		f.GetManufacturerCode() == "" && f.GetSupplierCode() == "" && f.GetTransmissionModel() == "" &&
-		f.GetWearPercentage() == "" && f.GetSeason() == "" && f.GetDiameter() == "" &&
-		f.GetWidth() == "" && f.GetProfile() == "" && f.GetTireQuantity() == "" && f.GetDrilling() == "" &&
-		f.GetOffset() == "" && f.GetCenterHoleDiameter() == "" && f.GetTireModel() == ""
+	hasPhoto := strings.ToLower(strings.TrimSpace(f.GetHasPhoto()))
+	hasPhotoFilter := hasPhoto != "" && hasPhoto != "all"
+	return !hasPhotoFilter && !hasNonEmpty(
+		f.GetSearch(), f.GetCategory(), f.GetBrand(), f.GetModel(),
+		f.GetLocation(), f.GetSalesman(), f.GetStatus(), f.GetAddress(),
+		f.GetNumber(), f.GetOemCode(), f.GetVin(), f.GetBodyBrand(),
+		f.GetEngineBrand(), f.GetCarReleaseDate(), f.GetCarReleasePeriod(),
+		f.GetTransmission(), f.GetDrive(), f.GetCondition(),
+		f.GetManufacturer(), f.GetDefect(), f.GetColor(),
+		f.GetMinPrice(), f.GetMaxPrice(), f.GetMinQuantity(), f.GetMaxQuantity(),
+		f.GetFrontRear(), f.GetLeftRight(), f.GetTopBottom(),
+		f.GetManufacturerCode(), f.GetSupplierCode(), f.GetTransmissionModel(),
+		f.GetWearPercentage(), f.GetSeason(), f.GetDiameter(),
+		f.GetWidth(), f.GetProfile(), f.GetTireQuantity(), f.GetDrilling(),
+		f.GetOffset(), f.GetCenterHoleDiameter(), f.GetTireModel(),
+	)
 }
 
 func validateBulkOperations(ops *partsv1.BulkFieldOperations) error {

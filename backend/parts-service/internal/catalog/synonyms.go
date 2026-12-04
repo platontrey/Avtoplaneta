@@ -7,7 +7,11 @@ import (
 // ExpandFrontRearSynonyms разворачивает любое обозначение положения перед/зад (русское, английское, F/R)
 // во все возможные синонимы для поиска в БД и Elasticsearch.
 func ExpandFrontRearSynonyms(val string) []string {
-	clean := strings.ToLower(strings.TrimSpace(val))
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return nil
+	}
+	clean := strings.ToLower(trimmed)
 	switch {
 	case clean == "f" || clean == "front" || strings.HasPrefix(clean, "перед"):
 		return []string{"F", "f", "Front", "front", "перед", "передний", "передняя", "переднее", "передние", "перед / зад", "перед/зад", "F/R", "F / R"}
@@ -16,14 +20,18 @@ func ExpandFrontRearSynonyms(val string) []string {
 	case clean == "перед / зад" || clean == "перед/зад" || clean == "f/r" || clean == "f / r":
 		return []string{"перед / зад", "перед/зад", "F/R", "F / R", "F", "R"}
 	default:
-		return []string{val}
+		return []string{trimmed}
 	}
 }
 
 // ExpandLeftRightSynonyms разворачивает любое обозначение стороны право/лево (русское, английское, L/R)
 // во все возможные синонимы для поиска в БД и Elasticsearch.
 func ExpandLeftRightSynonyms(val string) []string {
-	clean := strings.ToLower(strings.TrimSpace(val))
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return nil
+	}
+	clean := strings.ToLower(trimmed)
 	switch {
 	case clean == "r" || clean == "right" || strings.HasPrefix(clean, "прав"):
 		return []string{"R", "r", "Right", "right", "право", "правый", "правая", "правое", "правые", "прав", "лево / право", "лево/право", "L/R", "L / R"}
@@ -32,23 +40,47 @@ func ExpandLeftRightSynonyms(val string) []string {
 	case clean == "лево / право" || clean == "лево/право" || clean == "l/r" || clean == "l / r":
 		return []string{"лево / право", "лево/право", "L/R", "L / R", "L", "R"}
 	default:
-		return []string{val}
+		return []string{trimmed}
 	}
 }
 
-// ExpandTopBottomSynonyms разворачивает любое обозначение вертикального положения верх/низ
+// ExpandTopBottomSynonyms разворачивает любое обозначение вертикального положения верх/низ/середина
 // во все возможные синонимы для поиска в БД и Elasticsearch.
 func ExpandTopBottomSynonyms(val string) []string {
-	clean := strings.ToLower(strings.TrimSpace(val))
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return nil
+	}
+	clean := strings.ToLower(trimmed)
 	switch {
 	case clean == "t" || clean == "u" || clean == "top" || clean == "upper" || strings.HasPrefix(clean, "верх"):
 		return []string{"T", "t", "U", "u", "Top", "top", "Upper", "upper", "верх", "верхний", "верхняя", "верхнее", "верхние", "верх / низ", "верх/низ"}
 	case clean == "b" || clean == "bottom" || clean == "lower" || strings.HasPrefix(clean, "низ"):
 		return []string{"B", "b", "L", "l", "Bottom", "bottom", "Lower", "lower", "низ", "нижний", "нижняя", "нижнее", "нижние", "верх / низ", "верх/низ"}
+	case clean == "m" || clean == "mid" || clean == "middle" || clean == "center" || clean == "центр" || strings.HasPrefix(clean, "серед") || strings.HasPrefix(clean, "средн"):
+		return []string{"Середина", "середина", "Средний", "средний", "Средняя", "средняя", "Среднее", "среднее", "Средние", "средние", "M", "m", "Mid", "mid", "Middle", "middle", "Center", "center", "Центр", "центр"}
 	case clean == "верх / низ" || clean == "верх/низ" || clean == "t/b" || clean == "u/l":
 		return []string{"верх / низ", "верх/низ", "T/B", "U/L", "T", "B"}
 	default:
-		return []string{val}
+		return []string{trimmed}
+	}
+}
+
+// ExpandConditionSynonyms разворачивает состояние детали ("Б/У", "Новое") во все распространённые формы записи.
+func ExpandConditionSynonyms(val string) []string {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return nil
+	}
+	clean := strings.ToLower(trimmed)
+	switch {
+	case clean == "б/у" || clean == "б.у." || clean == "б.у" || clean == "бу" || clean == "б у" ||
+		strings.Contains(clean, "б/у") || strings.Contains(clean, "б.у"):
+		return []string{"Б/У", "Б/у", "б/у", "б.у.", "б.у", "БУ", "бу", "б у"}
+	case strings.HasPrefix(clean, "нов") || clean == "new":
+		return []string{"Новое", "новое", "Новый", "новый", "Новая", "новая", "Новые", "новые", "New", "new"}
+	default:
+		return []string{trimmed}
 	}
 }
 

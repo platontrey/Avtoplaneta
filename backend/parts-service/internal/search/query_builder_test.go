@@ -170,39 +170,55 @@ func TestBuildElasticsearchQuery_ExactCodes(t *testing.T) {
 	require.True(t, ok)
 	require.NotEmpty(t, filterList)
 
-	expected := map[string]string{
-		"number":            "12345-AB",
-		"oem_code":          "86280-60321",
-		"manufacturer_code": "DENSO-001",
+	expected := map[string]struct {
+		raw  string
+		norm string
+	}{
+		"number":            {raw: "12345-AB", norm: "12345ab"},
+		"oem_code":          {raw: "86280-60321", norm: "8628060321"},
+		"manufacturer_code": {raw: "DENSO-001", norm: "denso001"},
 	}
-	found := map[string]bool{}
+	foundRaw := map[string]bool{}
+	foundNorm := map[string]bool{}
 
 	for _, f := range filterList {
-		termQ, ok := f["term"].(map[string]interface{})
+		subBool, ok := f["bool"].(map[string]interface{})
 		if !ok {
 			continue
 		}
-		for field, expVal := range expected {
-			if cfg, exists := termQ[field].(map[string]interface{}); exists {
-				found[field] = true
-				assert.Equal(t, expVal, cfg["value"])
-				assert.Equal(t, true, cfg["case_insensitive"])
+		shouldList, _ := subBool["should"].([]map[string]interface{})
+		for _, s := range shouldList {
+			termQ, ok := s["term"].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			for field, exp := range expected {
+				if cfg, exists := termQ[field].(map[string]interface{}); exists {
+					foundRaw[field] = true
+					assert.Equal(t, exp.raw, cfg["value"])
+					assert.Equal(t, true, cfg["case_insensitive"])
+				}
+				if cfg, exists := termQ[field+".normalized"].(map[string]interface{}); exists {
+					foundNorm[field] = true
+					assert.Equal(t, exp.norm, cfg["value"])
+					assert.Equal(t, true, cfg["case_insensitive"])
+				}
 			}
 		}
 	}
 
 	for field := range expected {
-		assert.True(t, found[field], "Точный keyword-фильтр по %s должен присутствовать", field)
+		assert.True(t, foundRaw[field], "Точный keyword-фильтр по %s должен присутствовать", field)
+		assert.True(t, foundNorm[field], "Нормализованный фильтр %s.normalized должен присутствовать", field)
 	}
 
 	rawJSON, err := json.Marshal(filterList)
 	require.NoError(t, err)
 	jsonStr := string(rawJSON)
-	assert.NotContains(t, jsonStr, ".text", "коды должны искаться строго по полному keyword-полю без .text")
-	assert.NotContains(t, jsonStr, ".normalized", "коды должны искаться строго без .normalized")
+	assert.NotContains(t, jsonStr, ".text", "коды не должны использовать .text edge_ngram во избежание ложных частичных совпадений")
 }
 
-func TestBuildElasticsearchQuery_ExactMatch13Fields(t *testing.T) {
+func TestBuildElasticsearchQuery_DiscreteAndFlexibleFilters(t *testing.T) {
 	params := domain.InventoryQueryParams{
 		Number:            "  ART-001  ",
 		Color:             " Черный ",
@@ -213,10 +229,12 @@ func TestBuildElasticsearchQuery_ExactMatch13Fields(t *testing.T) {
 		LeftRight:         " Левый ",
 		TransmissionModel: " U660E ",
 		Drive:             " Полный ",
-		TopBottom:         " Верх ",
+		TopBottom:         " Середина ",
 		Location:          " Стеллаж A-1 ",
 		Address:           " Томск, Профсоюзная 2/11 ",
 		ManufacturerCode:  " MFR-999 ",
+		Condition:         " Б/У ",
+		Defect:            " Царапина ",
 	}
 
 	query := BuildElasticsearchQuery(params)
@@ -225,30 +243,27 @@ func TestBuildElasticsearchQuery_ExactMatch13Fields(t *testing.T) {
 	boolQ := query["bool"].(map[string]interface{})
 	filterList := boolQ["filter"].([]map[string]interface{})
 
-	// quantity >= 0 + 10 exact keyword fields + 3 exact synonym fields = 14 clauses
-	assert.Len(t, filterList, 14)
+	// quantity >= 0 + 13 параметров + condition + defect = 16 clauses
+	assert.Len(t, filterList, 16)
 
-	keywordExpected := map[string]string{
-		"number":             "ART-001",
-		"color":              "Черный",
-		"supplier_code":      "SUP-42",
-		"oem_code":           "OEM-777",
-		"transmission":       "АКПП",
-		"transmission_model": "U660E",
-		"drive":              "Полный",
-		"location":           "Стеллаж A-1",
-		"address":            "Томск, Профсоюзная 2/11",
-		"manufacturer_code":  "MFR-999",
+	discreteExpected := map[string]string{
+		"supplier_code": "SUP-42",
+		"transmission":  "АКПП",
+		"drive":         "Полный",
 	}
-
-	foundKeyword := make(map[string]bool, len(keywordExpected))
+	foundDiscrete := make(map[string]bool, len(discreteExpected))
+	foundFlexible := map[string]bool{
+		"color": false, "location": false, "address": false, "transmission_model": false,
+	}
+	foundDefect := false
+	foundCondition := false
 	foundPosition := make(map[string]int, 3)
 
 	for _, f := range filterList {
 		if termQ, ok := f["term"].(map[string]interface{}); ok {
-			for field, expVal := range keywordExpected {
+			for field, expVal := range discreteExpected {
 				if cfg, exists := termQ[field].(map[string]interface{}); exists {
-					foundKeyword[field] = true
+					foundDiscrete[field] = true
 					assert.Equal(t, expVal, cfg["value"])
 					assert.Equal(t, true, cfg["case_insensitive"])
 				}
@@ -257,35 +272,53 @@ func TestBuildElasticsearchQuery_ExactMatch13Fields(t *testing.T) {
 		if subBool, ok := f["bool"].(map[string]interface{}); ok {
 			assert.Equal(t, 1, subBool["minimum_should_match"])
 			shouldList := subBool["should"].([]map[string]interface{})
-			seenLower := make(map[string]struct{})
 			for _, s := range shouldList {
-				termQ, ok := s["term"].(map[string]interface{})
-				require.True(t, ok, "синонимичный фильтр должен содержать только term clauses, без match/text")
-				for field, rawCfg := range termQ {
-					cfg := rawCfg.(map[string]interface{})
-					assert.Equal(t, true, cfg["case_insensitive"])
-					valLower := strings.ToLower(cfg["value"].(string))
-					_, dup := seenLower[valLower]
-					assert.False(t, dup, "синонимы для %s не должны дублироваться без учёта регистра: %s", field, valLower)
-					seenLower[valLower] = struct{}{}
-					foundPosition[field]++
+				if termQ, ok := s["term"].(map[string]interface{}); ok {
+					for field := range foundFlexible {
+						if _, exists := termQ[field]; exists {
+							foundFlexible[field] = true
+						}
+					}
+					if _, exists := termQ["defect.keyword"]; exists {
+						foundDefect = true
+					}
+					if _, exists := termQ["condition"]; exists {
+						foundCondition = true
+					}
+					for _, posField := range []string{"front_rear", "left_right", "top_bottom"} {
+						if rawCfg, exists := termQ[posField]; exists {
+							cfg := rawCfg.(map[string]interface{})
+							assert.Equal(t, true, cfg["case_insensitive"])
+							foundPosition[posField]++
+						}
+					}
 				}
 			}
 		}
 	}
 
-	for field := range keywordExpected {
-		assert.True(t, foundKeyword[field], "не найден точный фильтр для поля %s", field)
+	for field := range discreteExpected {
+		assert.True(t, foundDiscrete[field], "не найден точный дискретный фильтр для поля %s", field)
 	}
+	for field, ok := range foundFlexible {
+		assert.True(t, ok, "не найден гибкий фильтр для вариативного поля %s", field)
+	}
+	assert.True(t, foundDefect, "должен присутствовать фильтр по defect.keyword")
+	assert.True(t, foundCondition, "должен присутствовать фильтр по condition")
 	assert.Greater(t, foundPosition["front_rear"], 1)
 	assert.Greater(t, foundPosition["left_right"], 1)
 	assert.Greater(t, foundPosition["top_bottom"], 1)
 
 	rawJSON, err := json.Marshal(filterList)
 	require.NoError(t, err)
-	assert.NotContains(t, string(rawJSON), ".text")
-	assert.NotContains(t, string(rawJSON), ".ngram")
-	assert.NotContains(t, string(rawJSON), "wildcard")
+	jsonStr := string(rawJSON)
+	assert.Contains(t, jsonStr, "color.ngram")
+	assert.Contains(t, jsonStr, "location.ngram")
+	assert.Contains(t, jsonStr, "address.ngram")
+	assert.Contains(t, jsonStr, "transmission_model.ngram")
+	assert.Contains(t, jsonStr, "defect.ngram")
+	assert.Contains(t, jsonStr, "*б/у*")
+	assert.NotContains(t, jsonStr, "*бу*", "короткая форма *бу* не должна попадать в wildcard")
 
 	t.Run("whitespace-only exact fields are ignored", func(t *testing.T) {
 		blankParams := domain.InventoryQueryParams{
@@ -302,6 +335,8 @@ func TestBuildElasticsearchQuery_ExactMatch13Fields(t *testing.T) {
 			Location:          " ",
 			Address:           " ",
 			ManufacturerCode:  " ",
+			Condition:         " ",
+			Defect:            " ",
 		}
 		q := BuildElasticsearchQuery(blankParams)
 		bq := q["bool"].(map[string]interface{})
@@ -322,6 +357,19 @@ func TestBuildElasticsearchQuery_ExactMatch13Fields(t *testing.T) {
 		cfg := termQ["front_rear"].(map[string]interface{})
 		assert.Equal(t, "Центр", cfg["value"])
 		assert.Equal(t, true, cfg["case_insensitive"])
+	})
+
+	t.Run("condition Novoe expands to russian and english synonyms", func(t *testing.T) {
+		q := BuildElasticsearchQuery(domain.InventoryQueryParams{Condition: " Новое "})
+		raw, err := json.Marshal(q)
+		require.NoError(t, err)
+		s := string(raw)
+		assert.Contains(t, s, `"Новое"`)
+		assert.Contains(t, s, `"Новый"`)
+		assert.Contains(t, s, `"New"`)
+		assert.Contains(t, s, `"*новое*"`)
+		assert.Contains(t, s, `"*новый*"`)
+		assert.Contains(t, s, `"*new*"`)
 	})
 }
 
@@ -463,8 +511,9 @@ func TestMatchPhrasePrefixTargetsOnlyTextFieldsInSchema(t *testing.T) {
 	require.NoError(t, err)
 
 	type propDef struct {
-		Type   string             `json:"type"`
-		Fields map[string]propDef `json:"fields"`
+		Type       string             `json:"type"`
+		Normalizer string             `json:"normalizer"`
+		Fields     map[string]propDef `json:"fields"`
 	}
 	var parsed struct {
 		Mappings struct {
@@ -496,4 +545,55 @@ func TestMatchPhrasePrefixTargetsOnlyTextFieldsInSchema(t *testing.T) {
 			}
 		}
 	}
+
+	for _, kwField := range []string{"condition", "color", "location", "address", "transmission", "drive", "supplier_code"} {
+		prop := parsed.Mappings.Properties[kwField]
+		assert.Equal(t, "keyword", prop.Type)
+		assert.Equal(t, "trimmed_lowercase", prop.Normalizer, "keyword field %s must use trimmed_lowercase normalizer", kwField)
+	}
+	for _, ngramField := range []string{"salesman", "location", "address", "vin", "diameter", "width", "profile", "drilling", "offset", "center_hole_diameter", "tire_quantity", "wear_percentage", "defect"} {
+		assert.Equal(t, "text", fieldType(ngramField+".ngram"), "field %s.ngram must exist", ngramField)
+	}
+	assert.Equal(t, "keyword", fieldType("defect.keyword"))
+	assert.Equal(t, "trimmed_lowercase", parsed.Mappings.Properties["defect"].Fields["keyword"].Normalizer)
+}
+
+func TestPartToESPart_TrimsWhitespace(t *testing.T) {
+	part := &domain.Part{
+		PartCore: domain.PartCore{
+			ID:       77,
+			Name:     "  Фара левая  ",
+			Category: "  Оптика ",
+			Brand:    " Toyota ",
+			Model:    " Camry ",
+			Location: " Полка 1 ",
+			Address:  " Склад 2 ",
+		},
+		PartSpecifications: domain.PartSpecifications{
+			Number:            " 123-AB ",
+			Condition:         " Б/У ",
+			Transmission:      " АКПП ",
+			OEMCode:           " 81150-33630 ",
+			ManufacturerCode:  " KOITO-1 ",
+			SupplierCode:      " SUP-9 ",
+			Color:             " Черный ",
+			TransmissionModel: " U660E ",
+		},
+	}
+
+	doc := partToESPart(part)
+	assert.Equal(t, "Фара левая", doc.Name)
+	assert.Equal(t, "Оптика", doc.Category)
+	assert.Equal(t, "Toyota", doc.Brand)
+	assert.Equal(t, "Camry", doc.Model)
+	assert.Equal(t, "Полка 1", doc.Location)
+	assert.Equal(t, "Склад 2", doc.Address)
+	assert.Equal(t, "123-AB", doc.Number)
+	assert.Equal(t, "Б/У", doc.Condition)
+	assert.Equal(t, "АКПП", doc.Transmission)
+	assert.Equal(t, "81150-33630", doc.OEMCode)
+	assert.Equal(t, "KOITO-1", doc.ManufacturerCode)
+	assert.Equal(t, "SUP-9", doc.SupplierCode)
+	assert.Equal(t, "Черный", doc.Color)
+	assert.Equal(t, "U660E", doc.TransmissionModel)
 }

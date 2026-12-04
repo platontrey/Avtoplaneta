@@ -190,8 +190,8 @@ func ProcessPartUpdates(updates map[string]interface{}, part *Part) (map[string]
 			// НЕ добавляем "photo" в processedUpdates - этого поля нет в БД
 		case "photos":
 			processedUpdates[key] = normalizePhotos(value)
-		case "id", "created_at", "updated_at", "deleted_at", "to_delete_at_formatted", "time_until_deletion", "toDeleteAtFormatted", "timeUntilDeletion", "photoPreview":
-			// Игнорируем поля, которые не должны обновляться напрямую или существуют только на фронтенде
+		case "id", "created_at", "updated_at", "deleted_at":
+			// Игнорируем системные поля, которые не должны обновляться напрямую
 			continue
 		default:
 			processedUpdates[key] = value

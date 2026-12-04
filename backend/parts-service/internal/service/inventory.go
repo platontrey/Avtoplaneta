@@ -47,6 +47,15 @@ func encodeInventoryCursor(id int64, esSort []any) string {
 	return encoded
 }
 
+func hasNonEmpty(values ...string) bool {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // GetInventory получает инвентарь запчастей с учетом фильтров и курсорной пагинации.
 func (s *inventoryService) GetInventory(ctx context.Context, params domain.InventoryQueryParams) ([]domain.Part, error) {
 	page, err := s.GetInventoryWithCount(ctx, params)
@@ -68,18 +77,23 @@ func (s *inventoryService) GetInventoryWithCount(ctx context.Context, params dom
 
 // shouldUseElasticsearch определяет, использовать ли Elasticsearch
 func (s *inventoryService) shouldUseElasticsearch(params domain.InventoryQueryParams) bool {
-	return params.Search != "" || params.Category != "" || params.Brand != "" ||
-		params.Model != "" || params.Location != "" || params.Address != "" || params.Salesman != "" ||
-		params.Status != "" || params.HasPhoto != "" || params.Number != "" || params.OEMCode != "" ||
-		params.VIN != "" || params.BodyBrand != "" || params.EngineBrand != "" ||
-		params.CarReleaseDate != "" || params.CarReleasePeriod != "" || params.Transmission != "" || params.Drive != "" ||
-		params.Condition != "" || params.Manufacturer != "" || params.Defect != "" || params.Color != "" ||
-		params.MinPrice != "" || params.MaxPrice != "" || params.MinQuantity != "" || params.MaxQuantity != "" ||
-		params.FrontRear != "" || params.LeftRight != "" || params.TopBottom != "" ||
-		params.ManufacturerCode != "" || params.SupplierCode != "" || params.TransmissionModel != "" ||
-		params.WearPercentage != "" || params.Season != "" || params.Diameter != "" ||
-		params.Width != "" || params.Profile != "" || params.TireQuantity != "" ||
-		params.Drilling != "" || params.Offset != "" || params.CenterHoleDiameter != "" || params.TireModel != ""
+	hasPhoto := strings.ToLower(strings.TrimSpace(params.HasPhoto))
+	hasPhotoFilter := hasPhoto != "" && hasPhoto != "all"
+
+	return hasPhotoFilter || hasNonEmpty(
+		params.Search, params.Category, params.Brand,
+		params.Model, params.Location, params.Address, params.Salesman,
+		params.Status, params.Number, params.OEMCode,
+		params.VIN, params.BodyBrand, params.EngineBrand,
+		params.CarReleaseDate, params.CarReleasePeriod, params.Transmission, params.Drive,
+		params.Condition, params.Manufacturer, params.Defect, params.Color,
+		params.MinPrice, params.MaxPrice, params.MinQuantity, params.MaxQuantity,
+		params.FrontRear, params.LeftRight, params.TopBottom,
+		params.ManufacturerCode, params.SupplierCode, params.TransmissionModel,
+		params.WearPercentage, params.Season, params.Diameter,
+		params.Width, params.Profile, params.TireQuantity,
+		params.Drilling, params.Offset, params.CenterHoleDiameter, params.TireModel,
+	)
 }
 
 // getInventoryFromElasticsearchPage получает страницу из Elasticsearch с использованием search_after.
@@ -263,38 +277,35 @@ func (s *inventoryService) getInventoryFromDatabasePage(ctx context.Context, par
 func (s *inventoryService) buildDatabaseFilters(params domain.InventoryQueryParams) map[string]interface{} {
 	filters := make(map[string]interface{})
 
-	if params.Search != "" {
-		filters["search"] = params.Search
+	if v := strings.TrimSpace(params.Search); v != "" {
+		filters["search"] = v
 	}
-	if params.Category != "" {
-		filters["category_ilike"] = catalog.ExpandCategorySynonyms(params.Category)
+	if v := strings.TrimSpace(params.Category); v != "" {
+		filters["category_ilike"] = catalog.ExpandCategorySynonyms(v)
 	}
-	if params.Brand != "" {
-		filters["brand_ilike"] = params.Brand
+	if v := strings.TrimSpace(params.Brand); v != "" {
+		filters["brand_ilike"] = v
 	}
-	if params.Model != "" {
-		filters["model_ilike"] = params.Model
+	if v := strings.TrimSpace(params.Model); v != "" {
+		filters["model_ilike"] = v
 	}
 	if v := strings.TrimSpace(params.Location); v != "" {
-		filters["location_exact"] = v
+		filters["location_ilike"] = v
 	}
 	if v := strings.TrimSpace(params.Address); v != "" {
-		filters["address_exact"] = v
+		filters["address_ilike"] = v
 	}
-	if params.Salesman != "" {
-		filters["salesman_ilike"] = params.Salesman
+	if v := strings.TrimSpace(params.Salesman); v != "" {
+		filters["salesman_ilike"] = v
 	}
-	if params.Status != "" {
-		filters["status"] = params.Status
+	if v := strings.TrimSpace(params.Status); v != "" {
+		filters["status"] = v
 	}
-	if params.HasPhoto != "" && params.HasPhoto != "all" {
-		var hasPhotoBool bool
-		if params.HasPhoto == "with" {
-			hasPhotoBool = true
-		} else if params.HasPhoto == "without" {
-			hasPhotoBool = false
-		}
-		filters["has_photo"] = hasPhotoBool
+	switch strings.ToLower(strings.TrimSpace(params.HasPhoto)) {
+	case "with":
+		filters["has_photo"] = true
+	case "without":
+		filters["has_photo"] = false
 	}
 	if v := strings.TrimSpace(params.Number); v != "" {
 		filters["number_exact"] = v
@@ -302,20 +313,20 @@ func (s *inventoryService) buildDatabaseFilters(params domain.InventoryQueryPara
 	if v := strings.TrimSpace(params.OEMCode); v != "" {
 		filters["oem_code_exact"] = v
 	}
-	if params.VIN != "" {
-		filters["vin_ilike"] = params.VIN
+	if v := strings.TrimSpace(params.VIN); v != "" {
+		filters["vin_ilike"] = v
 	}
-	if params.BodyBrand != "" {
-		filters["body_brand_ilike"] = params.BodyBrand
+	if v := strings.TrimSpace(params.BodyBrand); v != "" {
+		filters["body_brand_ilike"] = v
 	}
-	if params.EngineBrand != "" {
-		filters["engine_brand_ilike"] = params.EngineBrand
+	if v := strings.TrimSpace(params.EngineBrand); v != "" {
+		filters["engine_brand_ilike"] = v
 	}
-	if params.CarReleaseDate != "" {
-		filters["car_release_date_ilike"] = params.CarReleaseDate
+	if v := strings.TrimSpace(params.CarReleaseDate); v != "" {
+		filters["car_release_date_ilike"] = v
 	}
-	if params.CarReleasePeriod != "" {
-		filters["car_release_period_ilike"] = params.CarReleasePeriod
+	if v := strings.TrimSpace(params.CarReleasePeriod); v != "" {
+		filters["car_release_period_ilike"] = v
 	}
 	if v := strings.TrimSpace(params.Transmission); v != "" {
 		filters["transmission_exact"] = v
@@ -323,35 +334,35 @@ func (s *inventoryService) buildDatabaseFilters(params domain.InventoryQueryPara
 	if v := strings.TrimSpace(params.Drive); v != "" {
 		filters["drive_exact"] = v
 	}
-	if params.Condition != "" {
-		filters["condition_ilike"] = params.Condition
+	if v := strings.TrimSpace(params.Condition); v != "" {
+		filters["condition_ilike"] = v
 	}
-	if params.Manufacturer != "" {
-		filters["manufacturer_ilike"] = params.Manufacturer
+	if v := strings.TrimSpace(params.Manufacturer); v != "" {
+		filters["manufacturer_ilike"] = v
 	}
-	if params.Defect != "" {
-		filters["defect_ilike"] = params.Defect
+	if v := strings.TrimSpace(params.Defect); v != "" {
+		filters["defect_ilike"] = v
 	}
 	if v := strings.TrimSpace(params.Color); v != "" {
-		filters["color_exact"] = v
+		filters["color_ilike"] = v
 	}
-	if params.MinPrice != "" {
-		if val, err := strconv.ParseFloat(params.MinPrice, 64); err == nil {
+	if v := strings.TrimSpace(params.MinPrice); v != "" {
+		if val, err := strconv.ParseFloat(v, 64); err == nil {
 			filters["min_price"] = val
 		}
 	}
-	if params.MaxPrice != "" {
-		if val, err := strconv.ParseFloat(params.MaxPrice, 64); err == nil {
+	if v := strings.TrimSpace(params.MaxPrice); v != "" {
+		if val, err := strconv.ParseFloat(v, 64); err == nil {
 			filters["max_price"] = val
 		}
 	}
-	if params.MinQuantity != "" {
-		if val, err := strconv.Atoi(params.MinQuantity); err == nil {
+	if v := strings.TrimSpace(params.MinQuantity); v != "" {
+		if val, err := strconv.Atoi(v); err == nil {
 			filters["min_quantity"] = val
 		}
 	}
-	if params.MaxQuantity != "" {
-		if val, err := strconv.Atoi(params.MaxQuantity); err == nil {
+	if v := strings.TrimSpace(params.MaxQuantity); v != "" {
+		if val, err := strconv.Atoi(v); err == nil {
 			filters["max_quantity"] = val
 		}
 	}
@@ -371,37 +382,37 @@ func (s *inventoryService) buildDatabaseFilters(params domain.InventoryQueryPara
 		filters["supplier_code_exact"] = v
 	}
 	if v := strings.TrimSpace(params.TransmissionModel); v != "" {
-		filters["transmission_model_exact"] = v
+		filters["transmission_model_ilike"] = v
 	}
-	if params.WearPercentage != "" {
-		filters["wear_percentage_ilike"] = params.WearPercentage
+	if v := strings.TrimSpace(params.WearPercentage); v != "" {
+		filters["wear_percentage_ilike"] = v
 	}
-	if params.Season != "" {
-		filters["season_ilike"] = params.Season
+	if v := strings.TrimSpace(params.Season); v != "" {
+		filters["season_ilike"] = v
 	}
-	if params.Diameter != "" {
-		filters["diameter_ilike"] = params.Diameter
+	if v := strings.TrimSpace(params.Diameter); v != "" {
+		filters["diameter_ilike"] = v
 	}
-	if params.Width != "" {
-		filters["width_ilike"] = params.Width
+	if v := strings.TrimSpace(params.Width); v != "" {
+		filters["width_ilike"] = v
 	}
-	if params.Profile != "" {
-		filters["profile_ilike"] = params.Profile
+	if v := strings.TrimSpace(params.Profile); v != "" {
+		filters["profile_ilike"] = v
 	}
-	if params.TireQuantity != "" {
-		filters["tire_quantity_ilike"] = params.TireQuantity
+	if v := strings.TrimSpace(params.TireQuantity); v != "" {
+		filters["tire_quantity_ilike"] = v
 	}
-	if params.Drilling != "" {
-		filters["drilling_ilike"] = params.Drilling
+	if v := strings.TrimSpace(params.Drilling); v != "" {
+		filters["drilling_ilike"] = v
 	}
-	if params.Offset != "" {
-		filters["offset_ilike"] = params.Offset
+	if v := strings.TrimSpace(params.Offset); v != "" {
+		filters["offset_ilike"] = v
 	}
-	if params.CenterHoleDiameter != "" {
-		filters["center_hole_diameter_ilike"] = params.CenterHoleDiameter
+	if v := strings.TrimSpace(params.CenterHoleDiameter); v != "" {
+		filters["center_hole_diameter_ilike"] = v
 	}
-	if params.TireModel != "" {
-		filters["tire_model_ilike"] = params.TireModel
+	if v := strings.TrimSpace(params.TireModel); v != "" {
+		filters["tire_model_ilike"] = v
 	}
 
 	return filters

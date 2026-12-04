@@ -43,8 +43,8 @@ func buildCategoryPredicates(value interface{}) squirrel.Sqlizer {
 	if variants, ok := value.([]string); ok {
 		conds := make([]squirrel.Sqlizer, 0, len(variants))
 		for _, v := range variants {
-			if strings.TrimSpace(v) != "" {
-				conds = append(conds, squirrel.Expr("category ILIKE ?", "%"+v+"%"))
+			if trimmed := strings.TrimSpace(v); trimmed != "" {
+				conds = append(conds, squirrel.Expr("category ILIKE ?", "%"+trimmed+"%"))
 			}
 		}
 		if len(conds) > 0 {
@@ -52,10 +52,62 @@ func buildCategoryPredicates(value interface{}) squirrel.Sqlizer {
 		}
 		return nil
 	}
-	if str, ok := value.(string); ok && strings.TrimSpace(str) != "" {
-		return squirrel.Expr("category ILIKE ?", "%"+str+"%")
+	if str, ok := value.(string); ok {
+		if trimmed := strings.TrimSpace(str); trimmed != "" {
+			return squirrel.Expr("category ILIKE ?", "%"+trimmed+"%")
+		}
 	}
 	return nil
+}
+
+func buildConditionPredicate(value interface{}) squirrel.Sqlizer {
+	s, ok := asString(value)
+	if !ok {
+		return nil
+	}
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return nil
+	}
+
+	synonyms := catalog.ExpandConditionSynonyms(trimmed)
+	seenExact := make(map[string]struct{}, len(synonyms))
+	exactLower := make([]string, 0, len(synonyms))
+	var conds []squirrel.Sqlizer
+
+	for _, syn := range synonyms {
+		clean := strings.TrimSpace(syn)
+		if clean == "" {
+			continue
+		}
+		lower := strings.ToLower(clean)
+		if _, exists := seenExact[lower]; exists {
+			continue
+		}
+		seenExact[lower] = struct{}{}
+		exactLower = append(exactLower, lower)
+		// Для коротких форм "бу" / "б у" не ставим *ILIKE*, чтобы исключить ложные совпадения на произвольных словах.
+		if lower != "бу" && lower != "б у" {
+			conds = append(conds, squirrel.Expr("condition ILIKE ?", "%"+clean+"%"))
+		}
+	}
+
+	if len(exactLower) == 1 {
+		conds = append(conds, squirrel.Expr("LOWER(BTRIM(condition)) = ?", exactLower[0]))
+	} else if len(exactLower) > 1 {
+		placeholders := strings.Repeat("?,", len(exactLower))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]interface{}, len(exactLower))
+		for i, v := range exactLower {
+			args[i] = v
+		}
+		conds = append(conds, squirrel.Expr(fmt.Sprintf("LOWER(BTRIM(condition)) IN (%s)", placeholders), args...))
+	}
+
+	if len(conds) == 0 {
+		return nil
+	}
+	return squirrel.Or(conds)
 }
 
 func buildExactSynonymPredicate(col string, synonyms []string) squirrel.Sqlizer {
@@ -124,6 +176,8 @@ func buildSearchTermSqlizer(term string) squirrel.Sqlizer {
 		baseExpr += " OR top_bottom = 'T' OR top_bottom = 'U' OR top_bottom ILIKE '%верх%'"
 	} else if strings.HasPrefix(cleanTerm, "низ") || cleanTerm == "bottom" || cleanTerm == "lower" {
 		baseExpr += " OR top_bottom = 'B' OR top_bottom = 'L' OR top_bottom ILIKE '%низ%'"
+	} else if strings.HasPrefix(cleanTerm, "серед") || strings.HasPrefix(cleanTerm, "средн") || cleanTerm == "mid" || cleanTerm == "middle" {
+		baseExpr += " OR LOWER(BTRIM(top_bottom)) = 'm' OR top_bottom ILIKE '%серед%' OR top_bottom ILIKE '%средн%'"
 	}
 	baseExpr += ")"
 	return squirrel.Expr(baseExpr, args...)
@@ -177,7 +231,13 @@ func buildSearchPredicates(searchStr string) []squirrel.Sqlizer {
 
 func appendILIKEPredicate(preds []squirrel.Sqlizer, col string, value interface{}) []squirrel.Sqlizer {
 	if s, ok := asString(value); ok {
-		return append(preds, squirrel.Expr(col+" ILIKE ?", "%"+s+"%"))
+		trimmed := strings.TrimSpace(s)
+		if trimmed != "" {
+			if col == "offset" {
+				col = `"offset"`
+			}
+			return append(preds, squirrel.Expr(col+" ILIKE ?", "%"+trimmed+"%"))
+		}
 	}
 	return preds
 }
@@ -188,6 +248,24 @@ func appendExactPredicate(preds []squirrel.Sqlizer, col string, value interface{
 		if trimmed != "" {
 			return append(preds, squirrel.Expr(fmt.Sprintf("LOWER(BTRIM(%s)) = LOWER(?)", col), trimmed))
 		}
+	}
+	return preds
+}
+
+func appendNormalizedCodePredicate(preds []squirrel.Sqlizer, col string, value interface{}) []squirrel.Sqlizer {
+	if s, ok := asString(value); ok {
+		trimmed := strings.TrimSpace(s)
+		if trimmed == "" {
+			return preds
+		}
+		clean := search.CleanPartNumber(trimmed)
+		if clean == "" {
+			return append(preds, squirrel.Expr(fmt.Sprintf("LOWER(BTRIM(%s)) = LOWER(?)", col), trimmed))
+		}
+		return append(preds, squirrel.Expr(
+			fmt.Sprintf("(LOWER(BTRIM(%s)) = LOWER(?) OR regexp_replace(LOWER(%s), '[^a-z0-9а-яё]+', '', 'g') = ?)", col, col),
+			trimmed, clean,
+		))
 	}
 	return preds
 }
@@ -213,10 +291,10 @@ func (r *partRepository) buildFilterPredicates(filters map[string]interface{}) [
 			preds = appendILIKEPredicate(preds, "brand", value)
 		case "model_ilike":
 			preds = appendILIKEPredicate(preds, "model", value)
-		case "location_exact":
-			preds = appendExactPredicate(preds, "location", value)
-		case "address_exact":
-			preds = appendExactPredicate(preds, "address", value)
+		case "location_ilike":
+			preds = appendILIKEPredicate(preds, "location", value)
+		case "address_ilike":
+			preds = appendILIKEPredicate(preds, "address", value)
 		case "salesman_ilike":
 			preds = appendILIKEPredicate(preds, "salesman", value)
 		case "status":
@@ -234,9 +312,9 @@ func (r *partRepository) buildFilterPredicates(filters map[string]interface{}) [
 				}
 			}
 		case "number_exact":
-			preds = appendExactPredicate(preds, "number", value)
+			preds = appendNormalizedCodePredicate(preds, "number", value)
 		case "oem_code_exact":
-			preds = appendExactPredicate(preds, "oem_code", value)
+			preds = appendNormalizedCodePredicate(preds, "oem_code", value)
 		case "vin_ilike":
 			preds = appendILIKEPredicate(preds, "vin", value)
 		case "body_brand_ilike":
@@ -252,13 +330,15 @@ func (r *partRepository) buildFilterPredicates(filters map[string]interface{}) [
 		case "drive_exact":
 			preds = appendExactPredicate(preds, "drive", value)
 		case "condition_ilike":
-			preds = appendILIKEPredicate(preds, "condition", value)
+			if pred := buildConditionPredicate(value); pred != nil {
+				preds = append(preds, pred)
+			}
 		case "manufacturer_ilike":
 			preds = appendILIKEPredicate(preds, "manufacturer", value)
 		case "defect_ilike":
 			preds = appendILIKEPredicate(preds, "defect", value)
-		case "color_exact":
-			preds = appendExactPredicate(preds, "color", value)
+		case "color_ilike":
+			preds = appendILIKEPredicate(preds, "color", value)
 		case "min_price":
 			preds = append(preds, squirrel.GtOrEq{"price": value})
 		case "max_price":
@@ -286,11 +366,11 @@ func (r *partRepository) buildFilterPredicates(filters map[string]interface{}) [
 				}
 			}
 		case "manufacturer_code_exact":
-			preds = appendExactPredicate(preds, "manufacturer_code", value)
+			preds = appendNormalizedCodePredicate(preds, "manufacturer_code", value)
 		case "supplier_code_exact":
 			preds = appendExactPredicate(preds, "supplier_code", value)
-		case "transmission_model_exact":
-			preds = appendExactPredicate(preds, "transmission_model", value)
+		case "transmission_model_ilike":
+			preds = appendILIKEPredicate(preds, "transmission_model", value)
 		case "wear_percentage_ilike":
 			preds = appendILIKEPredicate(preds, "wear_percentage", value)
 		case "season_ilike":
@@ -306,9 +386,7 @@ func (r *partRepository) buildFilterPredicates(filters map[string]interface{}) [
 		case "drilling_ilike":
 			preds = appendILIKEPredicate(preds, "drilling", value)
 		case "offset_ilike":
-			if s, ok := asString(value); ok {
-				preds = append(preds, squirrel.Expr(`"offset" ILIKE ?`, "%"+s+"%"))
-			}
+			preds = appendILIKEPredicate(preds, "offset", value)
 		case "center_hole_diameter_ilike":
 			preds = appendILIKEPredicate(preds, "center_hole_diameter", value)
 		case "tire_model_ilike":

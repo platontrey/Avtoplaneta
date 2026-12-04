@@ -6,6 +6,11 @@
 						"type": "pattern_replace",
 						"pattern": "[^a-zA-Z0-9а-яА-ЯёЁ]",
 						"replacement": ""
+					},
+					"trim_edges": {
+						"type": "pattern_replace",
+						"pattern": "^\\s+|\\s+$",
+						"replacement": ""
 					}
 				},
 				"filter": {
@@ -41,6 +46,11 @@
 					"code_normalizer": {
 						"type": "custom",
 						"char_filter": ["code_cleaner"],
+						"filter": ["lowercase"]
+					},
+					"trimmed_lowercase": {
+						"type": "custom",
+						"char_filter": ["trim_edges"],
 						"filter": ["lowercase"]
 					}
 				},
@@ -91,7 +101,8 @@
 					"search_analyzer": "custom_russian_search",
 					"fields": {
 						"keyword": {
-							"type": "keyword"
+							"type": "keyword",
+							"normalizer": "trimmed_lowercase"
 						},
 						"ngram": {
 							"type": "text",
@@ -110,6 +121,7 @@
 				},
 				"category": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -128,31 +140,49 @@
 				},
 				"salesman": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
 							"analyzer": "custom_russian_index",
 							"search_analyzer": "custom_russian_search"
+						},
+						"ngram": {
+							"type": "text",
+							"analyzer": "part_number_analyzer",
+							"search_analyzer": "part_number_search_analyzer"
 						}
 					}
 				},
 				"location": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
 							"analyzer": "custom_russian_index",
 							"search_analyzer": "custom_russian_search"
+						},
+						"ngram": {
+							"type": "text",
+							"analyzer": "part_number_analyzer",
+							"search_analyzer": "part_number_search_analyzer"
 						}
 					}
 				},
 				"address": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
 							"analyzer": "custom_russian_index",
 							"search_analyzer": "custom_russian_search"
+						},
+						"ngram": {
+							"type": "text",
+							"analyzer": "part_number_analyzer",
+							"search_analyzer": "part_number_search_analyzer"
 						}
 					}
 				},
@@ -161,6 +191,7 @@
 				},
 				"brand": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -175,6 +206,7 @@
 				},
 				"model": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -192,6 +224,7 @@
 				},
 				"inn": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -201,6 +234,7 @@
 				},
 				"number": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"normalized": {
 							"type": "keyword",
@@ -215,6 +249,7 @@
 				},
 				"oem_code": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"normalized": {
 							"type": "keyword",
@@ -229,6 +264,7 @@
 				},
 				"manufacturer_code": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"normalized": {
 							"type": "keyword",
@@ -243,6 +279,7 @@
 				},
 				"supplier_code": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -253,8 +290,14 @@
 				},
 				"vin": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
+							"type": "text",
+							"analyzer": "part_number_analyzer",
+							"search_analyzer": "part_number_search_analyzer"
+						},
+						"ngram": {
 							"type": "text",
 							"analyzer": "part_number_analyzer",
 							"search_analyzer": "part_number_search_analyzer"
@@ -263,6 +306,7 @@
 				},
 				"body_brand": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -277,6 +321,7 @@
 				},
 				"engine_brand": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -291,6 +336,7 @@
 				},
 				"manufacturer": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -305,6 +351,7 @@
 				},
 				"transmission": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -320,6 +367,7 @@
 				},
 				"transmission_model": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -335,10 +383,27 @@
 				"defect": {
 					"type": "text",
 					"analyzer": "custom_russian_index",
-					"search_analyzer": "custom_russian_search"
+					"search_analyzer": "custom_russian_search",
+					"fields": {
+						"keyword": {
+							"type": "keyword",
+							"normalizer": "trimmed_lowercase"
+						},
+						"text": {
+							"type": "text",
+							"analyzer": "custom_russian_index",
+							"search_analyzer": "custom_russian_search"
+						},
+						"ngram": {
+							"type": "text",
+							"analyzer": "part_number_analyzer",
+							"search_analyzer": "part_number_search_analyzer"
+						}
+					}
 				},
 				"drive": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -354,6 +419,7 @@
 				},
 				"condition": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -369,6 +435,7 @@
 				},
 				"car_release_date": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -383,6 +450,7 @@
 				},
 				"car_release_period": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -397,6 +465,7 @@
 				},
 				"color": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -412,6 +481,7 @@
 				},
 				"front_rear": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -427,6 +497,7 @@
 				},
 				"left_right": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -442,6 +513,7 @@
 				},
 				"top_bottom": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -457,6 +529,7 @@
 				},
 				"season": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -472,8 +545,14 @@
 				},
 				"diameter": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
+							"type": "text",
+							"analyzer": "part_number_analyzer",
+							"search_analyzer": "part_number_search_analyzer"
+						},
+						"ngram": {
 							"type": "text",
 							"analyzer": "part_number_analyzer",
 							"search_analyzer": "part_number_search_analyzer"
@@ -482,8 +561,14 @@
 				},
 				"width": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
+							"type": "text",
+							"analyzer": "part_number_analyzer",
+							"search_analyzer": "part_number_search_analyzer"
+						},
+						"ngram": {
 							"type": "text",
 							"analyzer": "part_number_analyzer",
 							"search_analyzer": "part_number_search_analyzer"
@@ -492,8 +577,14 @@
 				},
 				"profile": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
+							"type": "text",
+							"analyzer": "part_number_analyzer",
+							"search_analyzer": "part_number_search_analyzer"
+						},
+						"ngram": {
 							"type": "text",
 							"analyzer": "part_number_analyzer",
 							"search_analyzer": "part_number_search_analyzer"
@@ -502,8 +593,14 @@
 				},
 				"drilling": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
+							"type": "text",
+							"analyzer": "part_number_analyzer",
+							"search_analyzer": "part_number_search_analyzer"
+						},
+						"ngram": {
 							"type": "text",
 							"analyzer": "part_number_analyzer",
 							"search_analyzer": "part_number_search_analyzer"
@@ -512,8 +609,14 @@
 				},
 				"offset": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
+							"type": "text",
+							"analyzer": "part_number_analyzer",
+							"search_analyzer": "part_number_search_analyzer"
+						},
+						"ngram": {
 							"type": "text",
 							"analyzer": "part_number_analyzer",
 							"search_analyzer": "part_number_search_analyzer"
@@ -522,8 +625,14 @@
 				},
 				"center_hole_diameter": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
+							"type": "text",
+							"analyzer": "part_number_analyzer",
+							"search_analyzer": "part_number_search_analyzer"
+						},
+						"ngram": {
 							"type": "text",
 							"analyzer": "part_number_analyzer",
 							"search_analyzer": "part_number_search_analyzer"
@@ -532,6 +641,7 @@
 				},
 				"tire_model": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
@@ -546,19 +656,31 @@
 				},
 				"tire_quantity": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
 							"analyzer": "standard"
+						},
+						"ngram": {
+							"type": "text",
+							"analyzer": "part_number_analyzer",
+							"search_analyzer": "part_number_search_analyzer"
 						}
 					}
 				},
 				"wear_percentage": {
 					"type": "keyword",
+					"normalizer": "trimmed_lowercase",
 					"fields": {
 						"text": {
 							"type": "text",
 							"analyzer": "standard"
+						},
+						"ngram": {
+							"type": "text",
+							"analyzer": "part_number_analyzer",
+							"search_analyzer": "part_number_search_analyzer"
 						}
 					}
 				}

@@ -179,6 +179,7 @@ func (h *Handler) UpdatePartHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Неверный формат данных"})
 		return
 	}
+	sanitizePartUpdatePayload(updateData)
 
 	slog.DebugContext(c.Request.Context(), "Received updates for part", slog.Int64("part_id", partID), slog.Any("updates", updateData))
 

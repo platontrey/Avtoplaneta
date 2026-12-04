@@ -98,4 +98,22 @@ func TestProcessPartUpdates_ValidationAndNormalization(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, false, outFalse["status"])
 	})
+
+	t.Run("strips immutable system fields without owning HTTP presentation fields", func(t *testing.T) {
+		out, err := ProcessPartUpdates(map[string]interface{}{
+			"id":                    10,
+			"created_at":            "2025-01-01",
+			"updated_at":            "2025-01-02",
+			"deleted_at":            "2025-01-03",
+			"name":                  "Бампер",
+			"to_delete_at_formatted": "через 14 дн.",
+		}, nil)
+		require.NoError(t, err)
+		assert.NotContains(t, out, "id")
+		assert.NotContains(t, out, "created_at")
+		assert.NotContains(t, out, "updated_at")
+		assert.NotContains(t, out, "deleted_at")
+		assert.Equal(t, "Бампер", out["name"])
+		assert.Equal(t, "через 14 дн.", out["to_delete_at_formatted"])
+	})
 }

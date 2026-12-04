@@ -856,8 +856,8 @@ func (suite *ServiceTestSuite) TestBuildDatabaseFilters() {
 	assert.Contains(suite.T(), filters["category_ilike"], "Трансмиссия")
 	assert.Equal(suite.T(), "Honda", filters["brand_ilike"])
 	assert.Equal(suite.T(), "Civic", filters["model_ilike"])
-	assert.Equal(suite.T(), "Стеллаж 5", filters["location_exact"])
-	assert.Equal(suite.T(), "Центральный склад", filters["address_exact"])
+	assert.Equal(suite.T(), "Стеллаж 5", filters["location_ilike"])
+	assert.Equal(suite.T(), "Центральный склад", filters["address_ilike"])
 	assert.Equal(suite.T(), "Петров", filters["salesman_ilike"])
 	assert.Equal(suite.T(), "true", filters["status"])
 	assert.Equal(suite.T(), true, filters["has_photo"])
@@ -873,7 +873,7 @@ func (suite *ServiceTestSuite) TestBuildDatabaseFilters() {
 	assert.Equal(suite.T(), "Б/у", filters["condition_ilike"])
 	assert.Equal(suite.T(), "Honda", filters["manufacturer_ilike"])
 	assert.Equal(suite.T(), "Нет", filters["defect_ilike"])
-	assert.Equal(suite.T(), "Черный", filters["color_exact"])
+	assert.Equal(suite.T(), "Черный", filters["color_ilike"])
 	assert.Equal(suite.T(), float64(1000), filters["min_price"])
 	assert.Equal(suite.T(), float64(50000), filters["max_price"])
 	assert.Equal(suite.T(), 1, filters["min_quantity"])
@@ -883,7 +883,7 @@ func (suite *ServiceTestSuite) TestBuildDatabaseFilters() {
 	assert.Equal(suite.T(), "Верхний", filters["top_bottom_exact"])
 	assert.Equal(suite.T(), "MF123", filters["manufacturer_code_exact"])
 	assert.Equal(suite.T(), "SUP456", filters["supplier_code_exact"])
-	assert.Equal(suite.T(), "W58", filters["transmission_model_exact"])
+	assert.Equal(suite.T(), "W58", filters["transmission_model_ilike"])
 	assert.Equal(suite.T(), "15%", filters["wear_percentage_ilike"])
 	assert.Equal(suite.T(), "Зима", filters["season_ilike"])
 	assert.Equal(suite.T(), "R16", filters["diameter_ilike"])
@@ -896,13 +896,26 @@ func (suite *ServiceTestSuite) TestBuildDatabaseFilters() {
 	assert.Equal(suite.T(), "Hakkapeliitta 9", filters["tire_model_ilike"])
 
 	trimmedFilters := s.buildDatabaseFilters(domain.InventoryQueryParams{
-		Number:           "  12345  ",
-		OEMCode:          " OEM-1 ",
-		SupplierCode:     "   ",
+		Number:       "  12345  ",
+		OEMCode:      " OEM-1 ",
+		Color:        "  Белый ",
+		HasPhoto:     "  ALL ",
+		SupplierCode: "   ",
 	})
 	assert.Equal(suite.T(), "12345", trimmedFilters["number_exact"])
 	assert.Equal(suite.T(), "OEM-1", trimmedFilters["oem_code_exact"])
+	assert.Equal(suite.T(), "Белый", trimmedFilters["color_ilike"])
+	assert.NotContains(suite.T(), trimmedFilters, "has_photo")
 	assert.NotContains(suite.T(), trimmedFilters, "supplier_code_exact")
+
+	assert.False(suite.T(), s.shouldUseElasticsearch(domain.InventoryQueryParams{
+		Search:   "   ",
+		HasPhoto: " All ",
+		Color:    " \t ",
+	}))
+	assert.True(suite.T(), s.shouldUseElasticsearch(domain.InventoryQueryParams{
+		Condition: " Б/У ",
+	}))
 }
 
 // TestBuildElasticsearchQuery_NewSpecificationAndRangeFilters - тест новых фильтров в Elasticsearch

@@ -12,6 +12,7 @@ import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from './ui/button';
 import type { Part } from '@/lib/types';
+import { hasCustomInventoryFilters } from '@/features/parts/components/search/searchTypes';
 
 function Inventory() {
     const containerRef = useRef<HTMLDivElement>(null);
@@ -115,7 +116,7 @@ function Inventory() {
       // Обработчик применения фильтров
       const handleFiltersChange = useCallback((newFilters: PartFilters) => {
           setFilters(newFilters);
-          if (isSinglePartMode && Object.values(newFilters).some((v) => v !== undefined && v !== '')) {
+          if (isSinglePartMode && hasCustomInventoryFilters(newFilters)) {
               clearSinglePartSelection();
           }
       }, [isSinglePartMode, clearSinglePartSelection]);

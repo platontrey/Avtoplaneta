@@ -76,30 +76,54 @@ func TestBuildSearchPredicates_UsesTrgmIndexedColumns(t *testing.T) {
 	assert.NotContains(t, sqlStr, "center_hole_diameter ILIKE")
 }
 
-func TestBuildFilterPredicates_ExactMatchFields(t *testing.T) {
+func TestBuildFilterPredicates_ExactNormalizedFlexibleAndConditionFields(t *testing.T) {
 	repo := &partRepository{
 		psq: squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar),
 	}
 
-	exactColumns := []struct {
+	codeColumns := []struct {
+		filterKey string
+		column    string
+		rawVal    string
+		trimmed   string
+		cleaned   string
+	}{
+		{"number_exact", "number", "  123-AB ", "123-AB", "123ab"},
+		{"oem_code_exact", "oem_code", " 52119-33939 ", "52119-33939", "5211933939"},
+		{"manufacturer_code_exact", "manufacturer_code", " DENSO-001 ", "DENSO-001", "denso001"},
+	}
+
+	for _, tc := range codeColumns {
+		t.Run(tc.filterKey, func(t *testing.T) {
+			preds := repo.buildFilterPredicates(map[string]interface{}{tc.filterKey: tc.rawVal})
+			require.Len(t, preds, 1)
+
+			sqlStr, args, err := repo.psq.Select("id").From("parts").Where(preds[0]).ToSql()
+			require.NoError(t, err)
+			assert.Contains(t, sqlStr, "LOWER(BTRIM("+tc.column+")) = LOWER($1)")
+			assert.Contains(t, sqlStr, "regexp_replace(LOWER("+tc.column+")")
+			assert.NotContains(t, sqlStr, "ILIKE")
+			assert.Equal(t, []interface{}{tc.trimmed, tc.cleaned}, args)
+		})
+
+		t.Run(tc.filterKey+"_whitespace_ignored", func(t *testing.T) {
+			preds := repo.buildFilterPredicates(map[string]interface{}{tc.filterKey: "  \t "})
+			assert.Empty(t, preds)
+		})
+	}
+
+	discreteColumns := []struct {
 		filterKey string
 		column    string
 		rawVal    string
 		trimmed   string
 	}{
-		{"number_exact", "number", "  123-AB ", "123-AB"},
-		{"color_exact", "color", " Черный ", "Черный"},
 		{"supplier_code_exact", "supplier_code", " SUP-1 ", "SUP-1"},
-		{"oem_code_exact", "oem_code", " 52119-33939 ", "52119-33939"},
 		{"transmission_exact", "transmission", " АКПП ", "АКПП"},
-		{"transmission_model_exact", "transmission_model", " U660E ", "U660E"},
 		{"drive_exact", "drive", " Полный ", "Полный"},
-		{"location_exact", "location", " Полка 4 ", "Полка 4"},
-		{"address_exact", "address", " Томск, Профсоюзная 2/11 ", "Томск, Профсоюзная 2/11"},
-		{"manufacturer_code_exact", "manufacturer_code", " DENSO-001 ", "DENSO-001"},
 	}
 
-	for _, tc := range exactColumns {
+	for _, tc := range discreteColumns {
 		t.Run(tc.filterKey, func(t *testing.T) {
 			preds := repo.buildFilterPredicates(map[string]interface{}{tc.filterKey: tc.rawVal})
 			require.Len(t, preds, 1)
@@ -110,12 +134,51 @@ func TestBuildFilterPredicates_ExactMatchFields(t *testing.T) {
 			assert.NotContains(t, sqlStr, "ILIKE")
 			assert.Equal(t, []interface{}{tc.trimmed}, args)
 		})
+	}
+
+	flexibleColumns := []struct {
+		filterKey string
+		sqlCol    string
+		rawVal    string
+		expected  string
+	}{
+		{"color_ilike", "color", " Черный ", "%Черный%"},
+		{"transmission_model_ilike", "transmission_model", " U660E ", "%U660E%"},
+		{"location_ilike", "location", " Полка 4 ", "%Полка 4%"},
+		{"address_ilike", "address", " Томск, Профсоюзная 2/11 ", "%Томск, Профсоюзная 2/11%"},
+		{"offset_ilike", `"offset"`, " 45 ", "%45%"},
+	}
+
+	for _, tc := range flexibleColumns {
+		t.Run(tc.filterKey, func(t *testing.T) {
+			preds := repo.buildFilterPredicates(map[string]interface{}{tc.filterKey: tc.rawVal})
+			require.Len(t, preds, 1)
+
+			sqlStr, args, err := repo.psq.Select("id").From("parts").Where(preds[0]).ToSql()
+			require.NoError(t, err)
+			assert.Contains(t, sqlStr, tc.sqlCol+" ILIKE $1")
+			assert.Equal(t, []interface{}{tc.expected}, args)
+		})
 
 		t.Run(tc.filterKey+"_whitespace_ignored", func(t *testing.T) {
 			preds := repo.buildFilterPredicates(map[string]interface{}{tc.filterKey: "  \t "})
 			assert.Empty(t, preds)
 		})
 	}
+
+	t.Run("condition_ilike expands synonyms safely", func(t *testing.T) {
+		preds := repo.buildFilterPredicates(map[string]interface{}{"condition_ilike": " Б/У "})
+		require.Len(t, preds, 1)
+
+		sqlStr, args, err := repo.psq.Select("id").From("parts").Where(preds[0]).ToSql()
+		require.NoError(t, err)
+		assert.Contains(t, sqlStr, "condition ILIKE")
+		assert.Contains(t, sqlStr, "LOWER(BTRIM(condition)) IN")
+		assert.Contains(t, args, "%Б/У%")
+		assert.Contains(t, args, "%б.у.%")
+		assert.Contains(t, args, "бу")
+		assert.NotContains(t, args, "%бу%")
+	})
 
 	positionTests := []struct {
 		filterKey string
@@ -126,10 +189,11 @@ func TestBuildFilterPredicates_ExactMatchFields(t *testing.T) {
 		{"front_rear_exact", "front_rear", " F ", "перед"},
 		{"left_right_exact", "left_right", " Левый ", "левый"},
 		{"top_bottom_exact", "top_bottom", " Верх ", "верх"},
+		{"top_bottom_exact", "top_bottom", " Середина ", "середина"},
 	}
 
 	for _, tc := range positionTests {
-		t.Run(tc.filterKey, func(t *testing.T) {
+		t.Run(tc.filterKey+"_"+tc.expected, func(t *testing.T) {
 			preds := repo.buildFilterPredicates(map[string]interface{}{tc.filterKey: tc.value})
 			require.Len(t, preds, 1)
 

@@ -53,6 +53,9 @@ func parseLegacyUpdateItem(item map[string]interface{}) *partsv1.BulkUpdatePartD
 			}
 			continue
 		}
+		if isUIOnlyPartField(k) {
+			continue
+		}
 		partData.Fields[k] = fmt.Sprintf("%v", v)
 	}
 	return partData
