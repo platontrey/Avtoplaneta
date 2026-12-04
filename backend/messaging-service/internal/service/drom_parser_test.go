@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -181,5 +184,60 @@ func TestDetectDromCaptchaPage(t *testing.T) {
 	hasCaptcha := doc.Find("input[name='g-recaptcha-response'], #send-button").Length() > 0
 	if !hasCaptcha {
 		t.Errorf("expected to detect captcha form")
+	}
+}
+
+func TestNormalizeDromLogin(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{name: "phone with dashes and spaces", input: " +7 (999) 123-45-67 ", expected: "+79991234567"},
+		{name: "phone 8 without plus", input: "8 913 800-00-00", expected: "89138000000"},
+		{name: "login with hyphen", input: " avto-planeta ", expected: "avto-planeta"},
+		{name: "email with hyphen", input: "info-sales@avtoplaneta70.ru", expected: "info-sales@avtoplaneta70.ru"},
+		{name: "short alphanumeric", input: "ab-12", expected: "ab-12"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := normalizeDromLogin(tc.input)
+			if got != tc.expected {
+				t.Errorf("normalizeDromLogin(%q) = %q, want %q", tc.input, got, tc.expected)
+			}
+		})
+	}
+}
+
+func TestInspectSessionCookies_IgnoresAnonymousRing(t *testing.T) {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatalf("cookiejar.New failed: %v", err)
+	}
+	u, _ := url.Parse("https://my.drom.ru")
+	jar.SetCookies(u, []*http.Cookie{
+		{Name: "ring", Value: "anon-ring"},
+		{Name: "ring_session", Value: "anon-session"},
+	})
+
+	cookies, hasAuth, hasRing := inspectSessionCookies(jar)
+	if !hasRing {
+		t.Errorf("expected hasRing=true")
+	}
+	if hasAuth {
+		t.Errorf("expected hasAuth=false for anonymous ring cookies")
+	}
+	if len(cookies) != 2 {
+		t.Errorf("expected 2 cookies, got %d", len(cookies))
+	}
+
+	jar.SetCookies(u, []*http.Cookie{
+		{Name: "uid", Value: "123456"},
+		{Name: "login", Value: "seller"},
+	})
+	_, hasAuthAfter, _ := inspectSessionCookies(jar)
+	if !hasAuthAfter {
+		t.Errorf("expected hasAuth=true when uid/login cookies are set")
 	}
 }

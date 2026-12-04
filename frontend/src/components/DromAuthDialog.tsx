@@ -278,7 +278,13 @@ export default function DromAuthDialog({ isOpen, onClose, onSuccess }: DromAuthD
                 <Input
                   id="drom-login"
                   value={login}
-                  onChange={(e) => setLogin(e.target.value)}
+                  onChange={(e) => {
+                    setLogin(e.target.value);
+                    if (needCode) {
+                      setNeedCode(false);
+                      setCode('');
+                    }
+                  }}
                   placeholder="+79991234567 или логин"
                   disabled={isSubmitting}
                   className="text-xs h-9"

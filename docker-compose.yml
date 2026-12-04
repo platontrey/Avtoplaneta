@@ -336,6 +336,7 @@ services:
       - avtoplaneta_network
     volumes:
       - messaging-uploads:/app/uploads
+      - messaging-data:/app/data
     expose:
       - "8084"
       - "9084"
@@ -362,6 +363,7 @@ services:
       - AUTH_GRPC_ADDR=auth-service:9083
       - DROM_API_KEY=${DROM_API_KEY}
       - DROM_PACKET_ID=${DROM_PACKET_ID}
+      - DROM_SESSION_FILE=/app/data/drom_session.json
       - MESSAGING_SERVICE_URL=https://${PUBLIC_DOMAIN:-avtoplaneta70.ru}/api/messaging
       - GOMEMLIMIT=1024MiB
       - GOGC=400
@@ -647,6 +649,7 @@ volumes:
   parts-uploads:
   auth-avatars:
   messaging-uploads:
+  messaging-data:
   export-uploads:
   prometheus-data:
   grafana-data:

@@ -96,3 +96,12 @@
   - В [`frontend/nginx.conf`](file:///run/media/platontrey/01D740DD76155AA0/Projects/Avtoplaneta/frontend/nginx.conf) для `^/(api|auth|uploads)(/|$)` настроен принудительный ответ `503` с `application/json` и `Cache-Control: no-store`.
   - В [`.github/workflows/deploy.yml`](file:///run/media/platontrey/01D740DD76155AA0/Projects/Avtoplaneta/.github/workflows/deploy.yml) после сборки всех образов прикладные сервисы (`frontend`, `auth-service`, `parts-service`, `orders-service`, `messaging-service`, `export-service`) останавливаются единым `docker compose stop` и поднимаются заново через `docker compose up -d --remove-orphans` (не затрагивая БД и Traefik).
 - **Контракты:** Nginx фронтенда никогда не должен возвращать `index.html` на путях `/api/*`, `/auth/*`, `/uploads/*`.
+
+## ADR-012 — Верификация авторизации Drom, 2FA-состояние и изоляция `drom_session.json`
+- **Статус:** Принят
+- **Контекст:** Анонимная cookie `ring` выдаётся Drom уже при первом `GET /sign`, из-за чего проверка `hasAuthCookie || hasRing` ложно считала редирект на капчу/подтверждение успешным входом и перезаписывала живую сессию. Кроме того, 2FA-шаг терял промежуточные cookie и форму подтверждения, а файл `drom_session.json` хранился в эфемерном слое контейнера.
+- **Решение:**
+  - В [`drom_service.go`](file:///run/media/platontrey/01D740DD76155AA0/Projects/Avtoplaneta/backend/messaging-service/internal/service/drom_service.go) и [`drom_parser.go`](file:///run/media/platontrey/01D740DD76155AA0/Projects/Avtoplaneta/backend/messaging-service/internal/service/drom_parser.go) успех входа определяется только по реальным авторизационным cookie (`uid`, `login`, `boobs`) с обязательной предварительной проверкой `inbox-list` (`verifyDromCookies`) до записи `drom_session.json`.
+  - Промежуточная 2FA-сессия (cookie, `action`, скрытые поля и имя поля кода) сохраняется в Redis по ключу `drom:login:pending:<sha256(login)>` с TTL `5m` (с in-memory fallback).
+  - В [`docker-compose.yml`](file:///run/media/platontrey/01D740DD76155AA0/Projects/Avtoplaneta/docker-compose.yml) для `messaging-service` выделен постоянный volume `messaging-data:/app/data` (`chmod 700`) и задан `DROM_SESSION_FILE=/app/data/drom_session.json`.
+- **Контракты:** Сессионные cookie Drom никогда не размещаются в `/app/uploads` (статическая раздача); невалидные или непроверенные cookie не перезаписывают существующий `drom_session.json`.

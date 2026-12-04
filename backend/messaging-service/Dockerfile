@@ -29,7 +29,7 @@ COPY --from=builder /messaging-service .
 COPY messaging-service/entrypoint.sh ./entrypoint.sh
 RUN chmod +x ./entrypoint.sh
 
-RUN adduser -D -g '' appuser && mkdir -p /app/uploads && chown -R appuser:appuser /app
+RUN adduser -D -g '' appuser && mkdir -p /app/uploads /app/data && chown -R appuser:appuser /app
 
 EXPOSE 8084
 

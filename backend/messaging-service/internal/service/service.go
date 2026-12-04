@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -57,10 +58,14 @@ type MessagingService interface {
 }
 
 type messagingService struct {
-	repo        repository.MessagingRepository
-	redis       *redis.Client
-	sessionFile string
-	dromMu      sync.RWMutex
+	repo          repository.MessagingRepository
+	redis         *redis.Client
+	sessionFile   string
+	dromMu        sync.RWMutex
+	dromBaseURL   string
+	dromTransport http.RoundTripper
+	dromPendingMu sync.Mutex
+	dromPending   map[string]dromPendingLogin
 }
 
 // NewMessagingService создает экземпляр MessagingService с явными зависимостями
@@ -72,6 +77,8 @@ func NewMessagingService(repo repository.MessagingRepository, redisClient *redis
 		repo:        repo,
 		redis:       redisClient,
 		sessionFile: sessionFile,
+		dromBaseURL: "https://my.drom.ru",
+		dromPending: make(map[string]dromPendingLogin),
 	}
 }
 

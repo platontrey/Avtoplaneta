@@ -3,9 +3,11 @@ package service
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -191,4 +193,211 @@ func TestWriteSessionAtomic(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, session.Cookies, 1)
 	require.Equal(t, "ring", session.Cookies[0].Name)
+}
+
+func newTestDromService(t *testing.T, baseURL string, existingSession string) (*messagingService, string) {
+	t.Helper()
+	target := filepath.Join(t.TempDir(), "drom_session.json")
+	if existingSession != "" {
+		require.NoError(t, os.WriteFile(target, []byte(existingSession), 0600))
+	}
+	svc := NewMessagingService(new(mockMessagingRepo), nil, target).(*messagingService)
+	svc.dromBaseURL = baseURL
+	return svc, target
+}
+
+func TestLoginDrom_PostRedirectToVerify_ReturnsCaptchaWithoutOverwritingSession(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/sign":
+			http.SetCookie(w, &http.Cookie{Name: "ring", Value: "anon-ring", Path: "/"})
+			http.SetCookie(w, &http.Cookie{Name: "ring_session", Value: "anon-sess", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/sign"><input type="hidden" name="csrfToken" value="tok123"/></form>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign":
+			http.Redirect(w, r, "/verify", http.StatusFound)
+		case r.Method == http.MethodGet && r.URL.Path == "/verify":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/verify"><input type="hidden" name="g-recaptcha-response" value=""/><button id="send-button">OK</button></form>`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	initial := `{"cookies":[{"name":"uid","value":"existing-valid"}]}`
+	svc, sessionPath := newTestDromService(t, srv.URL, initial)
+
+	res, err := svc.LoginDrom(context.Background(), "avto-planeta", "secret", "")
+	require.NoError(t, err)
+	require.Equal(t, false, res["success"])
+	require.Equal(t, true, res["captcha_required"])
+
+	after, readErr := os.ReadFile(sessionPath)
+	require.NoError(t, readErr)
+	require.Equal(t, initial, string(after))
+}
+
+func TestLoginDrom_SuccessAndVerified(t *testing.T) {
+	var receivedLogin string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/sign":
+			http.SetCookie(w, &http.Cookie{Name: "ring", Value: "anon-ring", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/sign"><input type="hidden" name="csrfToken" value="tok123"/></form>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign":
+			require.NoError(t, r.ParseForm())
+			receivedLogin = r.FormValue("sign")
+			require.Equal(t, "tok123", r.FormValue("csrfToken"))
+			require.Equal(t, "secret", r.FormValue("password"))
+			http.SetCookie(w, &http.Cookie{Name: "uid", Value: "998877", Path: "/"})
+			http.SetCookie(w, &http.Cookie{Name: "login", Value: "avto-planeta", Path: "/"})
+			http.Redirect(w, r, "/personal/", http.StatusFound)
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<html><body>Личный кабинет</body></html>`))
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/messaging/inbox-list":
+			c, err := r.Cookie("uid")
+			require.NoError(t, err)
+			require.Equal(t, "998877", c.Value)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"briefs":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	svc, _ := newTestDromService(t, srv.URL, "")
+	res, err := svc.LoginDrom(context.Background(), "avto-planeta", "secret", "")
+	require.NoError(t, err)
+	require.Equal(t, true, res["success"])
+	require.Equal(t, "avto-planeta", receivedLogin)
+
+	saved, err := svc.readSessionFile()
+	require.NoError(t, err)
+	var names []string
+	for _, c := range saved.Cookies {
+		names = append(names, c.Name)
+	}
+	require.Contains(t, names, "uid")
+	require.Contains(t, names, "login")
+}
+
+func TestLoginDrom_AuthCookieButVerificationFails_DoesNotOverwriteSession(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/sign":
+			http.SetCookie(w, &http.Cookie{Name: "ring", Value: "anon-ring", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/sign"><input type="hidden" name="csrfToken" value="tok123"/></form>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign":
+			http.SetCookie(w, &http.Cookie{Name: "uid", Value: "stale-uid", Path: "/"})
+			http.Redirect(w, r, "/personal/", http.StatusFound)
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/":
+			_, _ = w.Write([]byte(`<html><body>OK</body></html>`))
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/messaging/inbox-list":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!DOCTYPE html><html><body>Please login</body></html>`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	initial := `{"cookies":[{"name":"uid","value":"existing-valid"}]}`
+	svc, sessionPath := newTestDromService(t, srv.URL, initial)
+
+	res, err := svc.LoginDrom(context.Background(), "avto-planeta", "secret", "")
+	require.NoError(t, err)
+	require.Equal(t, false, res["success"])
+
+	after, readErr := os.ReadFile(sessionPath)
+	require.NoError(t, readErr)
+	require.Equal(t, initial, string(after))
+}
+
+func TestLoginDrom_TwoFactorFlow(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/sign":
+			http.SetCookie(w, &http.Cookie{Name: "ring", Value: "anon-ring", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/sign"><input type="hidden" name="csrfToken" value="csrf1"/></form>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign":
+			http.SetCookie(w, &http.Cookie{Name: "twofa_cookie", Value: "pending-999", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/sign/confirm">
+				<input type="hidden" name="csrfToken" value="csrf2"/>
+				<input type="hidden" name="stepToken" value="step-xyz"/>
+				<input type="text" name="code"/>
+			</form>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign/confirm":
+			c, err := r.Cookie("twofa_cookie")
+			require.NoError(t, err)
+			require.Equal(t, "pending-999", c.Value)
+			require.NoError(t, r.ParseForm())
+			require.Equal(t, "csrf2", r.FormValue("csrfToken"))
+			require.Equal(t, "step-xyz", r.FormValue("stepToken"))
+			require.Equal(t, "123456", r.FormValue("code"))
+
+			http.SetCookie(w, &http.Cookie{Name: "uid", Value: "777", Path: "/"})
+			http.Redirect(w, r, "/personal/", http.StatusFound)
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/":
+			_, _ = w.Write([]byte(`<html><body>OK</body></html>`))
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/messaging/inbox-list":
+			c, err := r.Cookie("uid")
+			require.NoError(t, err)
+			require.Equal(t, "777", c.Value)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"briefs":[{"dialogId":1,"interlocutor":"Ivan"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	svc, _ := newTestDromService(t, srv.URL, "")
+
+	res1, err := svc.LoginDrom(context.Background(), "+7 (999) 111-22-33", "secret", "")
+	require.NoError(t, err)
+	require.Equal(t, false, res1["success"])
+	require.Equal(t, true, res1["need_code"])
+
+	res2, err := svc.LoginDrom(context.Background(), "+7 (999) 111-22-33", "secret", "123456")
+	require.NoError(t, err)
+	require.Equal(t, true, res2["success"])
+
+	saved, err := svc.readSessionFile()
+	require.NoError(t, err)
+	require.NotEmpty(t, saved.Cookies)
+}
+
+func TestLoginDrom_ExpiredTwoFactorSession(t *testing.T) {
+	svc, _ := newTestDromService(t, "http://127.0.0.1:1", "")
+	res, err := svc.LoginDrom(context.Background(), "+79991112233", "secret", "123456")
+	require.NoError(t, err)
+	require.Equal(t, false, res["success"])
+	msg, ok := res["error"].(string)
+	require.True(t, ok)
+	require.True(t, strings.Contains(msg, "истекла"))
+}
+
+func TestSaveDromSession_DoesNotOverwriteOnInvalidCookies(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!DOCTYPE html><html><body>Login required</body></html>`))
+	}))
+	defer srv.Close()
+
+	initial := `{"cookies":[{"name":"uid","value":"existing-valid"}]}`
+	svc, sessionPath := newTestDromService(t, srv.URL, initial)
+
+	err := svc.SaveDromSession(context.Background(), []byte("ring=bad-token; ring_session=bad"))
+	require.Error(t, err)
+
+	after, readErr := os.ReadFile(sessionPath)
+	require.NoError(t, readErr)
+	require.Equal(t, initial, string(after))
 }

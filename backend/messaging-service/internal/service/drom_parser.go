@@ -1,16 +1,20 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/PuerkitoBio/goquery"
+	"golang.org/x/net/html/charset"
 
 	"avtoplaneta/pkg/logger"
 	"messaging-service/internal/domain"
@@ -246,15 +250,100 @@ func extractCSRFTokenFromBody(body []byte, doc *goquery.Document) string {
 	return ""
 }
 
+type dromChallengeForm struct {
+	ActionURL    string
+	CodeField    string
+	HiddenFields map[string]string
+}
+
+func normalizeDromLogin(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+
+	digits := 0
+	for _, r := range trimmed {
+		switch {
+		case unicode.IsDigit(r):
+			digits++
+		case r == '+' || r == ' ' || r == '-' || r == '(' || r == ')':
+		default:
+			return trimmed
+		}
+	}
+
+	if digits < 7 {
+		return trimmed
+	}
+
+	var b strings.Builder
+	b.Grow(len(trimmed))
+	for _, r := range trimmed {
+		if r == ' ' || r == '-' || r == '(' || r == ')' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func decodeDromBody(body []byte, contentType string) string {
+	reader, err := charset.NewReader(bytes.NewReader(body), contentType)
+	if err != nil {
+		return string(body)
+	}
+	decoded, readErr := io.ReadAll(reader)
+	if readErr != nil || len(decoded) == 0 {
+		return string(body)
+	}
+	return string(decoded)
+}
+
+func isDromCaptchaChallenge(resp *http.Response, bodyStr string, doc *goquery.Document) bool {
+	if resp != nil {
+		if resp.Request != nil && resp.Request.URL != nil {
+			if strings.Contains(strings.ToLower(resp.Request.URL.Path), "/verify") {
+				return true
+			}
+		}
+		if resp.Header.Get("X-Bottopotamus-Verify") != "" {
+			return true
+		}
+	}
+
+	if doc != nil && doc.Find("input[name='g-recaptcha-response'], form[action*='/verify'], #send-button, .captcha, .g-recaptcha, .smart-captcha").Length() > 0 {
+		return true
+	}
+
+	lower := strings.ToLower(bodyStr)
+	return strings.Contains(lower, "g-recaptcha-response") || strings.Contains(lower, `action="/verify"`)
+}
+
 func inspectSessionCookies(jar http.CookieJar) ([]SessionCookie, bool, bool) {
+	return inspectSessionCookiesForURL(jar)
+}
+
+func inspectSessionCookiesForURL(jar http.CookieJar, extraURLs ...string) ([]SessionCookie, bool, bool) {
 	seenCookies := make(map[string]bool)
 	var sessionCookies []SessionCookie
 	hasRing := false
 	hasAuthCookie := false
 
-	for _, hostURL := range []string{"https://my.drom.ru", "https://baza.drom.ru", "https://drom.ru"} {
-		u, _ := url.Parse(hostURL)
+	targetURLs := make([]string, 0, len(extraURLs)+3)
+	targetURLs = append(targetURLs, extraURLs...)
+	targetURLs = append(targetURLs, "https://my.drom.ru", "https://baza.drom.ru", "https://drom.ru")
+
+	for _, hostURL := range targetURLs {
+		if strings.TrimSpace(hostURL) == "" {
+			continue
+		}
+		u, err := url.Parse(hostURL)
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			continue
+		}
 		for _, c := range jar.Cookies(u) {
+			val := strings.TrimSpace(c.Value)
 			if !seenCookies[c.Name] {
 				seenCookies[c.Name] = true
 				sessionCookies = append(sessionCookies, SessionCookie{
@@ -262,15 +351,93 @@ func inspectSessionCookies(jar http.CookieJar) ([]SessionCookie, bool, bool) {
 					Value: c.Value,
 				})
 			}
-			if c.Name == "ring" || c.Name == "ring_session" {
+			if (c.Name == "ring" || c.Name == "ring_session") && val != "" {
 				hasRing = true
 			}
-			if c.Name == "uid" || c.Name == "login" || c.Name == "boobs" {
+			if (c.Name == "uid" || c.Name == "login" || c.Name == "boobs") && val != "" {
 				hasAuthCookie = true
 			}
 		}
 	}
 	return sessionCookies, hasAuthCookie, hasRing
+}
+
+func extractDromCodeForm(baseURL *url.URL, doc *goquery.Document, bodyStr string) (*dromChallengeForm, bool) {
+	if doc == nil {
+		return nil, false
+	}
+
+	codeInput := doc.Find("input[name='code'], input[name='smsCode'], input[name='confirmCode'], input[name='verification_code'], #code, .code-input").First()
+	if codeInput.Length() == 0 {
+		lower := strings.ToLower(bodyStr)
+		hasConfirmPhrase := strings.Contains(lower, "код подтверждения") ||
+			strings.Contains(lower, "код из sms") ||
+			strings.Contains(lower, "код из смс") ||
+			strings.Contains(lower, "подтверждение входа") ||
+			strings.Contains(lower, "код в telegram")
+		if !hasConfirmPhrase {
+			return nil, false
+		}
+		doc.Find("form input").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
+			inputType := strings.ToLower(strings.TrimSpace(sel.AttrOr("type", "text")))
+			name := strings.TrimSpace(sel.AttrOr("name", ""))
+			if name == "" || name == "sign" || name == "password" {
+				return true
+			}
+			if inputType == "text" || inputType == "tel" || inputType == "number" || inputType == "" {
+				codeInput = sel
+				return false
+			}
+			return true
+		})
+		if codeInput.Length() == 0 {
+			return nil, false
+		}
+	}
+
+	form := codeInput.Closest("form")
+	if form.Length() == 0 {
+		form = doc.Find("form").First()
+	}
+
+	actionURL := ""
+	if baseURL != nil {
+		actionURL = baseURL.String()
+	}
+	if form.Length() > 0 {
+		if rawAction, exists := form.Attr("action"); exists && strings.TrimSpace(rawAction) != "" {
+			if baseURL != nil {
+				if parsedAction, err := url.Parse(strings.TrimSpace(rawAction)); err == nil {
+					actionURL = baseURL.ResolveReference(parsedAction).String()
+				}
+			} else {
+				actionURL = strings.TrimSpace(rawAction)
+			}
+		}
+	}
+
+	hiddenFields := make(map[string]string)
+	scope := form
+	if scope.Length() == 0 {
+		scope = doc.Selection
+	}
+	scope.Find("input[type='hidden']").Each(func(_ int, sel *goquery.Selection) {
+		name := strings.TrimSpace(sel.AttrOr("name", ""))
+		if name != "" {
+			hiddenFields[name] = sel.AttrOr("value", "")
+		}
+	})
+
+	codeField := strings.TrimSpace(codeInput.AttrOr("name", ""))
+	if codeField == "" {
+		codeField = "code"
+	}
+
+	return &dromChallengeForm{
+		ActionURL:    actionURL,
+		CodeField:    codeField,
+		HiddenFields: hiddenFields,
+	}, true
 }
 
 func parseDromCookies(raw []byte) []SessionCookie {
