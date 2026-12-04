@@ -71,7 +71,7 @@ class _DromAuthDialogState extends State<DromAuthDialog> with SingleTickerProvid
 
   Future<void> _submitLogin() async {
     final login = _loginController.text.trim();
-    final password = _passwordController.text.trim();
+    final password = _passwordController.text;
     final code = _codeController.text.trim();
 
     if (login.isEmpty || password.isEmpty) {

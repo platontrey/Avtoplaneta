@@ -95,7 +95,7 @@ func (h *Handler) loginDrom(c *gin.Context) {
 		return
 	}
 
-	if strings.TrimSpace(req.Login) == "" || strings.TrimSpace(req.Password) == "" {
+	if strings.TrimSpace(req.Login) == "" || req.Password == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Логин и пароль обязательны"})
 		return
 	}

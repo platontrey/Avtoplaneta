@@ -6,15 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
 	"avtoplaneta/pkg/logger"
 	"messaging-service/internal/domain"
+	"messaging-service/internal/drom"
 	"messaging-service/internal/repository"
 )
 
@@ -58,27 +57,20 @@ type MessagingService interface {
 }
 
 type messagingService struct {
-	repo          repository.MessagingRepository
-	redis         *redis.Client
-	sessionFile   string
-	dromMu        sync.RWMutex
-	dromBaseURL   string
-	dromTransport http.RoundTripper
-	dromPendingMu sync.Mutex
-	dromPending   map[string]dromPendingLogin
+	repo       repository.MessagingRepository
+	redis      *redis.Client
+	dromClient drom.Client
 }
 
-// NewMessagingService создает экземпляр MessagingService с явными зависимостями
-func NewMessagingService(repo repository.MessagingRepository, redisClient *redis.Client, sessionFile string) MessagingService {
-	if sessionFile == "" {
-		sessionFile = DromSessionFile
+// NewMessagingService создает экземпляр MessagingService с явными зависимостями.
+func NewMessagingService(repo repository.MessagingRepository, redisClient *redis.Client, dromClient drom.Client) MessagingService {
+	if dromClient == nil {
+		dromClient = drom.NewClient(redisClient, drom.DefaultSessionFile)
 	}
 	return &messagingService{
-		repo:        repo,
-		redis:       redisClient,
-		sessionFile: sessionFile,
-		dromBaseURL: "https://my.drom.ru",
-		dromPending: make(map[string]dromPendingLogin),
+		repo:       repo,
+		redis:      redisClient,
+		dromClient: dromClient,
 	}
 }
 
@@ -473,4 +465,28 @@ func (s *messagingService) SearchMessages(ctx context.Context, userID int64, que
 		return nil, domain.ErrAccessDenied
 	}
 	return s.repo.SearchMessages(ctx, userID, query, limit, offset)
+}
+
+func (s *messagingService) GetDromBriefs(ctx context.Context) ([]domain.DromDialog, error) {
+	return s.dromClient.GetBriefs(ctx)
+}
+
+func (s *messagingService) GetDromMessages(ctx context.Context, dialogID string) ([]domain.DromMessage, *domain.DromDialog, error) {
+	return s.dromClient.GetMessages(ctx, dialogID)
+}
+
+func (s *messagingService) SendDromMessage(ctx context.Context, dialogID string, content string) (*domain.DromMessage, error) {
+	return s.dromClient.SendMessage(ctx, dialogID, content)
+}
+
+func (s *messagingService) GetDromAuthStatus(ctx context.Context) (map[string]interface{}, error) {
+	return s.dromClient.GetAuthStatus(ctx)
+}
+
+func (s *messagingService) LoginDrom(ctx context.Context, login, password, code string) (map[string]interface{}, error) {
+	return s.dromClient.Login(ctx, login, password, code)
+}
+
+func (s *messagingService) SaveDromSession(ctx context.Context, rawSession []byte) error {
+	return s.dromClient.SaveSession(ctx, rawSession)
 }

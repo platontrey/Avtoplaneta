@@ -119,7 +119,7 @@ export default function DromAuthDialog({ isOpen, onClose, onSuccess }: DromAuthD
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!login.trim() || !password.trim()) {
+    if (!login.trim() || !password) {
       setErrorMessage('Заполните логин и пароль');
       return;
     }
@@ -129,7 +129,7 @@ export default function DromAuthDialog({ isOpen, onClose, onSuccess }: DromAuthD
     setSuccessMessage(null);
 
     try {
-      const res = await messagingApi.loginDrom(login.trim(), password.trim(), needCode ? code.trim() : undefined);
+      const res = await messagingApi.loginDrom(login.trim(), password, needCode ? code.trim() : undefined);
       if (res.success) {
         setSuccessMessage('Успешная авторизация! Сессия Drom сохранена.');
         setNeedCode(false);
@@ -420,7 +420,7 @@ export default function DromAuthDialog({ isOpen, onClose, onSuccess }: DromAuthD
 
               <Button
                 type="submit"
-                disabled={isSubmitting || !login.trim() || !password.trim()}
+                disabled={isSubmitting || !login.trim() || !password}
                 className="w-full text-xs h-9"
               >
                 {isSubmitting ? (

@@ -1,4 +1,4 @@
-package service
+package drom
 
 import (
 	"context"
@@ -71,7 +71,7 @@ func TestParseDromHeaderHTML(t *testing.T) {
 </div>`
 
 	var dialog domain.DromDialog
-	parseDromHeaderHTML(headerHTML, &dialog)
+	parseHeaderHTML(headerHTML, &dialog)
 
 	if dialog.Interlocutor != "AVKMotors777" {
 		t.Errorf("expected interlocutor AVKMotors777, got %q", dialog.Interlocutor)
@@ -122,7 +122,7 @@ func TestExtractDromMessagesFromHTML(t *testing.T) {
 	</div>
 </div>`
 
-	messages := extractDromMessagesFromHTML(context.Background(), dialogHTML, "Продавец")
+	messages := extractMessagesFromHTML(context.Background(), dialogHTML, "Продавец")
 	if len(messages) != 2 {
 		t.Fatalf("expected 2 messages, got %d", len(messages))
 	}
@@ -141,8 +141,8 @@ func TestExtractCSRFToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to parse html: %v", err)
 	}
-	val, exists := doc.Find("input[name='csrfToken']").Attr("value")
-	if !exists || val != "6b15974b5f08024685c798784a70e4a6" {
+	val := extractCSRFTokenFromBody([]byte(htmlSample), doc)
+	if val != "6b15974b5f08024685c798784a70e4a6" {
 		t.Errorf("expected csrf token 6b15974b5f08024685c798784a70e4a6, got %q", val)
 	}
 }
@@ -181,13 +181,12 @@ func TestDetectDromCaptchaPage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to parse html: %v", err)
 	}
-	hasCaptcha := doc.Find("input[name='g-recaptcha-response'], #send-button").Length() > 0
-	if !hasCaptcha {
+	if !isCaptchaChallenge(nil, captchaHTML, doc) {
 		t.Errorf("expected to detect captcha form")
 	}
 }
 
-func TestNormalizeDromLogin(t *testing.T) {
+func TestNormalizeLogin(t *testing.T) {
 	cases := []struct {
 		name     string
 		input    string
@@ -202,11 +201,26 @@ func TestNormalizeDromLogin(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := normalizeDromLogin(tc.input)
+			got := normalizeLogin(tc.input)
 			if got != tc.expected {
-				t.Errorf("normalizeDromLogin(%q) = %q, want %q", tc.input, got, tc.expected)
+				t.Errorf("normalizeLogin(%q) = %q, want %q", tc.input, got, tc.expected)
 			}
 		})
+	}
+}
+
+func TestEncodeFormValuesCP1251(t *testing.T) {
+	vals := url.Values{}
+	vals.Set("sign", "Автопланета")
+	vals.Set("password", " Пароль 123 ")
+	vals.Set("radio", "sign")
+
+	encoded := encodeFormValuesCP1251(vals)
+	if !strings.Contains(encoded, "sign=%C0%E2%F2%EE%EF%EB%E0%ED%E5%F2%E0") {
+		t.Errorf("expected CP1251 encoded Cyrillic login, got %q", encoded)
+	}
+	if !strings.Contains(encoded, "password=+%CF%E0%F0%EE%EB%FC+123+") {
+		t.Errorf("expected CP1251 encoded password preserving spaces, got %q", encoded)
 	}
 }
 
@@ -242,13 +256,13 @@ func TestInspectSessionCookies_IgnoresAnonymousRing(t *testing.T) {
 	}
 }
 
-func TestParseDromCookies_CopyAsCurlBash(t *testing.T) {
+func TestParseCookies_CopyAsCurlBash(t *testing.T) {
 	curlCmd := `curl 'https://my.drom.ru/personal/messaging/inbox-list?ajax=1' \
   -H 'accept: application/json' \
   -H 'cookie: ring=abc123; uid=987654; login=avto-planeta; ring_session=1.2.3' \
   -H 'user-agent: Mozilla/5.0'`
 
-	cookies := parseDromCookies([]byte(curlCmd))
+	cookies := parseCookies([]byte(curlCmd))
 	if len(cookies) != 4 {
 		t.Fatalf("expected 4 cookies, got %d: %+v", len(cookies), cookies)
 	}
@@ -265,9 +279,9 @@ func TestParseDromCookies_CopyAsCurlBash(t *testing.T) {
 	}
 }
 
-func TestParseDromCookies_CopyAsCurlShortFlag(t *testing.T) {
+func TestParseCookies_CopyAsCurlShortFlag(t *testing.T) {
 	curlCmd := `curl 'https://my.drom.ru/' -b 'ring=abc; uid=123'`
-	cookies := parseDromCookies([]byte(curlCmd))
+	cookies := parseCookies([]byte(curlCmd))
 	if len(cookies) != 2 {
 		t.Fatalf("expected 2 cookies, got %d: %+v", len(cookies), cookies)
 	}
@@ -276,9 +290,9 @@ func TestParseDromCookies_CopyAsCurlShortFlag(t *testing.T) {
 	}
 }
 
-func TestParseDromCookies_CopyAsCurlCmd(t *testing.T) {
+func TestParseCookies_CopyAsCurlCmd(t *testing.T) {
 	curlCmd := "curl ^\"https://my.drom.ru/personal^\" ^\r\n  -H ^\"cookie: ring=cmdring; uid=555; boobs=secret^\" ^\r\n  -H ^\"user-agent: Chrome^\""
-	cookies := parseDromCookies([]byte(curlCmd))
+	cookies := parseCookies([]byte(curlCmd))
 	if len(cookies) != 3 {
 		t.Fatalf("expected 3 cookies, got %d: %+v", len(cookies), cookies)
 	}
@@ -287,9 +301,9 @@ func TestParseDromCookies_CopyAsCurlCmd(t *testing.T) {
 	}
 }
 
-func TestParseDromCookies_CookieEditorJSONArray(t *testing.T) {
+func TestParseCookies_CookieEditorJSONArray(t *testing.T) {
 	raw := `[{"name":"ring","value":"a","domain":".drom.ru"},{"name":"uid","value":"99","httpOnly":true}]`
-	cookies := parseDromCookies([]byte(raw))
+	cookies := parseCookies([]byte(raw))
 	if len(cookies) != 2 {
 		t.Fatalf("expected 2 cookies, got %d: %+v", len(cookies), cookies)
 	}
@@ -298,14 +312,14 @@ func TestParseDromCookies_CookieEditorJSONArray(t *testing.T) {
 	}
 }
 
-func TestParseDromCookies_NetscapeCookiesTxt(t *testing.T) {
+func TestParseCookies_NetscapeCookiesTxt(t *testing.T) {
 	raw := strings.Join([]string{
 		"# Netscape HTTP Cookie File",
 		".drom.ru\tTRUE\t/\tTRUE\t1800000000\tring\tring-val",
 		"#HttpOnly_.drom.ru\tTRUE\t/\tTRUE\t0\tboobs\txyz",
 		".example.com\tTRUE\t/\tFALSE\t0\tother\tignored",
 	}, "\n")
-	cookies := parseDromCookies([]byte(raw))
+	cookies := parseCookies([]byte(raw))
 	if len(cookies) != 2 {
 		t.Fatalf("expected 2 drom cookies, got %d: %+v", len(cookies), cookies)
 	}
@@ -314,9 +328,9 @@ func TestParseDromCookies_NetscapeCookiesTxt(t *testing.T) {
 	}
 }
 
-func TestParseDromCookies_DeduplicatesAndSkipsAttributes(t *testing.T) {
+func TestParseCookies_DeduplicatesAndSkipsAttributes(t *testing.T) {
 	raw := "Cookie: ring=old; Path=/; Domain=.drom.ru; SameSite=None; uid=42; ring=new"
-	cookies := parseDromCookies([]byte(raw))
+	cookies := parseCookies([]byte(raw))
 	if len(cookies) != 2 {
 		t.Fatalf("expected 2 deduplicated cookies, got %d: %+v", len(cookies), cookies)
 	}

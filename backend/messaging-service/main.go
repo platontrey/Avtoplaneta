@@ -22,6 +22,7 @@ import (
 	"avtoplaneta/pkg/redisclient"
 	"avtoplaneta/pkg/tracing"
 	"messaging-service/internal/config"
+	"messaging-service/internal/drom"
 	messaginggrpc "messaging-service/internal/grpc"
 	"messaging-service/internal/handler"
 	"messaging-service/internal/repository"
@@ -87,7 +88,8 @@ func main() {
 
 	// Сборка зависимостей (Dependency Injection)
 	repo := repository.NewMessagingRepository(dbPool)
-	svc := service.NewMessagingService(repo, redisClient, cfg.DromSessionFile)
+	dromClient := drom.NewClient(redisClient, cfg.DromSessionFile)
+	svc := service.NewMessagingService(repo, redisClient, dromClient)
 	hub := handler.NewHub()
 	h := handler.NewHandler(svc, hub, authClient, cfg)
 
