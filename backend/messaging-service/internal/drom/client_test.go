@@ -540,3 +540,55 @@ func TestLogin_TwoFactorPhoneStep_AutoSubmitsWhenLoginIsPhone(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, true, res2["success"])
 }
+
+func TestLogin_SMSFallbackLinkAndApproveCodeWithBanner(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/sign":
+			http.SetCookie(w, &http.Cookie{Name: "ring", Value: "anon-ring", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/sign"><input type="hidden" name="csrfToken" value="tok1"/></form>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<div class="sign-form__title">Подтвердите вход</div>
+				<div class="sign-sms-fallback"><a href="/sign/sms-fallback?t=1">Получить код по СМС</a></div>`))
+		case r.Method == http.MethodGet && r.URL.Path == "/sign/sms-fallback":
+			require.Equal(t, "1", r.URL.Query().Get("t"))
+			http.SetCookie(w, &http.Cookie{Name: "sms_tok", Value: "sms-1", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<div class="sign-form-banner">Мы отправили СМС с кодом</div>
+				<form method="POST" action="/sign/approve">
+					<input type="hidden" name="csrfToken" value="tok2"/>
+					<input type="text" name="approveCode" inputmode="numeric"/>
+				</form>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign/approve":
+			c, err := r.Cookie("sms_tok")
+			require.NoError(t, err)
+			require.Equal(t, "sms-1", c.Value)
+			require.NoError(t, r.ParseForm())
+			require.Equal(t, "7788", r.FormValue("approveCode"))
+			http.SetCookie(w, &http.Cookie{Name: "uid", Value: "999", Path: "/"})
+			http.Redirect(w, r, "/personal/", http.StatusFound)
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/":
+			_, _ = w.Write([]byte(`<html><body>OK</body></html>`))
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/messaging/inbox-list":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"briefs":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client, _ := newTestClient(t, srv.URL, "")
+
+	res1, err := client.Login(context.Background(), LoginRequest{Login: "avto-planeta", Password: "secret"})
+	require.NoError(t, err)
+	require.Equal(t, false, res1["success"])
+	require.Equal(t, true, res1["need_code"])
+	require.Equal(t, "Мы отправили СМС с кодом", res1["message"])
+
+	res2, err := client.Login(context.Background(), LoginRequest{Login: "avto-planeta", Code: "7788"})
+	require.NoError(t, err)
+	require.Equal(t, true, res2["success"])
+}

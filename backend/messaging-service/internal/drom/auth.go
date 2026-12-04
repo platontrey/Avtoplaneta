@@ -560,20 +560,10 @@ func (c *HTTPClient) finalizeLoginResponse(ctx context.Context, client tls_clien
 	}
 
 	if doc != nil {
-		if errMsg := strings.TrimSpace(doc.Find("#sign_errors, #password_errors, #code_errors, .formError.controlErrors").First().Text()); errMsg != "" {
+		if errMsg := strings.TrimSpace(doc.Find("#sign_errors, #password_errors, #code_errors, .formError.controlErrors, .errorsContainer").First().Text()); errMsg != "" {
 			return map[string]interface{}{
 				"success": false,
 				"error":   errMsg,
-			}, nil
-		}
-		if banner := strings.TrimSpace(doc.Find(".notification-banner__title-l, .notification-banner_alert, .sign-form-banner").First().Text()); banner != "" {
-			desc := strings.TrimSpace(doc.Find(".notification-banner__content").First().Text())
-			if desc != "" && desc != banner {
-				banner = banner + ". " + desc
-			}
-			return map[string]interface{}{
-				"success": false,
-				"error":   banner,
 			}, nil
 		}
 	}
@@ -592,10 +582,16 @@ func (c *HTTPClient) finalizeLoginResponse(ctx context.Context, client tls_clien
 			Referer:      finalURL,
 			ExpiresAt:    time.Now().Add(pendingLoginTTL),
 		})
+		msg := "Требуется подтверждение входа (введите код из SMS, звонка или приложения Drom)"
+		if doc != nil {
+			if title := strings.TrimSpace(doc.Find(".sign-form__title, .sign-form-banner").First().Text()); title != "" {
+				msg = title
+			}
+		}
 		return map[string]interface{}{
 			"success":   false,
 			"need_code": true,
-			"message":   "Требуется подтверждение входа (введите код из SMS, звонка или приложения Drom)",
+			"message":   msg,
 		}, nil
 	}
 
@@ -648,6 +644,47 @@ func (c *HTTPClient) finalizeLoginResponse(ctx context.Context, client tls_clien
 			"message":    "Требуется указать номер телефона для прохождения 2FA на Drom",
 		}, nil
 	}
+
+	if fallbackURL, ok := extractSMSFallbackLink(reqURL, doc); ok && depth < maxAuto2FASteps {
+		nextReq, reqErr := fhttp.NewRequestWithContext(ctx, fhttp.MethodGet, fallbackURL, nil)
+		if reqErr == nil {
+			setBrowserNavigationHeaders(nextReq)
+			if finalURL != "" {
+				nextReq.Header.Set("referer", finalURL)
+				nextReq.Header.Set("sec-fetch-site", "same-origin")
+			}
+			nextResp, doErr := client.Do(nextReq)
+			if doErr == nil {
+				nextBody, readErr := readResponseBody(nextResp, maxBodyBytes)
+				if readErr == nil {
+					return c.finalizeLoginResponse(ctx, client, cleanLogin, jar, nextResp, nextBody, knownPhone, depth+1)
+				}
+			}
+		}
+	}
+
+	if doc != nil {
+		if banner := strings.TrimSpace(doc.Find(".notification-banner__title-l, .notification-banner_alert, .sign-form-banner").First().Text()); banner != "" {
+			desc := strings.TrimSpace(doc.Find(".notification-banner__content").First().Text())
+			if desc != "" && desc != banner {
+				banner = banner + ". " + desc
+			}
+			return map[string]interface{}{
+				"success": false,
+				"error":   banner,
+			}, nil
+		}
+	}
+
+	title, actions, inputs, buttons := describeAuthHTML(doc)
+	slog.WarnContext(ctx, "Drom login response did not match auth/2FA/error patterns",
+		slog.Int("status", resp.StatusCode),
+		slog.String("final_url", finalURL),
+		slog.String("title", title),
+		slog.Any("form_actions", actions),
+		slog.Any("form_inputs", inputs),
+		slog.Any("form_buttons", buttons),
+	)
 
 	return map[string]interface{}{
 		"success": false,
