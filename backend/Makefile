@@ -4,7 +4,7 @@ export PATH := $(PATH):$(HOME)/go/bin:$(shell go env GOPATH 2>/dev/null)/bin
 .PHONY: help proto proto-lint proto-format proto-breaking proto-clean proto-deps proto-rebuild \
         build-all build-services build-binaries deps start-dev test test-integration \
         lint vet check-migrations check-docs check vehicle-catalog setup-hooks new-service swagger-ui godoc \
-        reconcile-dry-run reconcile-apply
+        reconcile-dry-run reconcile-apply drom-login
 
 GO_MODULES := pkg auth-service orders-service parts-service messaging-service export-service template-service
 
@@ -23,6 +23,7 @@ help: ## Показать интерактивную справку по все�
 	@echo "  make build-services         - Проверить компиляцию всех микросервисов"
 	@echo "  make reconcile-dry-run      - Проверить расхождения заказов, остатков, выручки и outbox (без записи)"
 	@echo "  make reconcile-apply        - Применить идемпотентную сверку БД (orders/parts/auth)"
+	@echo "  make drom-login             - Запустить интерактивную Go-утилиту входа в Drom через видимый браузер"
 	@echo "  make new-service NAME=...   - Создать новый микросервис из шаблона"
 
 # Генерация Go-кода из proto-файлов и синхронизация OpenAPI спецификации
@@ -52,6 +53,9 @@ reconcile-dry-run: ## Проверить расхождения завершён
 
 reconcile-apply: ## Применить идемпотентную сверку завершённых заказов, остатков и outbox
 	cd tools/reconcile && go run . -dry-run=false
+
+drom-login: ## Запустить интерактивную Go-утилиту входа в Drom через видимый браузер
+	cd tools/drom-login && go run .
 
 # Линтинг proto-файлов
 proto-lint: ## Запустить строгий линтинг Protobuf (Buf CLI, категория STANDARD)
@@ -107,6 +111,8 @@ vet: check-migrations check-docs ## Прогнать go vet, avtolint, пров�
 	done; \
 	(echo ">>> go vet: tools/reconcile" && cd tools/reconcile && go vet ./...) & \
 	pids="$$pids $$!"; \
+	(echo ">>> go vet: tools/drom-login" && cd tools/drom-login && go vet ./...) & \
+	pids="$$pids $$!"; \
 	fail=0; \
 	for p in $$pids; do \
 		if ! wait "$$p"; then fail=1; fi; \
@@ -145,6 +151,8 @@ build-services: ## Проверить компиляцию всех микрос
 	done; \
 	(cd tools/reconcile && go build -o /dev/null ./...) & \
 	pids="$$pids $$!"; \
+	(cd tools/drom-login && go build -o /dev/null ./...) & \
+	pids="$$pids $$!"; \
 	(cd pkg && go test -run=^$$ ./...) & \
 	pids="$$pids $$!"; \
 	fail=0; \
@@ -174,7 +182,7 @@ build-binaries: ## Скомпилировать статические бина�
 deps: ## Загрузить все Go-зависимости (go mod download во всех сервисах и pkg)
 	@set -e; \
 	pids=""; \
-	for mod in $(GO_MODULES) tools/avtolint tools/reconcile gen; do \
+	for mod in $(GO_MODULES) tools/avtolint tools/drom-login tools/reconcile gen; do \
 		(cd "$$mod" && go mod download) & \
 		pids="$$pids $$!"; \
 	done; \
@@ -203,7 +211,7 @@ test: ## Запустить юнит-тесты всех микросервис�
 		(cd "$$mod" && go test -race -tags="sonic avx" ./...) & \
 		pids="$$pids $$!"; \
 	done; \
-	for tool in tools/avtolint tools/reconcile; do \
+	for tool in tools/avtolint tools/drom-login tools/reconcile; do \
 		(cd "$$tool" && go test -race ./...) & \
 		pids="$$pids $$!"; \
 	done; \

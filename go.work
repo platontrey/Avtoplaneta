@@ -10,6 +10,7 @@ use (
 	./backend/pkg
 	./backend/template-service
 	./backend/tools/avtolint
+	./backend/tools/drom-login
 	./backend/tools/reconcile
 	./backend/tools/vehicle-catalog-sync
 )

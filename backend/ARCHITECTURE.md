@@ -327,6 +327,7 @@ backend/
 │   └── userdirectory/          # Кэширующий gRPC-клиент каталога пользователей
 ├── tools/
 │   ├── avtolint/               # Кастомный AST-анализатор (7 архитектурных проверок)
+│   ├── drom-login/             # Интерактивный вход в Drom через видимый браузер (CDP)
 │   ├── reconcile/              # CLI сверки заказов, остатков, выручки и outbox
 │   └── vehicle-catalog-sync/   # Синхронизация справочника авто с Drom.ru
 ├── proto/                      # Исходные Protobuf контракты и Buf конфигурация
@@ -369,5 +370,6 @@ backend/
 | Инструмент | Назначение |
 |---|---|
 | `tools/avtolint` | 7 AST-анализаторов (`contextloss`, `layerboundary`, `partsinvariant`, `noplainprint`, `untrackedgo`, `bigintparse`, `rawmapupdate`), запускается в `make vet` и `.githooks/pre-commit` |
+| `tools/drom-login` | Интерактивный вход в Drom.ru через видимый браузер (CDP) с сохранением `drom_session.json` и загрузкой на сервер (`make drom-login`) |
 | `tools/reconcile` | Идемпотентная сверка завершённых заказов, списаний `part_stock_operations`, `processed_order_earnings` и зависших `outbox_events` (`make reconcile-dry-run` / `make reconcile-apply`) |
 | `tools/vehicle-catalog-sync` | Обновление `parts-service/vehicles/vehicles.json` из каталога Drom (`make vehicle-catalog`) |
