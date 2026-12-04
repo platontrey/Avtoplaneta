@@ -2,13 +2,13 @@ package drom
 
 import (
 	"context"
-	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/PuerkitoBio/goquery"
+	fhttp "github.com/bogdanfinn/fhttp"
+	tls_client "github.com/bogdanfinn/tls-client"
 
 	"messaging-service/internal/domain"
 )
@@ -225,12 +225,9 @@ func TestEncodeFormValuesCP1251(t *testing.T) {
 }
 
 func TestInspectSessionCookies_IgnoresAnonymousRing(t *testing.T) {
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatalf("cookiejar.New failed: %v", err)
-	}
+	jar := tls_client.NewCookieJar()
 	u, _ := url.Parse("https://my.drom.ru")
-	jar.SetCookies(u, []*http.Cookie{
+	jar.SetCookies(u, []*fhttp.Cookie{
 		{Name: "ring", Value: "anon-ring"},
 		{Name: "ring_session", Value: "anon-session"},
 	})
@@ -246,7 +243,7 @@ func TestInspectSessionCookies_IgnoresAnonymousRing(t *testing.T) {
 		t.Errorf("expected 2 cookies, got %d", len(cookies))
 	}
 
-	jar.SetCookies(u, []*http.Cookie{
+	jar.SetCookies(u, []*fhttp.Cookie{
 		{Name: "uid", Value: "123456"},
 		{Name: "login", Value: "seller"},
 	})

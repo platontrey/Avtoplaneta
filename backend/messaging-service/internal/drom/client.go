@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -15,6 +14,9 @@ import (
 	"sync"
 	"time"
 
+	fhttp "github.com/bogdanfinn/fhttp"
+	tls_client "github.com/bogdanfinn/tls-client"
+	"github.com/bogdanfinn/tls-client/profiles"
 	"github.com/redis/go-redis/v9"
 
 	"messaging-service/internal/domain"
@@ -23,8 +25,9 @@ import (
 const (
 	// DefaultBaseURL — базовый адрес личного кабинета Drom.
 	DefaultBaseURL = "https://my.drom.ru"
-	// UserAgent — стандартный заголовок браузера для запросов к Drom.
-	UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+	// UserAgent — стандартный заголовок браузера для запросов к Drom (профиль Chrome_150).
+	UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
+	secChUA   = `"Not(A:Brand";v="8", "Chromium";v="150", "Google Chrome";v="150"`
 
 	listPath          = "/personal/messaging/inbox-list?ajax=1&fromIndex=0&count=50&list=personal"
 	viewPathFormat    = "/personal/messaging/view?dialogId=%s&json=true&flat-layout=false&ajax=1"
@@ -51,12 +54,11 @@ type Client interface {
 	SaveSession(ctx context.Context, rawSession []byte) error
 }
 
-// HTTPClient реализует Client поверх HTTP-запросов к my.drom.ru и файлового хранилища cookie.
+// HTTPClient реализует Client поверх tls-client/fhttp запросов к my.drom.ru и файлового хранилища cookie.
 type HTTPClient struct {
 	redis     *redis.Client
 	store     *sessionStore
 	baseURL   string
-	transport http.RoundTripper
 	pendingMu sync.Mutex
 	pending   map[string]pendingLogin
 }
@@ -88,15 +90,83 @@ func (c *HTTPClient) dromURL(path string) string {
 	return base + path
 }
 
-func (c *HTTPClient) newHTTPClient(jar http.CookieJar, timeout time.Duration) *http.Client {
-	return &http.Client{
-		Jar:       jar,
-		Timeout:   timeout,
-		Transport: c.transport,
+func (c *HTTPClient) newTLSClient(jar fhttp.CookieJar, timeout time.Duration) (tls_client.HttpClient, error) {
+	timeoutMs := int(timeout.Milliseconds())
+	if timeoutMs <= 0 {
+		timeoutMs = 20000
+	}
+
+	options := []tls_client.HttpClientOption{
+		tls_client.WithTimeoutMilliseconds(timeoutMs),
+		tls_client.WithClientProfile(profiles.Chrome_150),
+		tls_client.WithRandomTLSExtensionOrder(),
+	}
+	if jar != nil {
+		options = append(options, tls_client.WithCookieJar(jar))
+	}
+
+	return tls_client.NewHttpClient(tls_client.NewNoopLogger(), options...)
+}
+
+func readResponseBody(resp *fhttp.Response, maxBytes int64) ([]byte, error) {
+	if resp == nil || resp.Body == nil {
+		return nil, nil
+	}
+	defer resp.Body.Close()
+
+	reader := fhttp.DecompressBody(resp)
+	if reader != resp.Body {
+		defer reader.Close()
+	}
+
+	return io.ReadAll(io.LimitReader(reader, maxBytes))
+}
+
+func setBrowserAjaxHeaders(req *fhttp.Request, origin, referer, contentType string) {
+	req.Header = fhttp.Header{
+		"sec-ch-ua":          {secChUA},
+		"sec-ch-ua-mobile":   {"?0"},
+		"sec-ch-ua-platform": {`"Windows"`},
+		"accept":             {"application/json, text/javascript, */*; q=0.01"},
+		"x-requested-with":   {"XMLHttpRequest"},
+		"user-agent":         {UserAgent},
+		"sec-fetch-site":     {"same-origin"},
+		"sec-fetch-mode":     {"cors"},
+		"sec-fetch-dest":     {"empty"},
+		"accept-encoding":    {"gzip, deflate, br, zstd"},
+		"accept-language":    {"ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7"},
+		fhttp.HeaderOrderKey: {
+			"content-length",
+			"sec-ch-ua",
+			"sec-ch-ua-mobile",
+			"sec-ch-ua-platform",
+			"origin",
+			"content-type",
+			"accept",
+			"x-requested-with",
+			"user-agent",
+			"sec-fetch-site",
+			"sec-fetch-mode",
+			"sec-fetch-dest",
+			"referer",
+			"accept-encoding",
+			"accept-language",
+			"cookie",
+		},
+		fhttp.PHeaderOrderKey: {":method", ":authority", ":scheme", ":path"},
+	}
+	if origin != "" {
+		req.Header.Set("origin", origin)
+	}
+	if referer != "" {
+		req.Header.Set("referer", referer)
+	}
+	if contentType != "" {
+		req.Header.Set("content-type", contentType)
 	}
 }
 
-func validateHTTPResponse(resp *http.Response, body []byte) error {
+func validateHTTPResponse(resp *fhttp.Response, body []byte) error {
 	if resp != nil {
 		if resp.Header.Get("X-Bottopotamus-Verify") != "" {
 			return errors.New("drom anti-bot verification required (x-bottopotamus-verify)")
@@ -124,33 +194,36 @@ func validateHTTPResponse(resp *http.Response, body []byte) error {
 }
 
 func (c *HTTPClient) makeRequestWithCookies(ctx context.Context, reqURL string, cookies []SessionCookie) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	req, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	req.Header.Set("User-Agent", UserAgent)
-	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	setBrowserAjaxHeaders(req, "", c.dromURL("/personal/messaging"), "")
 	for _, cookie := range cookies {
-		req.AddCookie(&http.Cookie{
+		req.AddCookie(&fhttp.Cookie{
 			Name:  cookie.Name,
 			Value: cookie.Value,
 		})
 	}
 
-	client := c.newHTTPClient(nil, 15*time.Second)
+	client, err := c.newTLSClient(nil, 15*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("init tls client: %w", err)
+	}
+	defer client.Close()
+
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	body, readErr := readResponseBody(resp, maxBodyBytes)
 	if readErr != nil {
 		return nil, fmt.Errorf("read drom response: %w", readErr)
 	}
 
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != fhttp.StatusOK {
 		return nil, fmt.Errorf("drom API returned status: %d", resp.StatusCode)
 	}
 
@@ -308,37 +381,37 @@ func (c *HTTPClient) sendMessageToAPI(ctx context.Context, dialogID, text string
 	formData.Set("post", "Отправить")
 	formData.Set("ajax", "1")
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, postURL, strings.NewReader(formData.Encode()))
+	req, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodPost, postURL, strings.NewReader(formData.Encode()))
 	if err != nil {
 		return 0, err
 	}
 
-	req.Header.Set("User-Agent", UserAgent)
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-	req.Header.Set("Origin", originURL)
-	req.Header.Set("Referer", refererURL)
-	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	setBrowserAjaxHeaders(req, originURL, refererURL, "application/x-www-form-urlencoded; charset=UTF-8")
 
 	for _, cookie := range session.Cookies {
-		req.AddCookie(&http.Cookie{
+		req.AddCookie(&fhttp.Cookie{
 			Name:  cookie.Name,
 			Value: cookie.Value,
 		})
 	}
 
-	client := c.newHTTPClient(nil, 15*time.Second)
+	client, err := c.newTLSClient(nil, 15*time.Second)
+	if err != nil {
+		return 0, fmt.Errorf("init tls client: %w", err)
+	}
+	defer client.Close()
+
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("network error sending message to drom: %w", err)
 	}
-	defer resp.Body.Close()
 
-	bodyBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	bodyBytes, readErr := readResponseBody(resp, 2<<20)
 	if readErr != nil {
 		return 0, fmt.Errorf("read drom response: %w", readErr)
 	}
 
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != fhttp.StatusOK {
 		return 0, fmt.Errorf("drom post message returned status %d", resp.StatusCode)
 	}
 

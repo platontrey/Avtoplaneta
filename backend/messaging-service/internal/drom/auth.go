@@ -7,16 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
+	fhttp "github.com/bogdanfinn/fhttp"
+	tls_client "github.com/bogdanfinn/tls-client"
 
 	"avtoplaneta/pkg/logger"
 )
@@ -167,6 +166,97 @@ func (c *HTTPClient) SaveSession(ctx context.Context, rawSession []byte) error {
 	return nil
 }
 
+func setBrowserNavigationHeaders(req *fhttp.Request) {
+	req.Header = fhttp.Header{
+		"sec-ch-ua":                 {secChUA},
+		"sec-ch-ua-mobile":          {"?0"},
+		"sec-ch-ua-platform":        {`"Windows"`},
+		"upgrade-insecure-requests": {"1"},
+		"user-agent":                {UserAgent},
+		"accept":                    {"text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"},
+		"sec-fetch-site":            {"none"},
+		"sec-fetch-mode":            {"navigate"},
+		"sec-fetch-user":            {"?1"},
+		"sec-fetch-dest":            {"document"},
+		"accept-encoding":           {"gzip, deflate, br, zstd"},
+		"accept-language":           {"ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7"},
+		fhttp.HeaderOrderKey: {
+			"sec-ch-ua",
+			"sec-ch-ua-mobile",
+			"sec-ch-ua-platform",
+			"upgrade-insecure-requests",
+			"user-agent",
+			"accept",
+			"sec-fetch-site",
+			"sec-fetch-mode",
+			"sec-fetch-user",
+			"sec-fetch-dest",
+			"accept-encoding",
+			"accept-language",
+		},
+		fhttp.PHeaderOrderKey: {":method", ":authority", ":scheme", ":path"},
+	}
+}
+
+func setBrowserFormHeaders(req *fhttp.Request, origin, referer string) {
+	req.Header = fhttp.Header{
+		"sec-ch-ua":                 {secChUA},
+		"sec-ch-ua-mobile":          {"?0"},
+		"sec-ch-ua-platform":        {`"Windows"`},
+		"upgrade-insecure-requests": {"1"},
+		"origin":                    {origin},
+		"content-type":              {"application/x-www-form-urlencoded"},
+		"user-agent":                {UserAgent},
+		"accept":                    {"text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"},
+		"sec-fetch-site":            {"same-origin"},
+		"sec-fetch-mode":            {"navigate"},
+		"sec-fetch-user":            {"?1"},
+		"sec-fetch-dest":            {"document"},
+		"referer":                   {referer},
+		"accept-encoding":           {"gzip, deflate, br, zstd"},
+		"accept-language":           {"ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7"},
+		fhttp.HeaderOrderKey: {
+			"content-length",
+			"sec-ch-ua",
+			"sec-ch-ua-mobile",
+			"sec-ch-ua-platform",
+			"upgrade-insecure-requests",
+			"origin",
+			"content-type",
+			"user-agent",
+			"accept",
+			"sec-fetch-site",
+			"sec-fetch-mode",
+			"sec-fetch-user",
+			"sec-fetch-dest",
+			"referer",
+			"accept-encoding",
+			"accept-language",
+			"cookie",
+		},
+		fhttp.PHeaderOrderKey: {":method", ":authority", ":scheme", ":path"},
+	}
+}
+
+func postLoginForm(ctx context.Context, client tls_client.HttpClient, targetURL, origin, referer string, formData url.Values) (*fhttp.Response, []byte, error) {
+	req, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodPost, targetURL, strings.NewReader(encodeFormValuesCP1251(formData)))
+	if err != nil {
+		return nil, nil, err
+	}
+	setBrowserFormHeaders(req, origin, referer)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	body, readErr := readResponseBody(resp, maxBodyBytes)
+	if readErr != nil {
+		return nil, nil, readErr
+	}
+	return resp, body, nil
+}
+
 // Login выполняет вход в Drom по логину/паролю и при необходимости обрабатывает 2FA-код.
 func (c *HTTPClient) Login(ctx context.Context, login, password, code string) (map[string]interface{}, error) {
 	cleanLogin := normalizeLogin(login)
@@ -178,39 +268,38 @@ func (c *HTTPClient) Login(ctx context.Context, login, password, code string) (m
 
 	c.deletePendingLogin(ctx, cleanLogin)
 
-	jar, err := cookiejar.New(nil)
+	jar := tls_client.NewCookieJar()
+	client, err := c.newTLSClient(jar, 20*time.Second)
 	if err != nil {
-		return nil, fmt.Errorf("init cookie jar: %w", err)
+		return nil, fmt.Errorf("init tls client: %w", err)
 	}
-	client := c.newHTTPClient(jar, 20*time.Second)
+	defer client.Close()
 
 	signURL := c.dromURL(signPath)
-	req1, err := http.NewRequestWithContext(ctx, http.MethodGet, signURL, nil)
+	req1, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodGet, signURL, nil)
 	if err != nil {
 		return nil, err
 	}
-	req1.Header.Set("User-Agent", UserAgent)
-	req1.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-	req1.Header.Set("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
+	setBrowserNavigationHeaders(req1)
 
 	resp1, err := client.Do(req1)
 	if err != nil {
 		return nil, fmt.Errorf("ошибка запроса страницы входа: %w", err)
 	}
-	body1, readErr1 := io.ReadAll(io.LimitReader(resp1.Body, maxBodyBytes))
-	closeErr1 := resp1.Body.Close()
+	body1, readErr1 := readResponseBody(resp1, maxBodyBytes)
 	if readErr1 != nil {
 		return nil, fmt.Errorf("ошибка чтения страницы входа: %w", readErr1)
-	}
-	if closeErr1 != nil {
-		slog.WarnContext(ctx, "Failed to close Drom sign GET response body", logger.Err(closeErr1))
 	}
 
 	body1Str := decodeBody(body1, resp1.Header.Get("Content-Type"))
 	doc1, _ := goquery.NewDocumentFromReader(strings.NewReader(body1Str))
 
 	if isCaptchaChallenge(resp1, body1Str, doc1) {
-		slog.WarnContext(ctx, "Drom login GET redirected to captcha challenge", slog.String("url", resp1.Request.URL.String()))
+		finalSignURL := signURL
+		if resp1.Request != nil && resp1.Request.URL != nil {
+			finalSignURL = resp1.Request.URL.String()
+		}
+		slog.WarnContext(ctx, "Drom login GET redirected to captcha challenge", slog.String("url", finalSignURL))
 		return map[string]interface{}{
 			"success":          false,
 			"captcha_required": true,
@@ -233,28 +322,9 @@ func (c *HTTPClient) Login(ctx context.Context, login, password, code string) (m
 	formData.Set("password", password)
 
 	loginPostURL := c.dromURL(loginPostPath)
-	req2, err := http.NewRequestWithContext(ctx, http.MethodPost, loginPostURL, strings.NewReader(encodeFormValuesCP1251(formData)))
-	if err != nil {
-		return nil, err
-	}
-	req2.Header.Set("User-Agent", UserAgent)
-	req2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req2.Header.Set("Origin", c.dromURL(""))
-	req2.Header.Set("Referer", signURL)
-	req2.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-	req2.Header.Set("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
-
-	resp2, err := client.Do(req2)
+	resp2, body2, err := postLoginForm(ctx, client, loginPostURL, c.dromURL(""), signURL, formData)
 	if err != nil {
 		return nil, fmt.Errorf("ошибка отправки данных авторизации: %w", err)
-	}
-	body2, readErr2 := io.ReadAll(io.LimitReader(resp2.Body, maxBodyBytes))
-	closeErr2 := resp2.Body.Close()
-	if readErr2 != nil {
-		return nil, fmt.Errorf("ошибка чтения ответа авторизации: %w", readErr2)
-	}
-	if closeErr2 != nil {
-		slog.WarnContext(ctx, "Failed to close Drom login POST response body", logger.Err(closeErr2))
 	}
 
 	return c.finalizeLoginResponse(ctx, cleanLogin, jar, resp2, body2)
@@ -269,14 +339,10 @@ func (c *HTTPClient) submitTwoFactorCode(ctx context.Context, cleanLogin, code s
 		}, nil
 	}
 
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		return nil, fmt.Errorf("init 2FA cookie jar: %w", err)
-	}
-
-	httpCookies := make([]*http.Cookie, 0, len(pending.Cookies))
+	jar := tls_client.NewCookieJar()
+	fhttpCookies := make([]*fhttp.Cookie, 0, len(pending.Cookies))
 	for _, sc := range pending.Cookies {
-		httpCookies = append(httpCookies, &http.Cookie{
+		fhttpCookies = append(fhttpCookies, &fhttp.Cookie{
 			Name:  sc.Name,
 			Value: sc.Value,
 		})
@@ -286,7 +352,7 @@ func (c *HTTPClient) submitTwoFactorCode(ctx context.Context, cleanLogin, code s
 			continue
 		}
 		if parsedURL, parseErr := url.Parse(target); parseErr == nil && parsedURL.Scheme != "" && parsedURL.Host != "" {
-			jar.SetCookies(parsedURL, httpCookies)
+			jar.SetCookies(parsedURL, fhttpCookies)
 		}
 	}
 
@@ -305,11 +371,6 @@ func (c *HTTPClient) submitTwoFactorCode(ctx context.Context, cleanLogin, code s
 		actionURL = c.dromURL(loginPostPath)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, actionURL, strings.NewReader(encodeFormValuesCP1251(formData)))
-	if err != nil {
-		return nil, err
-	}
-
 	origin := c.dromURL("")
 	if parsedAction, parseErr := url.Parse(actionURL); parseErr == nil && parsedAction.Scheme != "" && parsedAction.Host != "" {
 		origin = parsedAction.Scheme + "://" + parsedAction.Host
@@ -319,31 +380,21 @@ func (c *HTTPClient) submitTwoFactorCode(ctx context.Context, cleanLogin, code s
 		referer = actionURL
 	}
 
-	req.Header.Set("User-Agent", UserAgent)
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Origin", origin)
-	req.Header.Set("Referer", referer)
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-	req.Header.Set("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
+	client, err := c.newTLSClient(jar, 20*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("init 2FA tls client: %w", err)
+	}
+	defer client.Close()
 
-	client := c.newHTTPClient(jar, 20*time.Second)
-	resp, err := client.Do(req)
+	resp, body, err := postLoginForm(ctx, client, actionURL, origin, referer, formData)
 	if err != nil {
 		return nil, fmt.Errorf("ошибка отправки кода подтверждения: %w", err)
-	}
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
-	closeErr := resp.Body.Close()
-	if readErr != nil {
-		return nil, fmt.Errorf("ошибка чтения ответа подтверждения: %w", readErr)
-	}
-	if closeErr != nil {
-		slog.WarnContext(ctx, "Failed to close Drom 2FA POST response body", logger.Err(closeErr))
 	}
 
 	return c.finalizeLoginResponse(ctx, cleanLogin, jar, resp, body)
 }
 
-func (c *HTTPClient) finalizeLoginResponse(ctx context.Context, cleanLogin string, jar http.CookieJar, resp *http.Response, body []byte) (map[string]interface{}, error) {
+func (c *HTTPClient) finalizeLoginResponse(ctx context.Context, cleanLogin string, jar fhttp.CookieJar, resp *fhttp.Response, body []byte) (map[string]interface{}, error) {
 	bodyStr := decodeBody(body, resp.Header.Get("Content-Type"))
 	doc, _ := goquery.NewDocumentFromReader(strings.NewReader(bodyStr))
 

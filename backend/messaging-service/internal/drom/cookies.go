@@ -2,16 +2,17 @@ package drom
 
 import (
 	"encoding/json"
-	"net/http"
 	"net/url"
 	"strings"
+
+	fhttp "github.com/bogdanfinn/fhttp"
 )
 
-func inspectSessionCookies(jar http.CookieJar) ([]SessionCookie, bool, bool) {
+func inspectSessionCookies(jar fhttp.CookieJar) ([]SessionCookie, bool, bool) {
 	return inspectSessionCookiesForURL(jar)
 }
 
-func inspectSessionCookiesForURL(jar http.CookieJar, extraURLs ...string) ([]SessionCookie, bool, bool) {
+func inspectSessionCookiesForURL(jar fhttp.CookieJar, extraURLs ...string) ([]SessionCookie, bool, bool) {
 	seenCookies := make(map[string]bool)
 	var sessionCookies []SessionCookie
 	hasRing := false

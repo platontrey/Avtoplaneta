@@ -1,6 +1,7 @@
 package drom
 
 import (
+	"compress/gzip"
 	"context"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/text/encoding/charmap"
+	fhttp "github.com/bogdanfinn/fhttp"
 )
 
 func newTestClient(t *testing.T, baseURL string, existingSession string) (*HTTPClient, string) {
@@ -28,7 +30,7 @@ func newTestClient(t *testing.T, baseURL string, existingSession string) (*HTTPC
 
 func TestValidateHTTPResponse_RejectsLoginAndCaptcha(t *testing.T) {
 	u, _ := url.Parse("https://my.drom.ru/sign")
-	err := validateHTTPResponse(&http.Response{Request: &http.Request{URL: u}}, []byte(`{}`))
+	err := validateHTTPResponse(&fhttp.Response{Request: &fhttp.Request{URL: u}}, []byte(`{}`))
 	require.Error(t, err)
 
 	err = validateHTTPResponse(nil, []byte(`<!DOCTYPE html><html><body>Login</body></html>`))
@@ -300,4 +302,42 @@ func TestSaveSession_DoesNotOverwriteOnInvalidCookies(t *testing.T) {
 	after, readErr := os.ReadFile(sessionPath)
 	require.NoError(t, readErr)
 	require.Equal(t, initial, string(after))
+}
+
+func TestLogin_GzipDecompressionAndBrowserHeaders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, UserAgent, r.Header.Get("User-Agent"))
+		require.Contains(t, r.Header.Get("Sec-Ch-Ua"), "Chromium")
+
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/sign":
+			http.SetCookie(w, &http.Cookie{Name: "ring", Value: "anon-ring", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Encoding", "gzip")
+			gz := gzip.NewWriter(w)
+			_, _ = gz.Write([]byte(`<form method="POST" action="/sign"><input type="hidden" name="csrfToken" value="gz-tok"/></form>`))
+			require.NoError(t, gz.Close())
+		case r.Method == http.MethodPost && r.URL.Path == "/sign":
+			require.NoError(t, r.ParseForm())
+			require.Equal(t, "gz-tok", r.FormValue("csrfToken"))
+			http.SetCookie(w, &http.Cookie{Name: "uid", Value: "321", Path: "/"})
+			http.Redirect(w, r, "/personal/", http.StatusFound)
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/":
+			_, _ = w.Write([]byte(`<html><body>OK</body></html>`))
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/messaging/inbox-list":
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Encoding", "gzip")
+			gz := gzip.NewWriter(w)
+			_, _ = gz.Write([]byte(`{"briefs":[{"dialogId":7,"interlocutor":"Alex"}]}`))
+			require.NoError(t, gz.Close())
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client, _ := newTestClient(t, srv.URL, "")
+	res, err := client.Login(context.Background(), "avto-planeta", "secret", "")
+	require.NoError(t, err)
+	require.Equal(t, true, res["success"])
 }

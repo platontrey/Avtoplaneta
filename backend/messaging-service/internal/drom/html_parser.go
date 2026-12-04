@@ -5,7 +5,6 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
@@ -14,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/PuerkitoBio/goquery"
+	fhttp "github.com/bogdanfinn/fhttp"
 	"golang.org/x/net/html/charset"
 	"golang.org/x/text/encoding/charmap"
 
@@ -322,7 +322,7 @@ func encodeFormValuesCP1251(values url.Values) string {
 	return buf.String()
 }
 
-func isCaptchaChallenge(resp *http.Response, bodyStr string, doc *goquery.Document) bool {
+func isCaptchaChallenge(resp *fhttp.Response, bodyStr string, doc *goquery.Document) bool {
 	if resp != nil {
 		if resp.Request != nil && resp.Request.URL != nil {
 			if strings.Contains(strings.ToLower(resp.Request.URL.Path), "/verify") {
