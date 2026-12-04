@@ -165,34 +165,86 @@ jobs:
         shell: bash
         run: |
           BUILD_NUM="${{ github.run_number }}"
-          echo "=== Инкрементальная сборка оптимизированных APK (arm64-v8a и armeabi-v7a) ==="
+          rm -rf build/app/outputs/flutter-apk/*.apk 2>/dev/null || true
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TARGETS="android-arm,android-arm64"
+            echo "=== Сборка обеих архитектур APK (arm64-v8a и armeabi-v7a) ==="
+          else
+            TARGETS="android-arm64"
+            echo "=== Быстрая сборка APK для push (только arm64-v8a) ==="
+          fi
           flutter build apk --release --no-pub \
-            --target-platform android-arm,android-arm64 \
+            --target-platform "$TARGETS" \
             --split-per-abi \
             --build-number="$BUILD_NUM"
 
       - name: Prepare release asset
+        id: prep
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
           rm -rf release && mkdir -p release
+          ARM64_SRC="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          ARMV7_SRC="build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk"
+          HAS_ARMV7=false
+
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "release/avtoplaneta-${GITHUB_REF_NAME}-arm64.apk"
-            cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "release/avtoplaneta-${GITHUB_REF_NAME}-armv7.apk"
-            cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "release/avtoplaneta-${GITHUB_REF_NAME}.apk"
+            PREFIX="avtoplaneta-${GITHUB_REF_NAME}"
           else
-            cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "release/avtoplaneta-latest-arm64.apk"
-            cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "release/avtoplaneta-latest-armv7.apk"
-            cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "release/avtoplaneta-latest.apk"
+            PREFIX="avtoplaneta-latest"
           fi
+
+          cp "$ARM64_SRC" "release/${PREFIX}-arm64.apk"
+          cp "$ARM64_SRC" "release/${PREFIX}.apk"
+
+          RELEASE_FILES="AvtoplanetaApp/release/${PREFIX}.apk
+          AvtoplanetaApp/release/${PREFIX}-arm64.apk"
+
+          if [ -f "$ARMV7_SRC" ]; then
+            HAS_ARMV7=true
+            cp "$ARMV7_SRC" "release/${PREFIX}-armv7.apk"
+            RELEASE_FILES="${RELEASE_FILES}
+          AvtoplanetaApp/release/${PREFIX}-armv7.apk"
+          fi
+
+          {
+            echo "has_armv7=${HAS_ARMV7}"
+            echo "release_files<<EOF"
+            echo "${RELEASE_FILES}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
           BUILD_NUM="${{ github.run_number }}"
           if [ -d "/opt/avtoplaneta/backend/downloads" ]; then
             mkdir -p /opt/avtoplaneta/backend/downloads
+            if [ "$HAS_ARMV7" != "true" ] && [ "$PREFIX" = "avtoplaneta-latest" ]; then
+              rm -f /opt/avtoplaneta/backend/downloads/avtoplaneta-latest-armv7.apk
+            fi
             cp release/avtoplaneta-*.apk /opt/avtoplaneta/backend/downloads/ 2>/dev/null || true
           fi
           if [ -d "/opt/avtoplaneta/backend/config" ]; then
             mkdir -p /opt/avtoplaneta/backend/config
-            python3 -c "import json, os, datetime; apk_path = 'build/app/outputs/flutter-apk/app-arm64-v8a-release.apk'; fsize = os.path.getsize(apk_path) if os.path.exists(apk_path) else 0; cfg = {'version': '1.0.1', 'build_number': int('${BUILD_NUM}'), 'download_url': '/api/app/download', 'download_urls': {'arm64-v8a': '/api/app/download?abi=arm64', 'armeabi-v7a': '/api/app/download?abi=armv7'}, 'file_size_bytes': fsize, 'force_update': False, 'min_supported_build': 1, 'changelog': 'Автоматическая сборка #${BUILD_NUM}', 'published_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}; open('/opt/avtoplaneta/backend/config/app_version.json', 'w').write(json.dumps(cfg, indent=2, ensure_ascii=False))"
+            python3 - "$ARM64_SRC" "$BUILD_NUM" "$HAS_ARMV7" <<'PY'
+          import json, os, sys, datetime
+          apk_path, build_num, has_armv7 = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "true"
+          fsize = os.path.getsize(apk_path) if os.path.exists(apk_path) else 0
+          download_urls = {"arm64-v8a": "/api/app/download?abi=arm64"}
+          if has_armv7:
+              download_urls["armeabi-v7a"] = "/api/app/download?abi=armv7"
+          cfg = {
+              "version": "1.0.1",
+              "build_number": build_num,
+              "download_url": "/api/app/download",
+              "download_urls": download_urls,
+              "file_size_bytes": fsize,
+              "force_update": False,
+              "min_supported_build": 1,
+              "changelog": f"Автоматическая сборка #{build_num}",
+              "published_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+          }
+          with open("/opt/avtoplaneta/backend/config/app_version.json", "w") as f:
+              json.dump(cfg, f, indent=2, ensure_ascii=False)
+          PY
           fi
 
       - name: Publish tag release
@@ -200,7 +252,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          files: AvtoplanetaApp/release/avtoplaneta-*.apk
+          files: ${{ steps.prep.outputs.release_files }}
           name: Автопланета ${{ github.ref_name }}
           generate_release_notes: true
 
@@ -214,16 +266,12 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: mobile-latest
           target_commitish: ${{ github.sha }}
-          files: |
-            AvtoplanetaApp/release/avtoplaneta-latest.apk
-            AvtoplanetaApp/release/avtoplaneta-latest-arm64.apk
-            AvtoplanetaApp/release/avtoplaneta-latest-armv7.apk
+          files: ${{ steps.prep.outputs.release_files }}
           name: "Автопланета — сборка #${{ github.run_number }}"
           body: |
             Автоматическая сборка build: ${{ github.run_number }}
             Версия: 1.0.1 (сборка #${{ github.run_number }})
             Ветка: ${{ github.ref_name }} (${{ github.sha }}).
             • avtoplaneta-latest-arm64.apk — для 64-битных смартфонов (~22 МБ)
-            • avtoplaneta-latest-armv7.apk — для 32-битных смартфонов (~20 МБ)
             • avtoplaneta-latest.apk — основной arm64 файл
           make_latest: "true"

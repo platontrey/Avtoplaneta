@@ -138,7 +138,7 @@ jobs:
             PID_LINT=$!
             npm run test > "$LOG_DIR/fe-test.log" 2>&1 &
             PID_TEST=$!
-            (set -e && ./node_modules/.bin/tsc -b && ./node_modules/.bin/vite build) > "$LOG_DIR/fe-build.log" 2>&1 &
+            (set -e && ./node_modules/.bin/tsc -b && ./node_modules/.bin/vite build && git rev-parse HEAD > dist/.built_sha) > "$LOG_DIR/fe-build.log" 2>&1 &
             PID_BUILD=$!
 
             rc=0

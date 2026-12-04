@@ -40,8 +40,52 @@ jobs:
           git checkout HEAD -- . 2>/dev/null || true
           git clean -fd
 
-      - name: Pull and Restart Services
+      - name: Detect local toolchains on runner
+        id: tools
+        shell: bash
         run: |
+          has_go=false
+          has_node=false
+
+          GO_VER="$(grep -E '^go ' go.work | awk '{print $2}' | head -n 1)"
+          for cand in \
+            "${RUNNER_TOOL_CACHE}/go/${GO_VER}/x64/bin" \
+            "/usr/local/go/bin"; do
+            if [ -x "${cand}/go" ] && "${cand}/go" version | grep -q "go${GO_VER}"; then
+              echo "${cand}" >> "$GITHUB_PATH"
+              has_go=true
+              echo "✅ Хост-сборка Go ${GO_VER}: ${cand}"
+              break
+            fi
+          done
+
+          for cand in "${RUNNER_TOOL_CACHE}"/node/22.*/x64/bin; do
+            if [ -x "${cand}/node" ]; then
+              echo "${cand}" >> "$GITHUB_PATH"
+              has_node=true
+              echo "✅ Хост-сборка Node.js: ${cand}"
+              break
+            fi
+          done
+          if [ "$has_node" != "true" ] && command -v node >/dev/null 2>&1 && node -v | grep -qE '^v22\.'; then
+            has_node=true
+            echo "✅ Хост-сборка Node.js (system): $(node -v)"
+          fi
+
+          echo "has_go=${has_go}" >> "$GITHUB_OUTPUT"
+          echo "has_node=${has_node}" >> "$GITHUB_OUTPUT"
+
+      - name: Pull and Restart Services
+        shell: bash
+        env:
+          HAS_HOST_GO: ${{ steps.tools.outputs.has_go }}
+          HAS_HOST_NODE: ${{ steps.tools.outputs.has_node }}
+        run: |
+          set -euo pipefail
+          WORKSPACE_DIR="$(pwd)"
+          STAGE_ROOT="$(mktemp -d)"
+          trap 'rm -rf "$STAGE_ROOT"' EXIT
+
           # 1. Удаление устаревших файлов бэкенда, оставшихся на сервере от монолита и старых рефакторингов
           rm -f /opt/avtoplaneta/backend/parts-service/salesman_sync.go \
                 /opt/avtoplaneta/backend/parts-service/xml_generator.go \
@@ -98,9 +142,9 @@ jobs:
             if [ "$FULL_REBUILD" -eq 1 ] || ! docker image inspect "avtoplaneta-${svc}:latest" >/dev/null 2>&1; then
               return 0
             fi
-            local pattern="^backend/(pkg/|gen/|\.dockerignore$|${svc}/)"
+            local pattern="^backend/(pkg/|gen/|\\.dockerignore$|${svc}/)"
             if [ -n "$extra_pattern" ]; then
-              pattern="^backend/(pkg/|gen/|\.dockerignore$|${svc}/|${extra_pattern})"
+              pattern="^backend/(pkg/|gen/|\\.dockerignore$|${svc}/|${extra_pattern})"
             fi
             echo "$CHANGED_FILES" | grep -E "$pattern" | grep -qvE '(_test\.go|/testdata/|\.md)$'
           }
@@ -119,6 +163,9 @@ jobs:
           chmod 600 /opt/avtoplaneta/traefik/acme.json
 
           TO_BUILD=()
+          BACKEND_TO_BUILD=()
+          FRONTEND_NEEDS_BUILD=0
+
           for svc in auth-service parts-service orders-service messaging-service export-service; do
             extra=""
             if [ "$svc" = "auth-service" ]; then
@@ -127,6 +174,7 @@ jobs:
             if should_build_backend "$svc" "$extra"; then
               echo "🔨 К сборке: $svc"
               TO_BUILD+=("$svc")
+              BACKEND_TO_BUILD+=("$svc")
             else
               echo "⏭️ Пропуск $svc (изменений нет)"
             fi
@@ -135,17 +183,194 @@ jobs:
           if should_build_frontend; then
             echo "🔨 К сборке: frontend"
             TO_BUILD+=("frontend")
+            FRONTEND_NEEDS_BUILD=1
           else
             echo "⏭️ Пропуск frontend (изменений нет)"
           fi
 
-          # Собираем и перезапускаем только изменившиеся сервисы (параллельно на всех доступных ядрах)
+          build_backend_host_image() {
+            local svc="$1"
+            local stage="$STAGE_ROOT/$svc"
+            mkdir -p "$stage"
+
+            (
+              cd "/opt/avtoplaneta/backend/$svc"
+              CGO_ENABLED=0 GOOS=linux GOWORK=off go build -tags="sonic avx" -ldflags="-w -s" -o "$stage/$svc" .
+            )
+
+            case "$svc" in
+              auth-service)
+                cp -a /opt/avtoplaneta/backend/config "$stage/config"
+                cat > "$stage/Dockerfile" <<'EOF'
+          FROM alpine:3.20
+          RUN apk --no-cache add ca-certificates tzdata
+          WORKDIR /app
+          COPY auth-service .
+          COPY config ./config
+          RUN adduser -D -g '' appuser && mkdir -p /app/uploads/avatars /app/downloads && chown -R appuser:appuser /app
+          USER appuser
+          EXPOSE 8083
+          HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 CMD wget --no-verbose --tries=1 --spider http://localhost:8083/health || exit 1
+          CMD ["./auth-service"]
+          EOF
+                ;;
+              parts-service)
+                cp /opt/avtoplaneta/backend/parts-service/entrypoint.sh "$stage/entrypoint.sh"
+                chmod +x "$stage/entrypoint.sh"
+                cat > "$stage/Dockerfile" <<'EOF'
+          FROM alpine:3.20
+          RUN apk --no-cache add ca-certificates tzdata su-exec
+          WORKDIR /app
+          COPY parts-service .
+          COPY entrypoint.sh ./entrypoint.sh
+          RUN chmod +x ./entrypoint.sh && adduser -D -g '' appuser && mkdir -p /app/uploads && chown -R appuser:appuser /app
+          EXPOSE 8081
+          HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 CMD wget --no-verbose --tries=1 --spider http://localhost:8081/health || exit 1
+          ENTRYPOINT ["./entrypoint.sh"]
+          CMD ["./parts-service"]
+          EOF
+                ;;
+              orders-service)
+                cat > "$stage/Dockerfile" <<'EOF'
+          FROM alpine:3.20
+          RUN apk --no-cache add ca-certificates tzdata
+          WORKDIR /app
+          COPY orders-service .
+          RUN adduser -D -g '' appuser
+          USER appuser
+          EXPOSE 8082
+          HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 CMD wget --no-verbose --tries=1 --spider http://localhost:8082/health || exit 1
+          CMD ["./orders-service"]
+          EOF
+                ;;
+              messaging-service)
+                cp /opt/avtoplaneta/backend/messaging-service/entrypoint.sh "$stage/entrypoint.sh"
+                chmod +x "$stage/entrypoint.sh"
+                cat > "$stage/Dockerfile" <<'EOF'
+          FROM alpine:3.20
+          RUN apk --no-cache add ca-certificates tzdata su-exec
+          WORKDIR /app
+          COPY messaging-service .
+          COPY entrypoint.sh ./entrypoint.sh
+          RUN chmod +x ./entrypoint.sh && adduser -D -g '' appuser && mkdir -p /app/uploads && chown -R appuser:appuser /app
+          EXPOSE 8084
+          HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 CMD wget --no-verbose --tries=1 --spider http://localhost:8084/health || exit 1
+          ENTRYPOINT ["./entrypoint.sh"]
+          CMD ["./messaging-service"]
+          EOF
+                ;;
+              export-service)
+                cat > "$stage/Dockerfile" <<'EOF'
+          FROM alpine:3.20
+          RUN apk --no-cache add ca-certificates tzdata
+          WORKDIR /app
+          COPY export-service .
+          RUN adduser -D -g '' appuser && mkdir -p /app/uploads && chown -R appuser:appuser /app
+          USER appuser
+          EXPOSE 8085
+          HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 CMD wget --no-verbose --tries=1 --spider http://localhost:8085/health || exit 1
+          CMD ["./export-service"]
+          EOF
+                ;;
+            esac
+
+            docker build -t "avtoplaneta-${svc}:latest" "$stage"
+          }
+
+          build_frontend_host_image() {
+            local fe_ws="$WORKSPACE_DIR/frontend"
+            local built_sha=""
+            if [ -f "$fe_ws/dist/.built_sha" ]; then
+              built_sha="$(tr -d '[:space:]' < "$fe_ws/dist/.built_sha")"
+            fi
+
+            if [ "$built_sha" = "$TARGET_SHA" ] && [ -f "$fe_ws/dist/index.html" ]; then
+              echo "✅ Используем готовый frontend/dist из CI для $TARGET_SHA"
+            else
+              echo "📦 Сборка frontend/dist на хосте для $TARGET_SHA..."
+              (
+                cd "$fe_ws"
+                LOCK_HASH="$(sha256sum package-lock.json | awk '{print $1}')"
+                PREV_HASH="$(cat node_modules/.ci_lock_hash 2>/dev/null || true)"
+                if [ ! -d node_modules ] || [ "$LOCK_HASH" != "$PREV_HASH" ]; then
+                  npm ci --legacy-peer-deps --no-audit --no-fund --prefer-offline
+                  echo "$LOCK_HASH" > node_modules/.ci_lock_hash
+                fi
+                NODE_OPTIONS="--max-old-space-size=4096" ./node_modules/.bin/tsc -b
+                NODE_OPTIONS="--max-old-space-size=4096" ./node_modules/.bin/vite build
+                echo "$TARGET_SHA" > dist/.built_sha
+              )
+            fi
+
+            local stage="$STAGE_ROOT/frontend"
+            mkdir -p "$stage/dist"
+            cp -a "$fe_ws/dist/." "$stage/dist/"
+            rm -f "$stage/dist/.built_sha"
+            cp /opt/avtoplaneta/frontend/nginx.conf "$stage/nginx.conf"
+
+            cat > "$stage/Dockerfile" <<'EOF'
+          FROM alpine:latest
+          RUN apk add --no-cache nginx nginx-mod-http-brotli
+          COPY nginx.conf /etc/nginx/nginx.conf
+          COPY dist /usr/share/nginx/html
+          EXPOSE 80
+          HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:80/ || exit 1
+          CMD ["nginx", "-g", "daemon off;"]
+          EOF
+            docker build -t avtoplaneta-frontend:latest "$stage"
+          }
+
+          FALLBACK_DOCKER_BUILD=()
+          BUILD_PIDS=()
+
+          if [ "${#BACKEND_TO_BUILD[@]}" -gt 0 ]; then
+            if [ "$HAS_HOST_GO" = "true" ]; then
+              for svc in "${BACKEND_TO_BUILD[@]}"; do
+                echo "⚡ Хост-сборка и упаковка runtime-образа: $svc"
+                build_backend_host_image "$svc" > "$STAGE_ROOT/build-${svc}.log" 2>&1 &
+                BUILD_PIDS+=("$!:$svc")
+              done
+            else
+              FALLBACK_DOCKER_BUILD+=("${BACKEND_TO_BUILD[@]}")
+            fi
+          fi
+
+          if [ "$FRONTEND_NEEDS_BUILD" -eq 1 ]; then
+            if [ "$HAS_HOST_NODE" = "true" ]; then
+              echo "⚡ Упаковка runtime-образа: frontend"
+              build_frontend_host_image > "$STAGE_ROOT/build-frontend.log" 2>&1 &
+              BUILD_PIDS+=("$!:frontend")
+            else
+              FALLBACK_DOCKER_BUILD+=("frontend")
+            fi
+          fi
+
+          build_rc=0
+          for entry in "${BUILD_PIDS[@]}"; do
+            pid="${entry%%:*}"
+            svc="${entry#*:}"
+            if ! wait "$pid"; then
+              build_rc=1
+            fi
+            echo "::group::Build $svc"
+            cat "$STAGE_ROOT/build-${svc}.log" || true
+            echo "::endgroup::"
+          done
+
+          if [ "$build_rc" -ne 0 ]; then
+            echo "❌ Ошибка хост-сборки / упаковки образов"
+            exit 1
+          fi
+
+          if [ "${#FALLBACK_DOCKER_BUILD[@]}" -gt 0 ]; then
+            echo "🐳 Fallback docker compose build: ${FALLBACK_DOCKER_BUILD[*]}"
+            docker compose build --parallel "${FALLBACK_DOCKER_BUILD[@]}"
+          fi
+
           if [ "${#TO_BUILD[@]}" -gt 0 ]; then
-            echo "🚀 Параллельная сборка образов: ${TO_BUILD[*]}"
-            docker compose build --parallel "${TO_BUILD[@]}"
             docker compose stop "${TO_BUILD[@]}"
           fi
-          docker compose up -d --remove-orphans
+          docker compose up -d --no-build --remove-orphans
 
           # 3. Защита Elasticsearch от пустого или устаревшего маппинга после деплоя / пересоздания контейнера ES
           echo "⏳ Ожидание готовности Elasticsearch и parts-service..."
