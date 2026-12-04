@@ -54,6 +54,7 @@ type MessagingService interface {
 	GetDromAuthStatus(ctx context.Context) (map[string]interface{}, error)
 	LoginDrom(ctx context.Context, req drom.LoginRequest) (map[string]interface{}, error)
 	SaveDromSession(ctx context.Context, rawSession []byte) error
+	LogoutDrom(ctx context.Context) error
 }
 
 type messagingService struct {
@@ -489,4 +490,8 @@ func (s *messagingService) LoginDrom(ctx context.Context, req drom.LoginRequest)
 
 func (s *messagingService) SaveDromSession(ctx context.Context, rawSession []byte) error {
 	return s.dromClient.SaveSession(ctx, rawSession)
+}
+
+func (s *messagingService) LogoutDrom(ctx context.Context) error {
+	return s.dromClient.Logout(ctx)
 }

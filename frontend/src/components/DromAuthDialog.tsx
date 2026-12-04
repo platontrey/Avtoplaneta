@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { CheckCircle2, AlertCircle, RefreshCw, KeyRound, FileCode2, Clipboard, ExternalLink } from 'lucide-react';
+import { CheckCircle2, AlertCircle, RefreshCw, KeyRound, FileCode2, Clipboard, ExternalLink, LogOut } from 'lucide-react';
 import { messagingApi } from '../features/messaging/api/messagingApi';
 
 type SessionInputFormat = 'cURL' | 'JSON' | 'Netscape cookies.txt' | 'Cookie-строка';
@@ -50,9 +50,10 @@ interface DromAuthDialogProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  onLogout?: () => void;
 }
 
-export default function DromAuthDialog({ isOpen, onClose, onSuccess }: DromAuthDialogProps) {
+export default function DromAuthDialog({ isOpen, onClose, onSuccess, onLogout }: DromAuthDialogProps) {
   const [activeTab, setActiveTab] = useState<'password' | 'session'>('session');
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
   const [authStatus, setAuthStatus] = useState<{
@@ -74,6 +75,7 @@ export default function DromAuthDialog({ isOpen, onClose, onSuccess }: DromAuthD
   // Raw session states
   const [rawSession, setRawSession] = useState('');
   const [isSavingSession, setIsSavingSession] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const detectedSession = rawSession.trim() ? detectSessionFormat(rawSession) : null;
 
@@ -114,6 +116,26 @@ export default function DromAuthDialog({ isOpen, onClose, onSuccess }: DromAuthD
       setAuthStatus({ authenticated: false, error: 'Ошибка проверки связи с сервером' });
     } finally {
       setIsCheckingStatus(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    setIsLoggingOut(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      await messagingApi.logoutDrom();
+      setAuthStatus({ authenticated: false });
+      setNeedCode(false);
+      setCode('');
+      setPassword('');
+      setSuccessMessage('Выход из аккаунта Drom выполнен.');
+      onLogout?.();
+    } catch (err: unknown) {
+      const error = err as Error;
+      setErrorMessage(error.message || 'Не удалось выйти из Drom');
+    } finally {
+      setIsLoggingOut(false);
     }
   };
 
@@ -207,14 +229,14 @@ export default function DromAuthDialog({ isOpen, onClose, onSuccess }: DromAuthD
         </DialogHeader>
 
         {/* Current Connection Status */}
-        <div className="bg-muted/50 p-3 rounded-lg border border-border flex items-center justify-between text-xs">
-          <div className="flex items-center gap-2">
+        <div className="bg-muted/50 p-3 rounded-lg border border-border flex items-center justify-between text-xs gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             {authStatus?.authenticated ? (
               <CheckCircle2 className="w-4 h-4 text-emerald-500 flex-shrink-0" />
             ) : (
               <AlertCircle className="w-4 h-4 text-amber-500 flex-shrink-0" />
             )}
-            <div>
+            <div className="min-w-0">
               <span className="font-medium">
                 {authStatus?.authenticated ? 'Сессия активна' : 'Не авторизован'}
               </span>
@@ -225,9 +247,24 @@ export default function DromAuthDialog({ isOpen, onClose, onSuccess }: DromAuthD
               )}
             </div>
           </div>
-          {authStatus?.checked_at && (
-            <span className="text-[11px] text-muted-foreground">{authStatus.checked_at}</span>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {authStatus?.checked_at && (
+              <span className="text-[11px] text-muted-foreground">{authStatus.checked_at}</span>
+            )}
+            {authStatus?.authenticated && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleLogout}
+                disabled={isLoggingOut || isCheckingStatus}
+                className="h-7 px-2.5 text-[11px] gap-1 text-destructive border-destructive/30 hover:bg-destructive/10"
+              >
+                <LogOut className="w-3 h-3" />
+                {isLoggingOut ? 'Выход...' : 'Выйти'}
+              </Button>
+            )}
+          </div>
         </div>
 
         {/* Alerts */}

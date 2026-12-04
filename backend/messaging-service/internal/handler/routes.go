@@ -76,4 +76,5 @@ func RegisterMessagingEndpoints(api *gin.RouterGroup, h *Handler) {
 	dromGroup.GET("/auth/status", h.getDromAuthStatus)
 	dromGroup.POST("/auth/login", h.loginDrom)
 	dromGroup.POST("/auth/session", h.saveDromSession)
+	dromGroup.POST("/auth/logout", h.logoutDrom)
 }

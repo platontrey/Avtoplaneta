@@ -225,6 +225,11 @@ class MessagingRepository {
     );
     return Map<String, dynamic>.from(response.data as Map);
   }
+
+  static Future<Map<String, dynamic>> logoutDrom() async {
+    final response = await apiClient.dio.post(ApiEndpoints.dromAuthLogout);
+    return Map<String, dynamic>.from(response.data as Map);
+  }
 }
 
 // === RIVERPOD PROVIDERS ===

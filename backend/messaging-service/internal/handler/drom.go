@@ -148,3 +148,17 @@ func (h *Handler) saveDromSession(c *gin.Context) {
 		"message": "Сессия успешно сохранена",
 	})
 }
+
+func (h *Handler) logoutDrom(c *gin.Context) {
+	ctx := c.Request.Context()
+	if err := h.svc.LogoutDrom(ctx); err != nil {
+		slog.ErrorContext(ctx, "Failed to logout from Drom", logger.Err(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Не удалось выполнить выход из Drom"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "Выход из Drom выполнен",
+	})
+}

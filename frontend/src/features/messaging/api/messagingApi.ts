@@ -277,6 +277,18 @@ class MessagingApi {
     return response.json();
   }
 
+  async logoutDrom(): Promise<{ success: boolean; message?: string; error?: string }> {
+    const response = await fetch(`${MESSAGING_BASE_URL}/drom/auth/logout`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    });
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw new Error(errData.error || 'Ошибка выхода из Drom');
+    }
+    return response.json();
+  }
+
 }
 
 export const messagingApi = new MessagingApi();

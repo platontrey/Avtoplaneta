@@ -583,6 +583,13 @@ export default function MessagesPage() {
         onSuccess={() => {
           handleFetchDromMessages();
         }}
+        onLogout={() => {
+          activeDromDialogIdRef.current = null;
+          setSelectedDromDialog(null);
+          setDromDialogs([]);
+          setDromMessages([]);
+          setMobileShowChat(false);
+        }}
       />
     </div>
   );

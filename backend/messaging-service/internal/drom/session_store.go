@@ -95,3 +95,13 @@ func (st *sessionStore) WriteAtomic(data []byte) error {
 	cleanup = false
 	return nil
 }
+
+func (st *sessionStore) Delete() error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+
+	if err := os.Remove(st.path); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to remove drom session: %w", err)
+	}
+	return nil
+}

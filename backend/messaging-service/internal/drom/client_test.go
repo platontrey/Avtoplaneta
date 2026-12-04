@@ -592,3 +592,19 @@ func TestLogin_SMSFallbackLinkAndApproveCodeWithBanner(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, true, res2["success"])
 }
+
+func TestLogout_RemovesSessionFileAndResetsStatus(t *testing.T) {
+	initial := `{"cookies":[{"name":"uid","value":"existing-valid"}]}`
+	client, sessionPath := newTestClient(t, "http://127.0.0.1:1", initial)
+
+	require.NoError(t, client.Logout(context.Background()))
+	_, err := os.Stat(sessionPath)
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	status, statusErr := client.GetAuthStatus(context.Background())
+	require.NoError(t, statusErr)
+	require.Equal(t, false, status["authenticated"])
+
+	// Idempotent when file is already gone
+	require.NoError(t, client.Logout(context.Background()))
+}

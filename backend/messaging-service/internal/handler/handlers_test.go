@@ -132,6 +132,9 @@ func (m *mockMessagingService) LoginDrom(ctx context.Context, req drom.LoginRequ
 func (m *mockMessagingService) SaveDromSession(ctx context.Context, rawSession []byte) error {
 	return nil
 }
+func (m *mockMessagingService) LogoutDrom(ctx context.Context) error {
+	return m.Called(ctx).Error(0)
+}
 
 func setupMessagingTestRouter(m *mockMessagingService) *gin.Engine {
 	gin.SetMode(gin.TestMode)
@@ -316,6 +319,32 @@ func TestLoginDrom_PhoneAndTwoFactorValidation(t *testing.T) {
 	req3.Header.Set("X-User-Role", "admin")
 	r.ServeHTTP(w3, req3)
 	require.Equal(t, http.StatusBadRequest, w3.Code)
+
+	mockSvc.AssertExpectations(t)
+}
+
+func TestLogoutDrom_SuccessAndRoleEnforcement(t *testing.T) {
+	mockSvc := new(mockMessagingService)
+	mockSvc.On("LogoutDrom", mock.Anything).Return(nil).Once()
+
+	r := setupMessagingTestRouter(mockSvc)
+
+	// Operator cannot logout Drom
+	w1 := httptest.NewRecorder()
+	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/messaging/drom/auth/logout", nil)
+	req1.Header.Set("X-User-ID", "7")
+	req1.Header.Set("X-User-Role", "operator")
+	r.ServeHTTP(w1, req1)
+	require.Equal(t, http.StatusForbidden, w1.Code)
+
+	// Manager can logout Drom
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/messaging/drom/auth/logout", nil)
+	req2.Header.Set("X-User-ID", "7")
+	req2.Header.Set("X-User-Role", "manager")
+	r.ServeHTTP(w2, req2)
+	require.Equal(t, http.StatusOK, w2.Code)
+	require.Contains(t, w2.Body.String(), `"success":true`)
 
 	mockSvc.AssertExpectations(t)
 }

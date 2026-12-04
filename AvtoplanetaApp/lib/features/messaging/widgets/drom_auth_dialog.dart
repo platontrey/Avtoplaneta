@@ -198,6 +198,32 @@ class _DromAuthDialogState extends State<DromAuthDialog> with SingleTickerProvid
     }
   }
 
+  Future<void> _logout() async {
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+      _successMessage = null;
+    });
+
+    try {
+      await MessagingRepository.logoutDrom();
+      if (mounted) {
+        setState(() {
+          _authStatus = const DromAuthStatus(authenticated: false);
+          _needCode = false;
+          _codeController.clear();
+          _passwordController.clear();
+          _successMessage = 'Выход из аккаунта Drom выполнен.';
+        });
+        widget.onSuccess();
+      }
+    } catch (e) {
+      if (mounted) setState(() => _errorMessage = 'Ошибка выхода: $e');
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Dialog(
@@ -302,6 +328,21 @@ class _DromAuthDialogState extends State<DromAuthDialog> with SingleTickerProvid
                           fontSize: 10,
                         ),
                       ),
+                    if (_authStatus?.authenticated == true) ...[
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.dangerColor,
+                          side: BorderSide(color: AppTheme.dangerColor.withValues(alpha: 0.4)),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(LucideIcons.log_out, size: 13),
+                        label: const Text('Выйти', style: TextStyle(fontSize: 11)),
+                        onPressed: _isSubmitting ? null : _logout,
+                      ),
+                    ],
                   ],
                 ),
               ),

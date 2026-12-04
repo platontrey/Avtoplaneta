@@ -51,4 +51,5 @@ abstract class ApiEndpoints {
   static const String dromAuthStatus = '/api/messaging/drom/auth/status';
   static const String dromAuthLogin = '/api/messaging/drom/auth/login';
   static const String dromAuthSession = '/api/messaging/drom/auth/session';
+  static const String dromAuthLogout = '/api/messaging/drom/auth/logout';
 }

@@ -174,6 +174,19 @@ func (c *HTTPClient) SaveSession(ctx context.Context, rawSession []byte) error {
 	return nil
 }
 
+// Logout удаляет сохранённую сессию Drom и очищает незавершённые попытки 2FA в памяти.
+func (c *HTTPClient) Logout(ctx context.Context) error {
+	if err := c.store.Delete(); err != nil {
+		return err
+	}
+	c.pendingMu.Lock()
+	c.pending = make(map[string]pendingLogin)
+	c.pendingMu.Unlock()
+
+	slog.InfoContext(ctx, "Drom session cleared (logged out)")
+	return nil
+}
+
 func setBrowserNavigationHeaders(req *fhttp.Request) {
 	req.Header = fhttp.Header{
 		"sec-ch-ua":                 {secChUA},
@@ -676,7 +689,7 @@ func (c *HTTPClient) finalizeLoginResponse(ctx context.Context, client tls_clien
 		}
 	}
 
-	title, actions, inputs, buttons := describeAuthHTML(doc)
+	title, actions, inputs, buttons, links, snippet := describeAuthHTML(doc)
 	slog.WarnContext(ctx, "Drom login response did not match auth/2FA/error patterns",
 		slog.Int("status", resp.StatusCode),
 		slog.String("final_url", finalURL),
@@ -684,6 +697,8 @@ func (c *HTTPClient) finalizeLoginResponse(ctx context.Context, client tls_clien
 		slog.Any("form_actions", actions),
 		slog.Any("form_inputs", inputs),
 		slog.Any("form_buttons", buttons),
+		slog.Any("links", links),
+		slog.String("text_snippet", snippet),
 	)
 
 	return map[string]interface{}{

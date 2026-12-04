@@ -62,6 +62,7 @@ type Client interface {
 	GetAuthStatus(ctx context.Context) (map[string]interface{}, error)
 	Login(ctx context.Context, req LoginRequest) (map[string]interface{}, error)
 	SaveSession(ctx context.Context, rawSession []byte) error
+	Logout(ctx context.Context) error
 }
 
 // HTTPClient реализует Client поверх tls-client/fhttp запросов к my.drom.ru и файлового хранилища cookie.

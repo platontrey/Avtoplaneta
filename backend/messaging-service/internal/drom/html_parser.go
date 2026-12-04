@@ -528,6 +528,7 @@ func isPhoneMethodHint(text string) bool {
 		strings.Contains(lower, "смс") ||
 		strings.Contains(lower, "phone") ||
 		strings.Contains(lower, "телефон") ||
+		strings.Contains(lower, "номер") ||
 		strings.Contains(lower, "call") ||
 		strings.Contains(lower, "звон")
 }
@@ -671,20 +672,21 @@ func extractSMSFallbackLink(baseURL *url.URL, doc *goquery.Document) (string, bo
 	}
 
 	var targetURL string
-	doc.Find(".sign-sms-fallback a, a.sign-sms-fallback, a[href*='/sign/']").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
+	doc.Find(".sign-sms-fallback a, a.sign-sms-fallback, .signFormOuter a[href], form a[href], a[href*='/sign']").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
 		href := strings.TrimSpace(sel.AttrOr("href", ""))
 		if href == "" || strings.HasPrefix(href, "#") || strings.HasPrefix(strings.ToLower(href), "javascript:") {
 			return true
 		}
 		lowerHref := strings.ToLower(href)
-		if strings.Contains(lowerHref, "/sign/recover") {
+		if strings.Contains(lowerHref, "/sign/recover") || strings.Contains(lowerHref, "/help/") || strings.Contains(lowerHref, "/about/") {
 			return true
 		}
 		txt := strings.ToLower(strings.TrimSpace(sel.Text()))
 		if sel.Closest(".sign-sms-fallback").Length() > 0 || sel.HasClass("sign-sms-fallback") ||
 			strings.Contains(txt, "смс") || strings.Contains(txt, "sms") ||
-			strings.Contains(txt, "телефон") || strings.Contains(txt, "получить код") ||
-			strings.Contains(txt, "отправить код") || strings.Contains(lowerHref, "sms") {
+			strings.Contains(txt, "телефон") || strings.Contains(txt, "по номеру") ||
+			strings.Contains(txt, "получить код") || strings.Contains(txt, "отправить код") ||
+			strings.Contains(lowerHref, "sms") || strings.Contains(lowerHref, "approve") || strings.Contains(lowerHref, "confirm") {
 			if baseURL != nil {
 				if parsed, err := url.Parse(href); err == nil {
 					targetURL = baseURL.ResolveReference(parsed).String()
@@ -699,9 +701,9 @@ func extractSMSFallbackLink(baseURL *url.URL, doc *goquery.Document) (string, bo
 	return targetURL, targetURL != ""
 }
 
-func describeAuthHTML(doc *goquery.Document) (title string, actions, inputs, buttons []string) {
+func describeAuthHTML(doc *goquery.Document) (title string, actions, inputs, buttons, links []string, snippet string) {
 	if doc == nil {
-		return "", nil, nil, nil
+		return "", nil, nil, nil, nil, ""
 	}
 	title = strings.TrimSpace(doc.Find("title").First().Text())
 	doc.Find("form").Each(func(_ int, form *goquery.Selection) {
@@ -723,5 +725,26 @@ func describeAuthHTML(doc *goquery.Document) (title string, actions, inputs, but
 			buttons = append(buttons, txt)
 		}
 	})
-	return title, actions, inputs, buttons
+	doc.Find(".signFormOuter a[href], form a[href], a[href*='/sign'], a[href*='sms'], a[href*='approve']").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
+		if len(links) >= 10 {
+			return false
+		}
+		href := strings.TrimSpace(sel.AttrOr("href", ""))
+		txt := strings.Join(strings.Fields(sel.Text()), " ")
+		if href != "" {
+			links = append(links, href+"|"+txt)
+		}
+		return true
+	})
+	textScope := doc.Find(".signFormOuter").First()
+	if textScope.Length() == 0 {
+		textScope = doc.Find("body").First()
+	}
+	collapsed := strings.Join(strings.Fields(textScope.Text()), " ")
+	runes := []rune(collapsed)
+	if len(runes) > 350 {
+		collapsed = string(runes[:350]) + "..."
+	}
+	snippet = collapsed
+	return title, actions, inputs, buttons, links, snippet
 }
