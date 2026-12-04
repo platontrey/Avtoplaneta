@@ -67,17 +67,24 @@ export function SearchableSelect({
 
   const trimmedSearch = search.trim()
 
-  // Быстрая фильтрация опций в памяти по названию и значению
+  // Быстрая фильтрация опций в памяти по названию и значению (префиксные совпадения — первыми)
   const filteredOptions = React.useMemo(() => {
     if (!options || options.length === 0) return []
     const s = trimmedSearch.toLowerCase()
     const valid = options.filter((option) => Boolean(option && option.value))
     if (!s) return valid
-    return valid.filter(
-      (option) =>
-        option.label.toLowerCase().includes(s) ||
-        option.value.toLowerCase().includes(s)
-    )
+    const prefixMatches: SelectOption[] = []
+    const substringMatches: SelectOption[] = []
+    for (const option of valid) {
+      const labelLower = option.label.toLowerCase()
+      const valueLower = option.value.toLowerCase()
+      if (labelLower.startsWith(s) || valueLower.startsWith(s)) {
+        prefixMatches.push(option)
+      } else if (labelLower.includes(s) || valueLower.includes(s)) {
+        substringMatches.push(option)
+      }
+    }
+    return [...prefixMatches, ...substringMatches]
   }, [options, trimmedSearch])
 
   // Ограничиваем рендер в DOM первыми 60 элементами для мгновенного появления дропдауна (60 FPS)

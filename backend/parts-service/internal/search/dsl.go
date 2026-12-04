@@ -26,10 +26,6 @@ func esShouldMin(clauses []esClause, min int) esClause {
 	return esBool(nil, nil, clauses, nil, min)
 }
 
-func esMatch(field, query string) esClause {
-	return esClause{"match": esClause{field: query}}
-}
-
 func esMatchBoost(field, query string, boost float64) esClause {
 	return esClause{
 		"match": esClause{
@@ -54,25 +50,33 @@ func esMatchPhrasePrefix(field, query string, boost float64) esClause {
 	}
 }
 
-func esMultiMatch(query string, fields []string, matchType string) esClause {
-	return esClause{
-		"multi_match": esClause{
-			"query":  query,
-			"fields": fields,
-			"type":   matchType,
-		},
+func esMultiMatchOp(query string, fields []string, matchType, operator string) esClause {
+	body := esClause{
+		"query":  query,
+		"fields": fields,
+		"type":   matchType,
 	}
+	if operator != "" {
+		body["operator"] = operator
+	}
+	return esClause{"multi_match": body}
 }
 
 func esMultiMatchBoost(query string, fields []string, matchType string, boost float64) esClause {
-	return esClause{
-		"multi_match": esClause{
-			"query":  query,
-			"fields": fields,
-			"type":   matchType,
-			"boost":  boost,
-		},
+	return esMultiMatchBoostOp(query, fields, matchType, "", boost)
+}
+
+func esMultiMatchBoostOp(query string, fields []string, matchType, operator string, boost float64) esClause {
+	body := esClause{
+		"query":  query,
+		"fields": fields,
+		"type":   matchType,
+		"boost":  boost,
 	}
+	if operator != "" {
+		body["operator"] = operator
+	}
+	return esClause{"multi_match": body}
 }
 
 func esFuzzyMultiMatch(query string, fields []string, boost float64) esClause {

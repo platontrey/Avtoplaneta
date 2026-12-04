@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"parts-service/internal/catalog"
 	"parts-service/internal/domain"
 )
 
@@ -32,8 +33,8 @@ func buildQueryFilters(params domain.InventoryQueryParams) []esClause {
 	}
 
 	// КПП и привод: точные синонимы + пробельные префиксы + латинско-кириллические омоглифы (AКПП/MКПП, РОБОТ/DSG, Задний 2WD, 4WD).
-	appendKeywordSynonymFilter(&filter, "transmission", params.Transmission, ExpandTransmissionSynonyms, ExpandTransmissionPrefixes)
-	appendKeywordSynonymFilter(&filter, "drive", params.Drive, ExpandDriveSynonyms, ExpandDrivePrefixes)
+	appendKeywordSynonymFilter(&filter, "transmission", params.Transmission, catalog.ExpandTransmissionSynonyms, catalog.ExpandTransmissionPrefixes)
+	appendKeywordSynonymFilter(&filter, "drive", params.Drive, catalog.ExpandDriveSynonyms, catalog.ExpandDrivePrefixes)
 
 	// Код поставщика: строгое точное совпадение (case-insensitive + Trim).
 	appendExactKeywordFilter(&filter, "supplier_code", params.SupplierCode)
@@ -70,9 +71,9 @@ func buildQueryFilters(params domain.InventoryQueryParams) []esClause {
 	appendFloatRangeFilter(&filter, "price", params.MinPrice, params.MaxPrice)
 	appendIntRangeFilter(&filter, "quantity", params.MinQuantity, params.MaxQuantity)
 
-	appendExactSynonymFilter(&filter, "front_rear", params.FrontRear, ExpandFrontRearSynonyms)
-	appendExactSynonymFilter(&filter, "left_right", params.LeftRight, ExpandLeftRightSynonyms)
-	appendExactSynonymFilter(&filter, "top_bottom", params.TopBottom, ExpandTopBottomSynonyms)
+	appendExactSynonymFilter(&filter, "front_rear", params.FrontRear, catalog.ExpandFrontRearSynonyms)
+	appendExactSynonymFilter(&filter, "left_right", params.LeftRight, catalog.ExpandLeftRightSynonyms)
+	appendExactSynonymFilter(&filter, "top_bottom", params.TopBottom, catalog.ExpandTopBottomSynonyms)
 
 	return filter
 }
@@ -82,7 +83,7 @@ func appendCategoryFilter(filter *[]esClause, category string) {
 	if trimmed == "" {
 		return
 	}
-	variants := ExpandCategorySynonyms(trimmed)
+	variants := catalog.ExpandCategorySynonyms(trimmed)
 	should := make([]esClause, 0, len(variants)*4)
 	for _, v := range variants {
 		clean := strings.TrimSpace(v)
@@ -91,8 +92,8 @@ func appendCategoryFilter(filter *[]esClause, category string) {
 		}
 		should = append(should,
 			esTermCI("category", clean),
-			esMatch("category.text", clean),
-			esMatch("category.ngram", clean),
+			esMatchOperator("category.text", clean, "and"),
+			esMatchOperator("category.ngram", clean, "and"),
 			esWildcardCI("category", "*"+escapeWildcardTerm(strings.ToLower(clean))+"*"),
 		)
 	}
@@ -138,7 +139,7 @@ func appendConditionFilter(filter *[]esClause, value string) {
 	if trimmed == "" {
 		return
 	}
-	synonyms := ExpandConditionSynonyms(trimmed)
+	synonyms := catalog.ExpandConditionSynonyms(trimmed)
 	seen := make(map[string]struct{}, len(synonyms))
 	should := make([]esClause, 0, len(synonyms)*2)
 	for _, syn := range synonyms {
@@ -169,8 +170,8 @@ func appendDefectFilter(filter *[]esClause, value string) {
 	}
 	*filter = append(*filter, esShouldMin([]esClause{
 		esTermCI("defect.keyword", trimmed),
-		esMatch("defect", trimmed),
-		esMatch("defect.ngram", trimmed),
+		esMatchOperator("defect", trimmed, "and"),
+		esMatchOperator("defect.ngram", trimmed, "and"),
 		esWildcardCI("defect.keyword", "*"+escapeWildcardTerm(strings.ToLower(trimmed))+"*"),
 	}, 1))
 }
@@ -182,8 +183,8 @@ func appendFlexibleTextFilter(filter *[]esClause, field, value string) {
 	}
 	*filter = append(*filter, esShouldMin([]esClause{
 		esTermCI(field, trimmed),
-		esMatch(field+".text", trimmed),
-		esMatch(field+".ngram", trimmed),
+		esMatchOperator(field+".text", trimmed, "and"),
+		esMatchOperator(field+".ngram", trimmed, "and"),
 		esWildcardCI(field, "*"+escapeWildcardTerm(strings.ToLower(trimmed))+"*"),
 	}, 1))
 }

@@ -8,7 +8,7 @@ import (
 
 // multiSearchSplitRegex делит мультизапрос по разделителям:
 // "бампер, фара; капот | крыло", "фара левая или фара правая", "bumper OR headlight".
-var multiSearchSplitRegex = regexp.MustCompile(`(?i)(?:\s+(?:или|or)\s+|[,\n\r;|]+)`)
+var multiSearchSplitRegex = regexp.MustCompile(`(?i)(?:\s+(?:или|or)\s+|[\,\n\r;|]+)`)
 
 // SplitMultiSearchQuery разбивает строку поиска на отдельные фрагменты при мультипоиске.
 func SplitMultiSearchQuery(raw string) []string {
@@ -90,7 +90,7 @@ var searchFieldSpecs = []fieldSpec{
 	{name: "tire_model", baseBoost: 3, textBoost: 3, ngramBoost: 2, boolPrefixBoost: 4, wildcardBoost: 2.0},
 	{name: "tire_quantity", baseBoost: 1, textBoost: 1},
 	{name: "wear_percentage", baseBoost: 1, textBoost: 1},
-	{name: "location", baseBoost: 1, textBoost: 1, boolPrefixBoost: 1},
+	{name: "location", baseBoost: 3, textBoost: 3, ngramBoost: 2, boolPrefixBoost: 5, exactPrefixBoost: 45, wildcardBoost: 15.0},
 	{name: "address", baseBoost: 1, textBoost: 1, boolPrefixBoost: 1},
 	{name: "salesman", baseBoost: 1, textBoost: 1, boolPrefixBoost: 1},
 	{name: "description", baseBoost: 1, boolPrefixBoost: 1, wildcardBoost: 0.2, excludeRelevance: true},
@@ -180,9 +180,12 @@ func buildTermQueries(term string, searchableFields []string) []esClause {
 	termRunes := len([]rune(term))
 	clauses := make([]esClause, 0, 36)
 
+	// Один поисковый терм (например, "Г.В.74" или "81150-33630") может разбиваться анализатором
+	// по знакам пунктуации на суб-токены ("г.в", "74"). operator=and не даёт половине токена
+	// (например, "74" из КАМАЗ-740 или "г.в" из другой полки) перебивать точное совпадение.
 	clauses = append(clauses,
-		esMultiMatch(term, searchableFields, "best_fields"),
-		esMultiMatch(term, nonNgramPrefixFields, "bool_prefix"),
+		esMultiMatchOp(term, searchableFields, "best_fields", "and"),
+		esMultiMatchOp(term, nonNgramPrefixFields, "bool_prefix", "and"),
 	)
 
 	if termRunes >= 2 {
@@ -216,7 +219,7 @@ func appendQwertyTermClauses(clauses []esClause, term string, termRunes int, sea
 		return clauses
 	}
 
-	clauses = append(clauses, esMultiMatchBoost(qwerty, searchableFields, "best_fields", 0.25))
+	clauses = append(clauses, esMultiMatchBoostOp(qwerty, searchableFields, "best_fields", "and", 0.25))
 	pattern := "*" + escapeWildcardTerm(qwerty) + "*"
 	for _, field := range qwertyWildcardFields {
 		clauses = append(clauses, esWildcardCIBoost(field, pattern, 0.25))

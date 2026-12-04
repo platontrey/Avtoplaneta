@@ -664,3 +664,44 @@ func TestPartToESPart_TrimsWhitespaceAndCleansPhotos(t *testing.T) {
 	})
 	assert.Nil(t, emptyPhotosDoc.Photos)
 }
+
+func TestBuildElasticsearchQuery_ShelfCodeStrictnessAndRelevance(t *testing.T) {
+	t.Run("search Г.В.74 requires all sub-tokens per term and prioritizes location", func(t *testing.T) {
+		q := BuildElasticsearchQuery(domain.InventoryQueryParams{Search: "Г.В.74"})
+		raw, err := json.Marshal(q)
+		require.NoError(t, err)
+		s := string(raw)
+
+		assert.Contains(t, s, `"location^3"`)
+		assert.Contains(t, s, `"location.ngram^2"`)
+		assert.Contains(t, s, `"operator":"and"`)
+		assert.Contains(t, s, `"prefix":{"location":{"boost":45,"case_insensitive":true,"value":"г.в.74"}}`)
+		assert.Contains(t, s, `"wildcard":{"location":{"boost":15,"case_insensitive":true,"value":"*Г.В.74*"}}`)
+
+		boolQ := q["bool"].(map[string]interface{})
+		mustClauses := boolQ["must"].([]map[string]interface{})
+		require.Len(t, mustClauses, 1)
+		termBool := mustClauses[0]["bool"].(map[string]interface{})
+		shouldList := termBool["should"].([]map[string]interface{})
+		for _, clause := range shouldList {
+			if mm, ok := clause["multi_match"].(map[string]interface{}); ok {
+				assert.Equal(t, "and", mm["operator"], "single-term multi_match (%v) must use operator=and", mm["type"])
+			}
+		}
+	})
+
+	t.Run("location and category filters require all tokens with operator=and", func(t *testing.T) {
+		q := BuildElasticsearchQuery(domain.InventoryQueryParams{
+			Location: "Г.В.74",
+			Category: "Выхлопная система",
+		})
+		raw, err := json.Marshal(q)
+		require.NoError(t, err)
+		s := string(raw)
+
+		assert.Contains(t, s, `"location.text":{"operator":"and","query":"Г.В.74"}`)
+		assert.Contains(t, s, `"location.ngram":{"operator":"and","query":"Г.В.74"}`)
+		assert.Contains(t, s, `"category.text":{"operator":"and","query":"Выхлопная система"}`)
+		assert.Contains(t, s, `"category.ngram":{"operator":"and","query":"Выхлопная система"}`)
+	})
+}
