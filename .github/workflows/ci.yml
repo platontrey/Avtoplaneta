@@ -107,44 +107,67 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Backend Protobuf Lint
-        working-directory: backend
-        run: make proto-lint
-
-      - name: Backend Vet, Migrations, Docs & Avtolint
-        working-directory: backend
-        run: make vet
-
-      - name: Backend Build All Services (sonic avx, GOWORK=off)
-        working-directory: backend
-        env:
-          GOWORK: "off"
-        run: make build-services
-
-      - name: Backend Unit Tests (-race)
-        working-directory: backend
-        run: make test
-
-      - name: Frontend Install Dependencies (incremental)
-        working-directory: frontend
+      - name: Parallel Backend & Frontend Checks
+        shell: bash
         run: |
-          LOCK_HASH="$(sha256sum package-lock.json | awk '{print $1}')"
-          PREV_HASH="$(cat node_modules/.ci_lock_hash 2>/dev/null || true)"
-          if [ ! -d node_modules ] || [ "$LOCK_HASH" != "$PREV_HASH" ]; then
-            npm ci --legacy-peer-deps --no-audit --no-fund --prefer-offline
-            echo "$LOCK_HASH" > node_modules/.ci_lock_hash
-          else
-            echo "✅ node_modules актуален (package-lock.json не менялся)"
+          LOG_DIR="$(mktemp -d)"
+          trap 'rm -rf "$LOG_DIR"' EXIT
+
+          run_backend() {
+            set -e
+            cd backend
+            make proto-lint
+            make vet
+            GOWORK=off make build-services
+            make test
+          }
+
+          run_frontend() {
+            set -e
+            cd frontend
+            LOCK_HASH="$(sha256sum package-lock.json | awk '{print $1}')"
+            PREV_HASH="$(cat node_modules/.ci_lock_hash 2>/dev/null || true)"
+            if [ ! -d node_modules ] || [ "$LOCK_HASH" != "$PREV_HASH" ]; then
+              npm ci --legacy-peer-deps --no-audit --no-fund --prefer-offline
+              echo "$LOCK_HASH" > node_modules/.ci_lock_hash
+            else
+              echo "✅ node_modules актуален (package-lock.json не менялся)"
+            fi
+
+            npm run lint > "$LOG_DIR/fe-lint.log" 2>&1 &
+            PID_LINT=$!
+            npm run test > "$LOG_DIR/fe-test.log" 2>&1 &
+            PID_TEST=$!
+            (set -e && ./node_modules/.bin/tsc -b && ./node_modules/.bin/vite build) > "$LOG_DIR/fe-build.log" 2>&1 &
+            PID_BUILD=$!
+
+            rc=0
+            wait "$PID_LINT" || rc=$?
+            wait "$PID_TEST" || rc=$?
+            wait "$PID_BUILD" || rc=$?
+            cat "$LOG_DIR/fe-lint.log" "$LOG_DIR/fe-test.log" "$LOG_DIR/fe-build.log"
+            return "$rc"
+          }
+
+          run_backend > "$LOG_DIR/backend.log" 2>&1 &
+          PID_BE=$!
+          run_frontend > "$LOG_DIR/frontend.log" 2>&1 &
+          PID_FE=$!
+
+          rc_be=0
+          rc_fe=0
+          wait "$PID_BE" || rc_be=$?
+          wait "$PID_FE" || rc_fe=$?
+
+          echo "::group::Backend CI (proto-lint + vet + build-services + test -race)"
+          cat "$LOG_DIR/backend.log"
+          echo "::endgroup::"
+
+          echo "::group::Frontend CI (deps + lint + test + tsc/vite build)"
+          cat "$LOG_DIR/frontend.log"
+          echo "::endgroup::"
+
+          if [ "$rc_be" -ne 0 ] || [ "$rc_fe" -ne 0 ]; then
+            echo "❌ CI failed (backend=$rc_be, frontend=$rc_fe)"
+            exit 1
           fi
-
-      - name: Frontend Lint
-        working-directory: frontend
-        run: npm run lint
-
-      - name: Frontend Unit Tests
-        working-directory: frontend
-        run: npm run test
-
-      - name: Frontend Typecheck & Build
-        working-directory: frontend
-        run: npm run build
