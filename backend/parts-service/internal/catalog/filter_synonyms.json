@@ -1,0 +1,207 @@
+{
+  "transmission": [
+    {
+      "use_lookalikes": true,
+      "match_exact": ["акпп", "акрр", "автомат", "ат", "at"],
+      "values": ["АКПП", "АКПП DP0", "ТИПТРОНИК", "Автомат", "AT"],
+      "prefixes": ["акпп "]
+    },
+    {
+      "use_lookalikes": true,
+      "match_exact": ["типтроник"],
+      "values": ["ТИПТРОНИК", "Tiptronic"]
+    },
+    {
+      "use_lookalikes": true,
+      "match_exact": ["мкпп", "мкрр", "механика", "мт", "mt"],
+      "values": ["МКПП", "Механика", "MT"],
+      "prefixes": ["мкпп "]
+    },
+    {
+      "use_lookalikes": true,
+      "match_exact": ["вариатор", "свт", "cvt"],
+      "values": ["Вариатор", "CVT"],
+      "prefixes": ["вариатор ", "cvt "]
+    },
+    {
+      "use_lookalikes": true,
+      "match_exact": ["роботизированная", "робот", "ркпп", "ркрр", "амт", "amt"],
+      "values": ["Роботизированная", "Робот", "РКПП", "DSG", "AMT"],
+      "prefixes": ["робот", "dsg "]
+    },
+    {
+      "use_lookalikes": true,
+      "match_exact": ["dsg", "дсг"],
+      "values": ["DSG"],
+      "prefixes": ["dsg "]
+    }
+  ],
+  "drive": [
+    {
+      "use_lookalikes": true,
+      "match_prefix": ["перед"],
+      "match_exact": ["fwd"],
+      "values": ["Передний", "Передний 2WD", "FWD"],
+      "prefixes": ["передний ", "перед "]
+    },
+    {
+      "use_lookalikes": true,
+      "match_prefix": ["зад"],
+      "match_exact": ["rwd"],
+      "values": ["Задний", "Задний 2WD", "RWD"],
+      "prefixes": ["задний ", "зад "]
+    },
+    {
+      "use_lookalikes": true,
+      "match_prefix": ["полн"],
+      "match_exact": ["4wd", "4вд", "awd", "авд"],
+      "values": ["Полный", "Полный 4WD", "4WD", "AWD"],
+      "prefixes": ["полный ", "4wd ", "awd "]
+    }
+  ],
+  "front_rear": [
+    {
+      "match_prefix": ["перед"],
+      "match_exact": ["f", "front"],
+      "search_match_prefix": ["перед"],
+      "search_match_exact": ["front"],
+      "values": ["F", "Front", "перед", "передний", "передняя", "переднее", "передние", "перед / зад", "перед/зад", "F/R", "F / R"]
+    },
+    {
+      "match_prefix": ["зад"],
+      "match_exact": ["r", "rear"],
+      "search_match_prefix": ["зад"],
+      "search_match_exact": ["rear"],
+      "values": ["R", "Rear", "зад", "задний", "задняя", "заднее", "задние", "перед / зад", "перед/зад", "F/R", "F / R"]
+    },
+    {
+      "match_exact": ["перед / зад", "перед/зад", "f/r", "f / r"],
+      "values": ["перед / зад", "перед/зад", "F/R", "F / R", "F", "R"]
+    }
+  ],
+  "left_right": [
+    {
+      "match_prefix": ["прав"],
+      "match_exact": ["r", "right"],
+      "search_match_prefix": ["прав"],
+      "search_match_exact": ["right"],
+      "values": ["R", "Right", "право", "правый", "правая", "правое", "правые", "прав", "лево / право", "лево/право", "L/R", "L / R"]
+    },
+    {
+      "match_prefix": ["лев"],
+      "match_exact": ["l", "left"],
+      "search_match_prefix": ["лев"],
+      "search_match_exact": ["left"],
+      "values": ["L", "Left", "лево", "левый", "левая", "левое", "левые", "лев", "лево / право", "лево/право", "L/R", "L / R"]
+    },
+    {
+      "match_exact": ["лево / право", "лево/право", "l/r", "l / r"],
+      "values": ["лево / право", "лево/право", "L/R", "L / R", "L", "R"]
+    }
+  ],
+  "top_bottom": [
+    {
+      "match_prefix": ["верх"],
+      "match_exact": ["t", "u", "top", "upper"],
+      "search_match_prefix": ["верх"],
+      "search_match_exact": ["top", "upper"],
+      "values": ["T", "U", "Top", "Upper", "верх", "верхний", "верхняя", "верхнее", "верхние", "верх / низ", "верх/низ"]
+    },
+    {
+      "match_prefix": ["низ"],
+      "match_exact": ["b", "bottom", "lower"],
+      "search_match_prefix": ["низ"],
+      "search_match_exact": ["bottom", "lower"],
+      "values": ["B", "L", "Bottom", "Lower", "низ", "нижний", "нижняя", "нижнее", "нижние", "верх / низ", "верх/низ"]
+    },
+    {
+      "match_prefix": ["серед", "средн"],
+      "match_exact": ["m", "mid", "middle", "center", "центр"],
+      "search_match_prefix": ["серед", "средн"],
+      "search_match_exact": ["mid", "middle"],
+      "values": ["Середина", "Средний", "Средняя", "Среднее", "Средние", "M", "Mid", "Middle", "Center", "Центр"]
+    },
+    {
+      "match_exact": ["верх / низ", "верх/низ", "t/b", "u/l"],
+      "values": ["верх / низ", "верх/низ", "T/B", "U/L", "T", "B"]
+    }
+  ],
+  "condition": [
+    {
+      "match_exact": ["б/у", "б.у.", "б.у", "бу", "б у"],
+      "match_contains": ["б/у", "б.у"],
+      "values": ["Б/У", "Б/у", "б/у", "б.у.", "б.у", "БУ", "бу", "б у"]
+    },
+    {
+      "match_prefix": ["нов"],
+      "match_exact": ["new"],
+      "values": ["Новое", "Новый", "Новая", "Новые", "New"]
+    }
+  ],
+  "category": [
+    {
+      "match_contains": ["кузов"],
+      "values": ["Кузов", "Кузов внутри", "Кузов снаружи"]
+    },
+    {
+      "match_contains": ["подвеск"],
+      "values": ["Подвеска", "Подвеска передних колес", "Подвеска задних колес", "Подвеска ДВС/КПП"]
+    },
+    {
+      "match_contains": ["тормоз"],
+      "values": ["Тормоза", "Тормозная система"]
+    },
+    {
+      "match_contains": ["электр"],
+      "values": ["Электрика", "Электрооснащение"]
+    },
+    {
+      "match_contains": ["шин", "диск"],
+      "values": ["Шины и диски", "Диски и шины"]
+    },
+    {
+      "match_contains": ["выхлоп", "глушител"],
+      "values": ["Выхлопная система", "Система выхлопа (Глушитель)", "Система выхлопа"]
+    },
+    {
+      "match_contains": ["рулев"],
+      "values": ["Рулевое управление", "Система рулевого управления"]
+    },
+    {
+      "match_contains": ["фильтр"],
+      "values": ["Система фильтрации (Фильтры)", "Система фильтрации", "Фильтры"]
+    },
+    {
+      "match_contains": ["двигател", "двс", "мотор"],
+      "values": ["Двигатель"]
+    },
+    {
+      "match_contains": ["трансмисс", "кпп"],
+      "values": ["Трансмиссия"]
+    },
+    {
+      "match_contains": ["стекл", "стекло"],
+      "values": ["Стекла"]
+    },
+    {
+      "match_contains": ["оптик", "фар"],
+      "values": ["Оптика"]
+    },
+    {
+      "match_contains": ["пневмо"],
+      "values": ["Пневмосистема"]
+    },
+    {
+      "match_contains": ["кондицион"],
+      "values": ["Система кондиционирования"]
+    },
+    {
+      "match_contains": ["охлажден", "отоплен"],
+      "values": ["Система охлаждения и отопления"]
+    },
+    {
+      "match_contains": ["сопутствующ"],
+      "values": ["Сопутствующие товары"]
+    }
+  ]
+}
