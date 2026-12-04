@@ -608,3 +608,86 @@ func TestLogout_RemovesSessionFileAndResetsStatus(t *testing.T) {
 	// Idempotent when file is already gone
 	require.NoError(t, client.Logout(context.Background()))
 }
+
+func TestLogin_DromStep2GetSendBySMSAndConfirm(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/sign":
+			http.SetCookie(w, &http.Cookie{Name: "ring", Value: "anon-ring", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/sign"><input type="hidden" name="csrfToken" value="tok1"/></form>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign":
+			http.SetCookie(w, &http.Cookie{Name: "s2_tok", Value: "step2-cookie", Path: "/"})
+			http.Redirect(w, r, "/sign/s2/bli-tDrZz-UtPQ2RafK_ag?return=%2Fpersonal%2F", http.StatusFound)
+		case r.Method == http.MethodGet && r.URL.Path == "/sign/s2/bli-tDrZz-UtPQ2RafK_ag":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<div class="signFormOuter step2"><div id="signForm">
+				<h1 class="sign-form__title">Подтверждение входа</h1>
+				<form method="GET" action="/sign/s2/bli-tDrZz-UtPQ2RafK_ag/send?sendBy=sms">
+					<div class="sign-form__annotation">Код будет отправлен в СМС на телефон +7 91******82-27.</div>
+					<input type="hidden" name="phone" value="GTCWNEL02_fWbE5pGapQ7A">
+					<div class="buttons"><button type="submit" class="bzr-btn bzr-btn_style_info">Получить СМС-код</button></div>
+					<input type="hidden" name="return" value="/personal/">
+				</form>
+			</div></div>`))
+		case r.Method == http.MethodGet && r.URL.Path == "/sign/s2/bli-tDrZz-UtPQ2RafK_ag/send":
+			require.Equal(t, "sms", r.URL.Query().Get("sendBy"))
+			require.Equal(t, "GTCWNEL02_fWbE5pGapQ7A", r.URL.Query().Get("phone"))
+			require.Equal(t, "/personal/", r.URL.Query().Get("return"))
+			http.Redirect(w, r, "/sign/s2/bli-tDrZz-UtPQ2RafK_ag/confirm?phone=GTCWNEL02_fWbE5pGapQ7A&return=%2Fpersonal%2F&sendBy=sms", http.StatusFound)
+		case r.Method == http.MethodGet && r.URL.Path == "/sign/s2/bli-tDrZz-UtPQ2RafK_ag/confirm":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<div class="signFormOuter"><div id="signForm">
+				<h1 class="sign-form__title">Подтверждение входа</h1>
+				<div class="notification-banner notification-banner_success sign-form-banner">
+					<div class="notification-banner__content-wrapper">
+						<div class="notification-banner__content">Подтверждение по телефону </div>
+						<div>+7 91******82-27</div>
+					</div>
+				</div>
+				<form method="POST" action="/sign/s2/bli-tDrZz-UtPQ2RafK_ag/confirm">
+					<input id="code" name="code" type="text" autocomplete="one-time-code" inputmode="numeric">
+					<button type="submit">Войти</button>
+					<input type="hidden" name="phone" value="GTCWNEL02_fWbE5pGapQ7A">
+					<input type="hidden" name="return" value="/personal/">
+					<input type="hidden" name="sendBy" value="sms">
+				</form>
+			</div></div>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign/s2/bli-tDrZz-UtPQ2RafK_ag/confirm":
+			c, err := r.Cookie("s2_tok")
+			require.NoError(t, err)
+			require.Equal(t, "step2-cookie", c.Value)
+			require.NoError(t, r.ParseForm())
+			require.Equal(t, "1234", r.FormValue("code"))
+			require.Equal(t, "GTCWNEL02_fWbE5pGapQ7A", r.FormValue("phone"))
+			require.Equal(t, "/personal/", r.FormValue("return"))
+			require.Equal(t, "sms", r.FormValue("sendBy"))
+			http.SetCookie(w, &http.Cookie{Name: "uid", Value: "12345", Path: "/"})
+			http.Redirect(w, r, "/personal/", http.StatusFound)
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/":
+			_, _ = w.Write([]byte(`<html><body>OK</body></html>`))
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/messaging/inbox-list":
+			c, err := r.Cookie("uid")
+			require.NoError(t, err)
+			require.Equal(t, "12345", c.Value)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"briefs":[{"dialogId":1,"interlocutor":"Buyer"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client, _ := newTestClient(t, srv.URL, "")
+
+	// Works even when user logged in by username (not phone) AND when hidden phone is an opaque token!
+	res1, err := client.Login(context.Background(), LoginRequest{Login: "avto-planeta", Password: "secret"})
+	require.NoError(t, err)
+	require.Equal(t, false, res1["success"])
+	require.Equal(t, true, res1["need_code"])
+	require.Equal(t, "Подтверждение по телефону +7 91******82-27", res1["message"])
+
+	res2, err := client.Login(context.Background(), LoginRequest{Login: "avto-planeta", Code: "1234"})
+	require.NoError(t, err)
+	require.Equal(t, true, res2["success"])
+}

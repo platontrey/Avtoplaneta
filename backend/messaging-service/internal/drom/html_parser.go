@@ -45,12 +45,14 @@ type APIResponse struct {
 }
 
 type challengeForm struct {
+	Method       string
 	ActionURL    string
 	CodeField    string
 	HiddenFields map[string]string
 }
 
 type phoneChallengeForm struct {
+	Method          string
 	ActionURL       string
 	PhoneField      string
 	HiddenFields    map[string]string
@@ -359,6 +361,16 @@ func isCaptchaChallenge(resp *fhttp.Response, bodyStr string, doc *goquery.Docum
 	return strings.Contains(lower, "g-recaptcha-response") || strings.Contains(lower, `action="/verify"`)
 }
 
+func resolveFormMethod(form *goquery.Selection) string {
+	if form != nil && form.Length() > 0 {
+		method := strings.ToUpper(strings.TrimSpace(form.AttrOr("method", "")))
+		if method == "GET" {
+			return "GET"
+		}
+	}
+	return "POST"
+}
+
 func resolveFormAction(baseURL *url.URL, form *goquery.Selection) string {
 	actionURL := ""
 	if baseURL != nil {
@@ -516,6 +528,7 @@ func extractCodeForm(baseURL *url.URL, doc *goquery.Document, bodyStr string) (*
 	}
 
 	return &challengeForm{
+		Method:       resolveFormMethod(form),
 		ActionURL:    resolveFormAction(baseURL, form),
 		CodeField:    codeField,
 		HiddenFields: collectFormHiddenFields(doc, form),
@@ -564,7 +577,15 @@ func extractPhoneChallengeForm(baseURL *url.URL, doc *goquery.Document, bodyStr 
 		return nil, false
 	}
 
-	phoneInput := doc.Find("input[name='phone'], input[name='phoneNumber'], input[name='phone_number'], input[name='tel'], input[name='mobile'], input[type='tel'], #phone").First()
+	phoneInput := doc.Find(strings.Join([]string{
+		"input[name='phone']:not([type='hidden'])",
+		"input[name='phoneNumber']:not([type='hidden'])",
+		"input[name='phone_number']:not([type='hidden'])",
+		"input[name='tel']:not([type='hidden'])",
+		"input[name='mobile']:not([type='hidden'])",
+		"input[type='tel']",
+		"#phone:not([type='hidden'])",
+	}, ", ")).First()
 	lowerBody := strings.ToLower(bodyStr)
 	hasPhonePrompt := strings.Contains(lowerBody, "номер телефона") ||
 		strings.Contains(lowerBody, "подтвердите номер") ||
@@ -603,6 +624,7 @@ func extractPhoneChallengeForm(baseURL *url.URL, doc *goquery.Document, bodyStr 
 		fields := collectFormHiddenFields(doc, form)
 		selectPhoneMethodRadio(doc, form, fields)
 		return &phoneChallengeForm{
+			Method:          resolveFormMethod(form),
 			ActionURL:       resolveFormAction(baseURL, form),
 			PhoneField:      phoneField,
 			HiddenFields:    fields,
@@ -639,7 +661,8 @@ func extractPhoneChallengeForm(baseURL *url.URL, doc *goquery.Document, bodyStr 
 			strings.Contains(btnText, "выслать код") ||
 			strings.Contains(btnText, "получить смс") ||
 			strings.Contains(btnText, "отправить смс") ||
-			strings.Contains(btnText, "выслать смс")
+			strings.Contains(btnText, "выслать смс") ||
+			strings.Contains(btnText, "смс-код")
 		genericContinueWithHint := (strings.Contains(btnText, "подтвердить") || strings.Contains(btnText, "продолжить") || strings.Contains(btnText, "далее")) &&
 			isPhoneMethodHint(form.Text()+" "+lowerBody)
 		if wantsCodeBtn || genericContinueWithHint || (isPhoneMethodHint(form.Text()) && isPhoneMethodHint(btnText)) {
@@ -657,6 +680,7 @@ func extractPhoneChallengeForm(baseURL *url.URL, doc *goquery.Document, bodyStr 
 
 	if matchedForm != nil {
 		return &phoneChallengeForm{
+			Method:          resolveFormMethod(matchedForm),
 			ActionURL:       resolveFormAction(baseURL, matchedForm),
 			HiddenFields:    matchedFields,
 			NeedsPhoneInput: false,

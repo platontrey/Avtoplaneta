@@ -28,6 +28,7 @@ const (
 
 type pendingLogin struct {
 	Step         string            `json:"step,omitempty"`
+	Method       string            `json:"method,omitempty"`
 	Cookies      []SessionCookie   `json:"cookies"`
 	ActionURL    string            `json:"action_url"`
 	CodeField    string            `json:"code_field"`
@@ -278,6 +279,46 @@ func postLoginForm(ctx context.Context, client tls_client.HttpClient, targetURL,
 	return resp, body, nil
 }
 
+func submitFormWithMethod(ctx context.Context, client tls_client.HttpClient, method, targetURL, origin, referer string, formData url.Values) (*fhttp.Response, []byte, error) {
+	if !strings.EqualFold(method, fhttp.MethodGet) {
+		return postLoginForm(ctx, client, targetURL, origin, referer, formData)
+	}
+
+	parsedURL, err := url.Parse(targetURL)
+	if err != nil {
+		return nil, nil, err
+	}
+	query := parsedURL.Query()
+	for k, vals := range formData {
+		query.Del(k)
+		for _, v := range vals {
+			query.Add(k, v)
+		}
+	}
+	parsedURL.RawQuery = query.Encode()
+
+	req, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodGet, parsedURL.String(), nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	setBrowserNavigationHeaders(req)
+	if referer != "" {
+		req.Header.Set("referer", referer)
+		req.Header.Set("sec-fetch-site", "same-origin")
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	body, readErr := readResponseBody(resp, maxBodyBytes)
+	if readErr != nil {
+		return nil, nil, readErr
+	}
+	return resp, body, nil
+}
+
 func (c *HTTPClient) fetchSignPage(ctx context.Context, client tls_client.HttpClient) (string, string, map[string]interface{}, error) {
 	signURL := c.dromURL(signPath)
 	req, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodGet, signURL, nil)
@@ -465,7 +506,7 @@ func (c *HTTPClient) submitPendingChallenge(ctx context.Context, cleanLogin stri
 	}
 	defer client.Close()
 
-	resp, body, err := postLoginForm(ctx, client, actionURL, origin, referer, formData)
+	resp, body, err := submitFormWithMethod(ctx, client, pending.Method, actionURL, origin, referer, formData)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", errPrefix, err)
 	}
@@ -588,6 +629,7 @@ func (c *HTTPClient) finalizeLoginResponse(ctx context.Context, client tls_clien
 	if challenge, ok := extractCodeForm(reqURL, doc, bodyStr); ok {
 		c.savePendingLogin(ctx, cleanLogin, pendingLogin{
 			Step:         pendingStepCode,
+			Method:       challenge.Method,
 			Cookies:      sessionCookies,
 			ActionURL:    challenge.ActionURL,
 			CodeField:    challenge.CodeField,
@@ -597,7 +639,9 @@ func (c *HTTPClient) finalizeLoginResponse(ctx context.Context, client tls_clien
 		})
 		msg := "Требуется подтверждение входа (введите код из SMS, звонка или приложения Drom)"
 		if doc != nil {
-			if title := strings.TrimSpace(doc.Find(".sign-form__title, .sign-form-banner").First().Text()); title != "" {
+			if banner := strings.Join(strings.Fields(doc.Find(".sign-form-banner").First().Text()), " "); banner != "" {
+				msg = banner
+			} else if title := strings.Join(strings.Fields(doc.Find(".sign-form__title").First().Text()), " "); title != "" {
 				msg = title
 			}
 		}
@@ -635,7 +679,7 @@ func (c *HTTPClient) finalizeLoginResponse(ctx context.Context, client tls_clien
 				referer = actionURL
 			}
 
-			nextResp, nextBody, postErr := postLoginForm(ctx, client, actionURL, origin, referer, formData)
+			nextResp, nextBody, postErr := submitFormWithMethod(ctx, client, phoneChallenge.Method, actionURL, origin, referer, formData)
 			if postErr != nil {
 				return nil, fmt.Errorf("ошибка отправки шага подтверждения по телефону: %w", postErr)
 			}
@@ -644,6 +688,7 @@ func (c *HTTPClient) finalizeLoginResponse(ctx context.Context, client tls_clien
 
 		c.savePendingLogin(ctx, cleanLogin, pendingLogin{
 			Step:         pendingStepPhone,
+			Method:       phoneChallenge.Method,
 			Cookies:      sessionCookies,
 			ActionURL:    phoneChallenge.ActionURL,
 			PhoneField:   phoneChallenge.PhoneField,
