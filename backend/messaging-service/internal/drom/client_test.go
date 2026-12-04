@@ -82,7 +82,7 @@ func TestLogin_PostRedirectToVerify_ReturnsCaptchaWithoutOverwritingSession(t *t
 	initial := `{"cookies":[{"name":"uid","value":"existing-valid"}]}`
 	client, sessionPath := newTestClient(t, srv.URL, initial)
 
-	res, err := client.Login(context.Background(), "avto-planeta", "secret", "")
+	res, err := client.Login(context.Background(), LoginRequest{Login: "avto-planeta", Password: "secret"})
 	require.NoError(t, err)
 	require.Equal(t, false, res["success"])
 	require.Equal(t, true, res["captcha_required"])
@@ -124,7 +124,7 @@ func TestLogin_SuccessAndVerified(t *testing.T) {
 	defer srv.Close()
 
 	client, _ := newTestClient(t, srv.URL, "")
-	res, err := client.Login(context.Background(), "avto-planeta", "secret", "")
+	res, err := client.Login(context.Background(), LoginRequest{Login: "avto-planeta", Password: "secret"})
 	require.NoError(t, err)
 	require.Equal(t, true, res["success"])
 	require.Equal(t, "avto-planeta", receivedLogin)
@@ -168,7 +168,7 @@ func TestLogin_CyrillicAndExactFormContract(t *testing.T) {
 	defer srv.Close()
 
 	client, _ := newTestClient(t, srv.URL, "")
-	res, err := client.Login(context.Background(), "Автопланета", " Пароль 123 ", "")
+	res, err := client.Login(context.Background(), LoginRequest{Login: "Автопланета", Password: " Пароль 123 "})
 	require.NoError(t, err)
 	require.Equal(t, true, res["success"])
 
@@ -211,7 +211,7 @@ func TestLogin_AuthCookieButVerificationFails_DoesNotOverwriteSession(t *testing
 	initial := `{"cookies":[{"name":"uid","value":"existing-valid"}]}`
 	client, sessionPath := newTestClient(t, srv.URL, initial)
 
-	res, err := client.Login(context.Background(), "avto-planeta", "secret", "")
+	res, err := client.Login(context.Background(), LoginRequest{Login: "avto-planeta", Password: "secret"})
 	require.NoError(t, err)
 	require.Equal(t, false, res["success"])
 
@@ -262,12 +262,12 @@ func TestLogin_TwoFactorFlow(t *testing.T) {
 
 	client, _ := newTestClient(t, srv.URL, "")
 
-	res1, err := client.Login(context.Background(), "+7 (999) 111-22-33", "secret", "")
+	res1, err := client.Login(context.Background(), LoginRequest{Login: "+7 (999) 111-22-33", Password: "secret"})
 	require.NoError(t, err)
 	require.Equal(t, false, res1["success"])
 	require.Equal(t, true, res1["need_code"])
 
-	res2, err := client.Login(context.Background(), "+7 (999) 111-22-33", "secret", "123456")
+	res2, err := client.Login(context.Background(), LoginRequest{Login: "+7 (999) 111-22-33", Password: "secret", Code: "123456"})
 	require.NoError(t, err)
 	require.Equal(t, true, res2["success"])
 
@@ -278,7 +278,7 @@ func TestLogin_TwoFactorFlow(t *testing.T) {
 
 func TestLogin_ExpiredTwoFactorSession(t *testing.T) {
 	client, _ := newTestClient(t, "http://127.0.0.1:1", "")
-	res, err := client.Login(context.Background(), "+79991112233", "secret", "123456")
+	res, err := client.Login(context.Background(), LoginRequest{Login: "+79991112233", Password: "secret", Code: "123456"})
 	require.NoError(t, err)
 	require.Equal(t, false, res["success"])
 	msg, ok := res["error"].(string)
@@ -337,7 +337,206 @@ func TestLogin_GzipDecompressionAndBrowserHeaders(t *testing.T) {
 	defer srv.Close()
 
 	client, _ := newTestClient(t, srv.URL, "")
-	res, err := client.Login(context.Background(), "avto-planeta", "secret", "")
+	res, err := client.Login(context.Background(), LoginRequest{Login: "avto-planeta", Password: "secret"})
 	require.NoError(t, err)
 	require.Equal(t, true, res["success"])
+}
+
+func TestLogin_PasswordlessPhoneSMSFlow(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/sign":
+			http.SetCookie(w, &http.Cookie{Name: "ring", Value: "anon-ring", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/sign"><input type="hidden" name="csrfToken" value="phone-csrf"/></form>`))
+		case r.Method == http.MethodGet && r.URL.Path == "/sign/recover/helper":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<div class="infoExists">Аккаунт найден</div>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign":
+			require.Equal(t, "1", r.URL.Query().Get("canRecall"))
+			require.NoError(t, r.ParseForm())
+			require.Equal(t, "phone-csrf", r.FormValue("csrfToken"))
+			require.Equal(t, "reg", r.FormValue("radio"))
+			require.Equal(t, "+79991112233", r.FormValue("sign"))
+			require.False(t, r.Form.Has("password"))
+
+			http.SetCookie(w, &http.Cookie{Name: "sms_pending", Value: "p-123", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/sign/confirm">
+				<input type="hidden" name="csrfToken" value="sms-csrf-2"/>
+				<p>Введите последние 4 цифры входящего номера</p>
+				<input type="tel" name="pin"/>
+			</form>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign/confirm":
+			c, err := r.Cookie("sms_pending")
+			require.NoError(t, err)
+			require.Equal(t, "p-123", c.Value)
+			require.NoError(t, r.ParseForm())
+			require.Equal(t, "sms-csrf-2", r.FormValue("csrfToken"))
+			require.Equal(t, "4321", r.FormValue("pin"))
+
+			http.SetCookie(w, &http.Cookie{Name: "uid", Value: "888", Path: "/"})
+			http.Redirect(w, r, "/personal/", http.StatusFound)
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/":
+			_, _ = w.Write([]byte(`<html><body>OK</body></html>`))
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/messaging/inbox-list":
+			c, err := r.Cookie("uid")
+			require.NoError(t, err)
+			require.Equal(t, "888", c.Value)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"briefs":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client, _ := newTestClient(t, srv.URL, "")
+
+	res1, err := client.Login(context.Background(), LoginRequest{Login: "+7 (999) 111-22-33"})
+	require.NoError(t, err)
+	require.Equal(t, false, res1["success"])
+	require.Equal(t, true, res1["need_code"])
+
+	res2, err := client.Login(context.Background(), LoginRequest{Login: "+7 (999) 111-22-33", Code: "4321"})
+	require.NoError(t, err)
+	require.Equal(t, true, res2["success"])
+
+	saved, err := client.store.Read()
+	require.NoError(t, err)
+	require.NotEmpty(t, saved.Cookies)
+}
+
+func TestLogin_TwoFactorPhoneStep_UsernameNeedsPhone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/sign":
+			http.SetCookie(w, &http.Cookie{Name: "ring", Value: "anon-ring", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/sign"><input type="hidden" name="csrfToken" value="tok1"/></form>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign":
+			http.SetCookie(w, &http.Cookie{Name: "twofa_step", Value: "need-phone", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/sign/phone">
+				<input type="hidden" name="csrfToken" value="tok2"/>
+				<p>Подтвердите номер телефона для получения кода</p>
+				<input type="tel" name="phoneNumber"/>
+			</form>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign/phone":
+			c, err := r.Cookie("twofa_step")
+			require.NoError(t, err)
+			require.Equal(t, "need-phone", c.Value)
+			require.NoError(t, r.ParseForm())
+			require.Equal(t, "tok2", r.FormValue("csrfToken"))
+			require.Equal(t, "+79995556677", r.FormValue("phoneNumber"))
+
+			http.SetCookie(w, &http.Cookie{Name: "twofa_step", Value: "need-code", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/sign/confirm">
+				<input type="hidden" name="csrfToken" value="tok3"/>
+				<input type="text" name="smsCode"/>
+			</form>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign/confirm":
+			c, err := r.Cookie("twofa_step")
+			require.NoError(t, err)
+			require.Equal(t, "need-code", c.Value)
+			require.NoError(t, r.ParseForm())
+			require.Equal(t, "tok3", r.FormValue("csrfToken"))
+			require.Equal(t, "9876", r.FormValue("smsCode"))
+
+			http.SetCookie(w, &http.Cookie{Name: "uid", Value: "444", Path: "/"})
+			http.Redirect(w, r, "/personal/", http.StatusFound)
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/":
+			_, _ = w.Write([]byte(`<html><body>OK</body></html>`))
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/messaging/inbox-list":
+			c, err := r.Cookie("uid")
+			require.NoError(t, err)
+			require.Equal(t, "444", c.Value)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"briefs":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client, _ := newTestClient(t, srv.URL, "")
+
+	res1, err := client.Login(context.Background(), LoginRequest{Login: "avto-planeta", Password: "secret"})
+	require.NoError(t, err)
+	require.Equal(t, false, res1["success"])
+	require.Equal(t, true, res1["need_phone"])
+
+	res2, err := client.Login(context.Background(), LoginRequest{
+		Login:    "avto-planeta",
+		Password: "secret",
+		Phone:    "+7 (999) 555-66-77",
+	})
+	require.NoError(t, err)
+	require.Equal(t, false, res2["success"])
+	require.Equal(t, true, res2["need_code"])
+
+	res3, err := client.Login(context.Background(), LoginRequest{Login: "avto-planeta", Code: "9876"})
+	require.NoError(t, err)
+	require.Equal(t, true, res3["success"])
+}
+
+func TestLogin_TwoFactorPhoneStep_AutoSubmitsWhenLoginIsPhone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/sign":
+			http.SetCookie(w, &http.Cookie{Name: "ring", Value: "anon-ring", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/sign"><input type="hidden" name="csrfToken" value="tok1"/></form>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign":
+			http.SetCookie(w, &http.Cookie{Name: "twofa_flow", Value: "choose-method", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/sign/method">
+				<input type="hidden" name="csrfToken" value="tok2"/>
+				<label><input type="radio" name="channel" value="telegram" checked/> Telegram</label>
+				<label><input type="radio" name="channel" value="sms"/> SMS на телефон</label>
+				<button type="submit">Получить код</button>
+			</form>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign/method":
+			require.NoError(t, r.ParseForm())
+			require.Equal(t, "sms", r.FormValue("channel"))
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/sign/phone-confirm">
+				<input type="hidden" name="csrfToken" value="tok3"/>
+				<input type="tel" name="phone"/>
+			</form>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign/phone-confirm":
+			require.NoError(t, r.ParseForm())
+			require.Equal(t, "+79995556677", r.FormValue("phone"))
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form method="POST" action="/sign/confirm">
+				<input type="hidden" name="csrfToken" value="tok4"/>
+				<input type="text" name="code"/>
+			</form>`))
+		case r.Method == http.MethodPost && r.URL.Path == "/sign/confirm":
+			require.NoError(t, r.ParseForm())
+			require.Equal(t, "5544", r.FormValue("code"))
+			http.SetCookie(w, &http.Cookie{Name: "uid", Value: "666", Path: "/"})
+			http.Redirect(w, r, "/personal/", http.StatusFound)
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/":
+			_, _ = w.Write([]byte(`<html><body>OK</body></html>`))
+		case r.Method == http.MethodGet && r.URL.Path == "/personal/messaging/inbox-list":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"briefs":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client, _ := newTestClient(t, srv.URL, "")
+
+	res1, err := client.Login(context.Background(), LoginRequest{Login: "+7 (999) 555-66-77", Password: "secret"})
+	require.NoError(t, err)
+	require.Equal(t, false, res1["success"])
+	require.Equal(t, true, res1["need_code"])
+
+	res2, err := client.Login(context.Background(), LoginRequest{Login: "+79995556677", Code: "5544"})
+	require.NoError(t, err)
+	require.Equal(t, true, res2["success"])
 }

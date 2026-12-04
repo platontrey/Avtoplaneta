@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"avtoplaneta/pkg/logger"
+	"messaging-service/internal/drom"
 )
 
 // Drom integration
@@ -87,6 +88,7 @@ func (h *Handler) loginDrom(c *gin.Context) {
 	var req struct {
 		Login    string `json:"login"`
 		Password string `json:"password"`
+		Phone    string `json:"phone,omitempty"`
 		Code     string `json:"code,omitempty"`
 	}
 
@@ -95,12 +97,29 @@ func (h *Handler) loginDrom(c *gin.Context) {
 		return
 	}
 
-	if strings.TrimSpace(req.Login) == "" || req.Password == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Логин и пароль обязательны"})
+	login := strings.TrimSpace(req.Login)
+	phone := strings.TrimSpace(req.Phone)
+	code := strings.TrimSpace(req.Code)
+	if login == "" {
+		login = phone
+	}
+
+	if login == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Логин или номер телефона обязательны"})
 		return
 	}
 
-	res, err := h.svc.LoginDrom(ctx, req.Login, req.Password, req.Code)
+	if req.Password == "" && code == "" && phone == "" && !drom.IsPhoneLogin(login) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Укажите пароль или номер телефона для входа по коду"})
+		return
+	}
+
+	res, err := h.svc.LoginDrom(ctx, drom.LoginRequest{
+		Login:    login,
+		Password: req.Password,
+		Phone:    phone,
+		Code:     code,
+	})
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to login to Drom", logger.Err(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to login to Drom"})

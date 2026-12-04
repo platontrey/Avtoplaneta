@@ -20,10 +20,18 @@ import (
 	"avtoplaneta/pkg/logger"
 )
 
+const (
+	pendingStepCode  = "code"
+	pendingStepPhone = "phone"
+	maxAuto2FASteps  = 2
+)
+
 type pendingLogin struct {
+	Step         string            `json:"step,omitempty"`
 	Cookies      []SessionCookie   `json:"cookies"`
 	ActionURL    string            `json:"action_url"`
 	CodeField    string            `json:"code_field"`
+	PhoneField   string            `json:"phone_field,omitempty"`
 	HiddenFields map[string]string `json:"hidden_fields"`
 	Referer      string            `json:"referer"`
 	ExpiresAt    time.Time         `json:"expires_at"`
@@ -257,88 +265,74 @@ func postLoginForm(ctx context.Context, client tls_client.HttpClient, targetURL,
 	return resp, body, nil
 }
 
-// Login выполняет вход в Drom по логину/паролю и при необходимости обрабатывает 2FA-код.
-func (c *HTTPClient) Login(ctx context.Context, login, password, code string) (map[string]interface{}, error) {
-	cleanLogin := normalizeLogin(login)
-	trimmedCode := strings.TrimSpace(code)
-
-	if trimmedCode != "" {
-		return c.submitTwoFactorCode(ctx, cleanLogin, trimmedCode)
-	}
-
-	c.deletePendingLogin(ctx, cleanLogin)
-
-	jar := tls_client.NewCookieJar()
-	client, err := c.newTLSClient(jar, 20*time.Second)
-	if err != nil {
-		return nil, fmt.Errorf("init tls client: %w", err)
-	}
-	defer client.Close()
-
+func (c *HTTPClient) fetchSignPage(ctx context.Context, client tls_client.HttpClient) (string, string, map[string]interface{}, error) {
 	signURL := c.dromURL(signPath)
-	req1, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodGet, signURL, nil)
+	req, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodGet, signURL, nil)
 	if err != nil {
-		return nil, err
+		return "", signURL, nil, err
 	}
-	setBrowserNavigationHeaders(req1)
+	setBrowserNavigationHeaders(req)
 
-	resp1, err := client.Do(req1)
+	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("ошибка запроса страницы входа: %w", err)
+		return "", signURL, nil, fmt.Errorf("ошибка запроса страницы входа: %w", err)
 	}
-	body1, readErr1 := readResponseBody(resp1, maxBodyBytes)
-	if readErr1 != nil {
-		return nil, fmt.Errorf("ошибка чтения страницы входа: %w", readErr1)
+	body, readErr := readResponseBody(resp, maxBodyBytes)
+	if readErr != nil {
+		return "", signURL, nil, fmt.Errorf("ошибка чтения страницы входа: %w", readErr)
 	}
 
-	body1Str := decodeBody(body1, resp1.Header.Get("Content-Type"))
-	doc1, _ := goquery.NewDocumentFromReader(strings.NewReader(body1Str))
+	bodyStr := decodeBody(body, resp.Header.Get("Content-Type"))
+	doc, _ := goquery.NewDocumentFromReader(strings.NewReader(bodyStr))
 
-	if isCaptchaChallenge(resp1, body1Str, doc1) {
+	if isCaptchaChallenge(resp, bodyStr, doc) {
 		finalSignURL := signURL
-		if resp1.Request != nil && resp1.Request.URL != nil {
-			finalSignURL = resp1.Request.URL.String()
+		if resp.Request != nil && resp.Request.URL != nil {
+			finalSignURL = resp.Request.URL.String()
 		}
 		slog.WarnContext(ctx, "Drom login GET redirected to captcha challenge", slog.String("url", finalSignURL))
-		return map[string]interface{}{
+		return "", signURL, map[string]interface{}{
 			"success":          false,
 			"captcha_required": true,
 			"error":            "Drom заблокировал страницу входа проверкой от ботов (reCAPTCHA). Автоматический вход по логину/паролю заблокирован сервером Drom. Пожалуйста, используйте вкладку «Вставка Cookie» — это занимает 30 секунд и надёжно работает.",
 		}, nil
 	}
 
-	csrfToken := extractCSRFTokenFromBody(body1, doc1)
+	csrfToken := extractCSRFTokenFromBody(body, doc)
 	if csrfToken == "" {
-		return map[string]interface{}{
+		return "", signURL, map[string]interface{}{
 			"success": false,
 			"error":   "Не удалось получить CSRF токен со страницы входа Drom (страница защищена капчей). Воспользуйтесь вкладкой «Вставка Cookie».",
 		}, nil
 	}
 
-	formData := url.Values{}
-	formData.Set("csrfToken", csrfToken)
-	formData.Set("radio", "sign")
-	formData.Set("sign", cleanLogin)
-	formData.Set("password", password)
-
-	loginPostURL := c.dromURL(loginPostPath)
-	resp2, body2, err := postLoginForm(ctx, client, loginPostURL, c.dromURL(""), signURL, formData)
-	if err != nil {
-		return nil, fmt.Errorf("ошибка отправки данных авторизации: %w", err)
-	}
-
-	return c.finalizeLoginResponse(ctx, cleanLogin, jar, resp2, body2)
+	return csrfToken, signURL, nil, nil
 }
 
-func (c *HTTPClient) submitTwoFactorCode(ctx context.Context, cleanLogin, code string) (map[string]interface{}, error) {
-	pending, ok := c.loadPendingLogin(ctx, cleanLogin)
-	if !ok {
-		return map[string]interface{}{
-			"success": false,
-			"error":   "Сессия подтверждения истекла. Нажмите «Войти в Drom» ещё раз для получения нового кода.",
-		}, nil
-	}
+func (c *HTTPClient) resolvePhoneLoginPostURL(ctx context.Context, client tls_client.HttpClient, signURL, cleanPhone string) string {
+	params := url.Values{}
+	params.Set("text", cleanPhone)
+	params.Set("mode", "reg")
+	params.Set("showSource", "1")
+	params.Set("dromOnly", "1")
+	params.Set("allowQuickRestoreLinks", "0")
+	helperURL := c.dromURL(signRecoverHelperPath) + "?" + params.Encode()
 
+	req, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodGet, helperURL, nil)
+	if err != nil {
+		return c.dromURL(phoneLoginPostPath)
+	}
+	setBrowserAjaxHeaders(req, "", signURL, "")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return c.dromURL(phoneLoginPostPath)
+	}
+	_, _ = readResponseBody(resp, maxBodyBytes)
+	return c.dromURL(phoneLoginPostPath)
+}
+
+func (c *HTTPClient) buildJarFromPending(pending pendingLogin) fhttp.CookieJar {
 	jar := tls_client.NewCookieJar()
 	fhttpCookies := make([]*fhttp.Cookie, 0, len(pending.Cookies))
 	for _, sc := range pending.Cookies {
@@ -355,16 +349,88 @@ func (c *HTTPClient) submitTwoFactorCode(ctx context.Context, cleanLogin, code s
 			jar.SetCookies(parsedURL, fhttpCookies)
 		}
 	}
+	return jar
+}
+
+// Login выполняет вход в Drom (по паролю или по номеру телефона) и обрабатывает пошаговое 2FA-подтверждение.
+func (c *HTTPClient) Login(ctx context.Context, req LoginRequest) (map[string]interface{}, error) {
+	cleanLogin := normalizeLogin(req.Login)
+	cleanPhone := normalizeLogin(req.Phone)
+	if cleanLogin == "" && cleanPhone != "" {
+		cleanLogin = cleanPhone
+	}
+	trimmedCode := strings.TrimSpace(req.Code)
+
+	knownPhone := cleanPhone
+	if knownPhone == "" && IsPhoneLogin(cleanLogin) {
+		knownPhone = cleanLogin
+	}
+
+	if trimmedCode != "" {
+		return c.submitTwoFactorCode(ctx, cleanLogin, trimmedCode, knownPhone)
+	}
+
+	if cleanPhone != "" {
+		if pending, ok := c.loadPendingLogin(ctx, cleanLogin); ok && pending.Step == pendingStepPhone {
+			return c.submitTwoFactorPhone(ctx, cleanLogin, cleanPhone)
+		}
+	}
+
+	c.deletePendingLogin(ctx, cleanLogin)
+
+	jar := tls_client.NewCookieJar()
+	client, err := c.newTLSClient(jar, 20*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("init tls client: %w", err)
+	}
+	defer client.Close()
+
+	csrfToken, signURL, earlyResp, err := c.fetchSignPage(ctx, client)
+	if err != nil {
+		return nil, err
+	}
+	if earlyResp != nil {
+		return earlyResp, nil
+	}
+
+	formData := url.Values{}
+	formData.Set("csrfToken", csrfToken)
+	formData.Set("sign", cleanLogin)
+
+	var postURL string
+	if req.Password == "" {
+		if !IsPhoneLogin(cleanLogin) {
+			return map[string]interface{}{
+				"success": false,
+				"error":   "Для входа без пароля укажите корректный номер телефона",
+			}, nil
+		}
+		formData.Set("radio", "reg")
+		postURL = c.resolvePhoneLoginPostURL(ctx, client, signURL, cleanLogin)
+	} else {
+		formData.Set("radio", "sign")
+		formData.Set("password", req.Password)
+		postURL = c.dromURL(loginPostPath)
+	}
+
+	resp, body, err := postLoginForm(ctx, client, postURL, c.dromURL(""), signURL, formData)
+	if err != nil {
+		return nil, fmt.Errorf("ошибка отправки данных авторизации: %w", err)
+	}
+
+	return c.finalizeLoginResponse(ctx, client, cleanLogin, jar, resp, body, knownPhone, 0)
+}
+
+func (c *HTTPClient) submitPendingChallenge(ctx context.Context, cleanLogin string, pending pendingLogin, fieldName, fieldValue, errPrefix, knownPhone string) (map[string]interface{}, error) {
+	jar := c.buildJarFromPending(pending)
 
 	formData := url.Values{}
 	for k, v := range pending.HiddenFields {
 		formData.Set(k, v)
 	}
-	codeField := pending.CodeField
-	if codeField == "" {
-		codeField = "code"
+	if fieldName != "" {
+		formData.Set(fieldName, fieldValue)
 	}
-	formData.Set(codeField, code)
 
 	actionURL := pending.ActionURL
 	if actionURL == "" {
@@ -388,13 +454,61 @@ func (c *HTTPClient) submitTwoFactorCode(ctx context.Context, cleanLogin, code s
 
 	resp, body, err := postLoginForm(ctx, client, actionURL, origin, referer, formData)
 	if err != nil {
-		return nil, fmt.Errorf("ошибка отправки кода подтверждения: %w", err)
+		return nil, fmt.Errorf("%s: %w", errPrefix, err)
 	}
 
-	return c.finalizeLoginResponse(ctx, cleanLogin, jar, resp, body)
+	return c.finalizeLoginResponse(ctx, client, cleanLogin, jar, resp, body, knownPhone, 0)
 }
 
-func (c *HTTPClient) finalizeLoginResponse(ctx context.Context, cleanLogin string, jar fhttp.CookieJar, resp *fhttp.Response, body []byte) (map[string]interface{}, error) {
+func (c *HTTPClient) submitTwoFactorCode(ctx context.Context, cleanLogin, code, knownPhone string) (map[string]interface{}, error) {
+	pending, ok := c.loadPendingLogin(ctx, cleanLogin)
+	if !ok {
+		return map[string]interface{}{
+			"success": false,
+			"error":   "Сессия подтверждения истекла. Нажмите «Войти в Drom» ещё раз для получения нового кода.",
+		}, nil
+	}
+
+	if pending.Step == pendingStepPhone {
+		return map[string]interface{}{
+			"success":    false,
+			"need_phone": true,
+			"error":      "Сначала укажите номер телефона для получения кода подтверждения.",
+		}, nil
+	}
+
+	codeField := pending.CodeField
+	if codeField == "" {
+		codeField = "code"
+	}
+	return c.submitPendingChallenge(ctx, cleanLogin, pending, codeField, code, "ошибка отправки кода подтверждения", knownPhone)
+}
+
+func (c *HTTPClient) submitTwoFactorPhone(ctx context.Context, cleanLogin, phone string) (map[string]interface{}, error) {
+	if !IsPhoneLogin(phone) {
+		return map[string]interface{}{
+			"success":    false,
+			"need_phone": true,
+			"error":      "Укажите корректный номер телефона для подтверждения входа",
+		}, nil
+	}
+
+	pending, ok := c.loadPendingLogin(ctx, cleanLogin)
+	if !ok {
+		return map[string]interface{}{
+			"success": false,
+			"error":   "Сессия подтверждения истекла. Нажмите «Войти в Drom» ещё раз.",
+		}, nil
+	}
+
+	phoneField := pending.PhoneField
+	if phoneField == "" {
+		phoneField = "phone"
+	}
+	return c.submitPendingChallenge(ctx, cleanLogin, pending, phoneField, phone, "ошибка отправки номера телефона для 2FA", phone)
+}
+
+func (c *HTTPClient) finalizeLoginResponse(ctx context.Context, client tls_client.HttpClient, cleanLogin string, jar fhttp.CookieJar, resp *fhttp.Response, body []byte, knownPhone string, depth int) (map[string]interface{}, error) {
 	bodyStr := decodeBody(body, resp.Header.Get("Content-Type"))
 	doc, _ := goquery.NewDocumentFromReader(strings.NewReader(bodyStr))
 
@@ -470,6 +584,7 @@ func (c *HTTPClient) finalizeLoginResponse(ctx context.Context, cleanLogin strin
 	}
 	if challenge, ok := extractCodeForm(reqURL, doc, bodyStr); ok {
 		c.savePendingLogin(ctx, cleanLogin, pendingLogin{
+			Step:         pendingStepCode,
 			Cookies:      sessionCookies,
 			ActionURL:    challenge.ActionURL,
 			CodeField:    challenge.CodeField,
@@ -480,7 +595,57 @@ func (c *HTTPClient) finalizeLoginResponse(ctx context.Context, cleanLogin strin
 		return map[string]interface{}{
 			"success":   false,
 			"need_code": true,
-			"message":   "Требуется подтверждение входа (введите код из SMS или приложения Drom)",
+			"message":   "Требуется подтверждение входа (введите код из SMS, звонка или приложения Drom)",
+		}, nil
+	}
+
+	if phoneChallenge, ok := extractPhoneChallengeForm(reqURL, doc, bodyStr); ok {
+		canAutoSubmit := (!phoneChallenge.NeedsPhoneInput || knownPhone != "") && depth < maxAuto2FASteps
+		if canAutoSubmit {
+			formData := url.Values{}
+			for k, v := range phoneChallenge.HiddenFields {
+				formData.Set(k, v)
+			}
+			if phoneChallenge.NeedsPhoneInput && phoneChallenge.PhoneField != "" {
+				formData.Set(phoneChallenge.PhoneField, knownPhone)
+			}
+
+			actionURL := phoneChallenge.ActionURL
+			if actionURL == "" {
+				actionURL = finalURL
+			}
+			if actionURL == "" {
+				actionURL = c.dromURL(loginPostPath)
+			}
+			origin := c.dromURL("")
+			if parsedAction, parseErr := url.Parse(actionURL); parseErr == nil && parsedAction.Scheme != "" && parsedAction.Host != "" {
+				origin = parsedAction.Scheme + "://" + parsedAction.Host
+			}
+			referer := finalURL
+			if referer == "" {
+				referer = actionURL
+			}
+
+			nextResp, nextBody, postErr := postLoginForm(ctx, client, actionURL, origin, referer, formData)
+			if postErr != nil {
+				return nil, fmt.Errorf("ошибка отправки шага подтверждения по телефону: %w", postErr)
+			}
+			return c.finalizeLoginResponse(ctx, client, cleanLogin, jar, nextResp, nextBody, knownPhone, depth+1)
+		}
+
+		c.savePendingLogin(ctx, cleanLogin, pendingLogin{
+			Step:         pendingStepPhone,
+			Cookies:      sessionCookies,
+			ActionURL:    phoneChallenge.ActionURL,
+			PhoneField:   phoneChallenge.PhoneField,
+			HiddenFields: phoneChallenge.HiddenFields,
+			Referer:      finalURL,
+			ExpiresAt:    time.Now().Add(pendingLoginTTL),
+		})
+		return map[string]interface{}{
+			"success":    false,
+			"need_phone": true,
+			"message":    "Требуется указать номер телефона для прохождения 2FA на Drom",
 		}, nil
 	}
 

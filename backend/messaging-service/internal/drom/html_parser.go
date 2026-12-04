@@ -50,6 +50,13 @@ type challengeForm struct {
 	HiddenFields map[string]string
 }
 
+type phoneChallengeForm struct {
+	ActionURL       string
+	PhoneField      string
+	HiddenFields    map[string]string
+	NeedsPhoneInput bool
+}
+
 var (
 	styleURLRegex   = regexp.MustCompile(`url\(([^)]+)\)`)
 	bulletinURLRe   = regexp.MustCompile(`-(\d+)\.html`)
@@ -243,10 +250,9 @@ func extractCSRFTokenFromBody(body []byte, doc *goquery.Document) string {
 	return ""
 }
 
-func normalizeLogin(raw string) string {
-	trimmed := strings.TrimSpace(raw)
+func countPhoneDigits(trimmed string) (int, bool) {
 	if trimmed == "" {
-		return ""
+		return 0, false
 	}
 
 	digits := 0
@@ -256,11 +262,22 @@ func normalizeLogin(raw string) string {
 			digits++
 		case r == '+' || r == ' ' || r == '-' || r == '(' || r == ')':
 		default:
-			return trimmed
+			return 0, false
 		}
 	}
+	return digits, true
+}
 
-	if digits < 7 {
+// IsPhoneLogin проверяет, является ли введённый логин телефонным номером.
+func IsPhoneLogin(raw string) bool {
+	digits, ok := countPhoneDigits(strings.TrimSpace(raw))
+	return ok && digits >= 10
+}
+
+func normalizeLogin(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	digits, ok := countPhoneDigits(trimmed)
+	if !ok || digits < 7 {
 		return trimmed
 	}
 
@@ -342,26 +359,98 @@ func isCaptchaChallenge(resp *fhttp.Response, bodyStr string, doc *goquery.Docum
 	return strings.Contains(lower, "g-recaptcha-response") || strings.Contains(lower, `action="/verify"`)
 }
 
+func resolveFormAction(baseURL *url.URL, form *goquery.Selection) string {
+	actionURL := ""
+	if baseURL != nil {
+		actionURL = baseURL.String()
+	}
+	if form != nil && form.Length() > 0 {
+		if rawAction, exists := form.Attr("action"); exists && strings.TrimSpace(rawAction) != "" {
+			rawAction = strings.TrimSpace(rawAction)
+			if baseURL != nil {
+				if parsedAction, err := url.Parse(rawAction); err == nil {
+					return baseURL.ResolveReference(parsedAction).String()
+				}
+			}
+			return rawAction
+		}
+	}
+	return actionURL
+}
+
+func collectFormHiddenFields(doc *goquery.Document, form *goquery.Selection) map[string]string {
+	fields := make(map[string]string)
+	scope := form
+	if scope == nil || scope.Length() == 0 {
+		scope = doc.Selection
+	}
+	scope.Find("input[type='hidden']").Each(func(_ int, sel *goquery.Selection) {
+		name := strings.TrimSpace(sel.AttrOr("name", ""))
+		if name != "" {
+			fields[name] = sel.AttrOr("value", "")
+		}
+	})
+	scope.Find("input[type='radio']:checked").Each(func(_ int, sel *goquery.Selection) {
+		name := strings.TrimSpace(sel.AttrOr("name", ""))
+		if name != "" {
+			fields[name] = sel.AttrOr("value", "")
+		}
+	})
+	scope.Find("select").Each(func(_ int, sel *goquery.Selection) {
+		name := strings.TrimSpace(sel.AttrOr("name", ""))
+		if name == "" {
+			return
+		}
+		opt := sel.Find("option[selected]").First()
+		if opt.Length() == 0 {
+			opt = sel.Find("option").First()
+		}
+		if opt.Length() > 0 {
+			fields[name] = opt.AttrOr("value", opt.Text())
+		}
+	})
+	return fields
+}
+
+func findFormForSelection(doc *goquery.Document, sel *goquery.Selection) *goquery.Selection {
+	if sel != nil && sel.Length() > 0 {
+		if form := sel.Closest("form"); form.Length() > 0 {
+			return form
+		}
+	}
+	return doc.Find("form").First()
+}
+
 func extractCodeForm(baseURL *url.URL, doc *goquery.Document, bodyStr string) (*challengeForm, bool) {
 	if doc == nil {
 		return nil, false
 	}
 
-	codeInput := doc.Find("input[name='code'], input[name='smsCode'], input[name='confirmCode'], input[name='verification_code'], #code, .code-input").First()
+	codeInput := doc.Find("input[name='code'], input[name='smsCode'], input[name='confirmCode'], input[name='verification_code'], input[name='pin'], input[name='otp'], input[name='sms_code'], input[name='twoFactorCode'], input[name='phoneCode'], input[name='confirmation_code'], #code, .code-input").First()
 	if codeInput.Length() == 0 {
 		lower := strings.ToLower(bodyStr)
 		hasConfirmPhrase := strings.Contains(lower, "код подтверждения") ||
 			strings.Contains(lower, "код из sms") ||
 			strings.Contains(lower, "код из смс") ||
 			strings.Contains(lower, "подтверждение входа") ||
-			strings.Contains(lower, "код в telegram")
+			strings.Contains(lower, "подтвердите вход") ||
+			strings.Contains(lower, "код в telegram") ||
+			strings.Contains(lower, "код из сообщения") ||
+			strings.Contains(lower, "последние 4 цифры") ||
+			strings.Contains(lower, "последние цифры") ||
+			strings.Contains(lower, "входящего номера") ||
+			strings.Contains(lower, "входящего вызова") ||
+			strings.Contains(lower, "отправлен на номер") ||
+			strings.Contains(lower, "введите код")
 		if !hasConfirmPhrase {
 			return nil, false
 		}
 		doc.Find("form input").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
 			inputType := strings.ToLower(strings.TrimSpace(sel.AttrOr("type", "text")))
 			name := strings.TrimSpace(sel.AttrOr("name", ""))
-			if name == "" || name == "sign" || name == "password" {
+			lowerName := strings.ToLower(name)
+			if name == "" || lowerName == "sign" || lowerName == "password" || lowerName == "csrftoken" ||
+				lowerName == "phone" || lowerName == "phonenumber" || lowerName == "phone_number" || lowerName == "tel" || lowerName == "mobile" {
 				return true
 			}
 			if inputType == "text" || inputType == "tel" || inputType == "number" || inputType == "" {
@@ -375,47 +464,140 @@ func extractCodeForm(baseURL *url.URL, doc *goquery.Document, bodyStr string) (*
 		}
 	}
 
-	form := codeInput.Closest("form")
-	if form.Length() == 0 {
-		form = doc.Find("form").First()
-	}
-
-	actionURL := ""
-	if baseURL != nil {
-		actionURL = baseURL.String()
-	}
-	if form.Length() > 0 {
-		if rawAction, exists := form.Attr("action"); exists && strings.TrimSpace(rawAction) != "" {
-			if baseURL != nil {
-				if parsedAction, err := url.Parse(strings.TrimSpace(rawAction)); err == nil {
-					actionURL = baseURL.ResolveReference(parsedAction).String()
-				}
-			} else {
-				actionURL = strings.TrimSpace(rawAction)
-			}
-		}
-	}
-
-	hiddenFields := make(map[string]string)
-	scope := form
-	if scope.Length() == 0 {
-		scope = doc.Selection
-	}
-	scope.Find("input[type='hidden']").Each(func(_ int, sel *goquery.Selection) {
-		name := strings.TrimSpace(sel.AttrOr("name", ""))
-		if name != "" {
-			hiddenFields[name] = sel.AttrOr("value", "")
-		}
-	})
-
+	form := findFormForSelection(doc, codeInput)
 	codeField := strings.TrimSpace(codeInput.AttrOr("name", ""))
 	if codeField == "" {
 		codeField = "code"
 	}
 
 	return &challengeForm{
-		ActionURL:    actionURL,
+		ActionURL:    resolveFormAction(baseURL, form),
 		CodeField:    codeField,
-		HiddenFields: hiddenFields,
+		HiddenFields: collectFormHiddenFields(doc, form),
 	}, true
+}
+
+func isPhoneMethodHint(text string) bool {
+	lower := strings.ToLower(text)
+	return strings.Contains(lower, "sms") ||
+		strings.Contains(lower, "смс") ||
+		strings.Contains(lower, "phone") ||
+		strings.Contains(lower, "телефон") ||
+		strings.Contains(lower, "call") ||
+		strings.Contains(lower, "звон")
+}
+
+func selectPhoneMethodRadio(doc *goquery.Document, scope *goquery.Selection, fields map[string]string) bool {
+	selected := false
+	scope.Find("input[type='radio']").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
+		name := strings.TrimSpace(sel.AttrOr("name", ""))
+		val := strings.TrimSpace(sel.AttrOr("value", ""))
+		if name == "" || val == "reg" || val == "sign" {
+			return true
+		}
+
+		labelText := ""
+		if id := strings.TrimSpace(sel.AttrOr("id", "")); id != "" {
+			labelText = doc.Find("label[for='" + id + "']").Text()
+		}
+		if labelText == "" {
+			labelText = sel.Parent().Text()
+		}
+		if isPhoneMethodHint(val) || isPhoneMethodHint(labelText) {
+			fields[name] = val
+			selected = true
+			return false
+		}
+		return true
+	})
+	return selected
+}
+
+func extractPhoneChallengeForm(baseURL *url.URL, doc *goquery.Document, bodyStr string) (*phoneChallengeForm, bool) {
+	if doc == nil {
+		return nil, false
+	}
+
+	phoneInput := doc.Find("input[name='phone'], input[name='phoneNumber'], input[name='phone_number'], input[name='tel'], input[name='mobile'], input[type='tel'], #phone").First()
+	lowerBody := strings.ToLower(bodyStr)
+	hasPhonePrompt := strings.Contains(lowerBody, "номер телефона") ||
+		strings.Contains(lowerBody, "подтвердите номер") ||
+		strings.Contains(lowerBody, "подтверждения по телефону") ||
+		strings.Contains(lowerBody, "подтверждение по телефону") ||
+		strings.Contains(lowerBody, "введите телефон") ||
+		strings.Contains(lowerBody, "укажите телефон") ||
+		strings.Contains(lowerBody, "привязанный телефон")
+
+	if phoneInput.Length() == 0 && hasPhonePrompt {
+		doc.Find("form input").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
+			inputType := strings.ToLower(strings.TrimSpace(sel.AttrOr("type", "text")))
+			name := strings.TrimSpace(sel.AttrOr("name", ""))
+			lowerName := strings.ToLower(name)
+			if name == "" || lowerName == "sign" || lowerName == "password" || lowerName == "csrftoken" || lowerName == "code" {
+				return true
+			}
+			if inputType == "text" || inputType == "tel" || inputType == "" {
+				phoneInput = sel
+				return false
+			}
+			return true
+		})
+	}
+
+	if phoneInput.Length() > 0 {
+		form := findFormForSelection(doc, phoneInput)
+		phoneField := strings.TrimSpace(phoneInput.AttrOr("name", ""))
+		if phoneField == "" {
+			phoneField = "phone"
+		}
+		// Не путать с основной формой входа /sign (где есть #password).
+		if form.Find("input[name='password']").Length() > 0 && phoneField == "sign" {
+			return nil, false
+		}
+		fields := collectFormHiddenFields(doc, form)
+		selectPhoneMethodRadio(doc, form, fields)
+		return &phoneChallengeForm{
+			ActionURL:       resolveFormAction(baseURL, form),
+			PhoneField:      phoneField,
+			HiddenFields:    fields,
+			NeedsPhoneInput: true,
+		}, true
+	}
+
+	// Вариант 2: форма выбора способа 2FA (например, кнопка/радиокнопка «Получить код по SMS / телефону» без поля ввода номера).
+	var matchedForm *goquery.Selection
+	var matchedFields map[string]string
+	doc.Find("form").EachWithBreak(func(_ int, form *goquery.Selection) bool {
+		if form.Find("input[name='password'], input[name='g-recaptcha-response']").Length() > 0 {
+			return true
+		}
+		fields := collectFormHiddenFields(doc, form)
+		if selectPhoneMethodRadio(doc, form, fields) {
+			matchedForm = form
+			matchedFields = fields
+			return false
+		}
+		btnText := strings.ToLower(form.Find("button[type='submit'], input[type='submit']").Text() + " " + form.Find("input[type='submit']").AttrOr("value", ""))
+		if strings.Contains(btnText, "получить код") || strings.Contains(btnText, "отправить код") || (isPhoneMethodHint(form.Text()) && isPhoneMethodHint(btnText)) {
+			form.Find("button[type='submit'][name], input[type='submit'][name]").First().Each(func(_ int, btn *goquery.Selection) {
+				if name := strings.TrimSpace(btn.AttrOr("name", "")); name != "" {
+					fields[name] = btn.AttrOr("value", "1")
+				}
+			})
+			matchedForm = form
+			matchedFields = fields
+			return false
+		}
+		return true
+	})
+
+	if matchedForm != nil {
+		return &phoneChallengeForm{
+			ActionURL:       resolveFormAction(baseURL, matchedForm),
+			HiddenFields:    matchedFields,
+			NeedsPhoneInput: false,
+		}, true
+	}
+
+	return nil, false
 }

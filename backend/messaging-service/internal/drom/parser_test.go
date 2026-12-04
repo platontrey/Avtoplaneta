@@ -338,3 +338,18 @@ func TestParseCookies_DeduplicatesAndSkipsAttributes(t *testing.T) {
 		t.Errorf("expected uid=42, got %+v", cookies[1])
 	}
 }
+
+func TestIsPhoneLogin(t *testing.T) {
+	if !IsPhoneLogin("+7 (999) 111-22-33") {
+		t.Errorf("expected +7 (999) 111-22-33 to be phone")
+	}
+	if !IsPhoneLogin("89138000000") {
+		t.Errorf("expected 89138000000 to be phone")
+	}
+	if IsPhoneLogin("avto-planeta") {
+		t.Errorf("expected avto-planeta not to be phone")
+	}
+	if IsPhoneLogin("123456") {
+		t.Errorf("expected short numeric login not to be phone")
+	}
+}

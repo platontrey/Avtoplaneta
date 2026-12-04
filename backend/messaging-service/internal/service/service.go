@@ -52,7 +52,7 @@ type MessagingService interface {
 	GetDromMessages(ctx context.Context, dialogID string) ([]domain.DromMessage, *domain.DromDialog, error)
 	SendDromMessage(ctx context.Context, dialogID string, content string) (*domain.DromMessage, error)
 	GetDromAuthStatus(ctx context.Context) (map[string]interface{}, error)
-	LoginDrom(ctx context.Context, login, password, code string) (map[string]interface{}, error)
+	LoginDrom(ctx context.Context, req drom.LoginRequest) (map[string]interface{}, error)
 	SaveDromSession(ctx context.Context, rawSession []byte) error
 }
 
@@ -483,8 +483,8 @@ func (s *messagingService) GetDromAuthStatus(ctx context.Context) (map[string]in
 	return s.dromClient.GetAuthStatus(ctx)
 }
 
-func (s *messagingService) LoginDrom(ctx context.Context, login, password, code string) (map[string]interface{}, error) {
-	return s.dromClient.Login(ctx, login, password, code)
+func (s *messagingService) LoginDrom(ctx context.Context, req drom.LoginRequest) (map[string]interface{}, error) {
+	return s.dromClient.Login(ctx, req)
 }
 
 func (s *messagingService) SaveDromSession(ctx context.Context, rawSession []byte) error {

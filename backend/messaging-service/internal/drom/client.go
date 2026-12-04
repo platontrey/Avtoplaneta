@@ -29,14 +29,16 @@ const (
 	UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
 	secChUA   = `"Not(A:Brand";v="8", "Chromium";v="150", "Google Chrome";v="150"`
 
-	listPath          = "/personal/messaging/inbox-list?ajax=1&fromIndex=0&count=50&list=personal"
-	viewPathFormat    = "/personal/messaging/view?dialogId=%s&json=true&flat-layout=false&ajax=1"
-	postPathFormat    = "/personal/messaging/view?dialogId=%s&ajax=1"
-	signPath          = "/sign"
-	loginPostPath     = "/sign?login_by_password=1"
-	maxBodyBytes      = 5 << 20
-	pendingLoginTTL   = 5 * time.Minute
-	pendingKeyPrefix  = "drom:login:pending:"
+	listPath              = "/personal/messaging/inbox-list?ajax=1&fromIndex=0&count=50&list=personal"
+	viewPathFormat        = "/personal/messaging/view?dialogId=%s&json=true&flat-layout=false&ajax=1"
+	postPathFormat        = "/personal/messaging/view?dialogId=%s&ajax=1"
+	signPath              = "/sign"
+	loginPostPath         = "/sign?login_by_password=1"
+	phoneLoginPostPath    = "/sign?canRecall=1"
+	signRecoverHelperPath = "/sign/recover/helper"
+	maxBodyBytes          = 5 << 20
+	pendingLoginTTL       = 5 * time.Minute
+	pendingKeyPrefix      = "drom:login:pending:"
 )
 
 var (
@@ -44,13 +46,21 @@ var (
 	bulletinJSONRegex = regexp.MustCompile(`["']bullId["']\s*:\s*(\d+)`)
 )
 
+// LoginRequest описывает параметры входа в Drom (по паролю, по номеру телефона и/или 2FA).
+type LoginRequest struct {
+	Login    string
+	Password string
+	Phone    string
+	Code     string
+}
+
 // Client определяет контракт интеграции с сообщениями и авторизацией Drom.ru.
 type Client interface {
 	GetBriefs(ctx context.Context) ([]domain.DromDialog, error)
 	GetMessages(ctx context.Context, dialogID string) ([]domain.DromMessage, *domain.DromDialog, error)
 	SendMessage(ctx context.Context, dialogID, content string) (*domain.DromMessage, error)
 	GetAuthStatus(ctx context.Context) (map[string]interface{}, error)
-	Login(ctx context.Context, login, password, code string) (map[string]interface{}, error)
+	Login(ctx context.Context, req LoginRequest) (map[string]interface{}, error)
 	SaveSession(ctx context.Context, rawSession []byte) error
 }
 

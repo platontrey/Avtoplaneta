@@ -14,6 +14,7 @@ import (
 
 	"messaging-service/internal/config"
 	"messaging-service/internal/domain"
+	"messaging-service/internal/drom"
 )
 
 type mockMessagingService struct {
@@ -121,8 +122,12 @@ func (m *mockMessagingService) SendDromMessage(ctx context.Context, dialogID str
 func (m *mockMessagingService) GetDromAuthStatus(ctx context.Context) (map[string]interface{}, error) {
 	return nil, nil
 }
-func (m *mockMessagingService) LoginDrom(ctx context.Context, login, password, code string) (map[string]interface{}, error) {
-	return nil, nil
+func (m *mockMessagingService) LoginDrom(ctx context.Context, req drom.LoginRequest) (map[string]interface{}, error) {
+	args := m.Called(ctx, req)
+	if v := args.Get(0); v != nil {
+		return v.(map[string]interface{}), args.Error(1)
+	}
+	return nil, args.Error(1)
 }
 func (m *mockMessagingService) SaveDromSession(ctx context.Context, rawSession []byte) error {
 	return nil
@@ -270,4 +275,47 @@ func TestCheckWebSocketOrigin(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, reqQueryMismatch)
 	require.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestLoginDrom_PhoneAndTwoFactorValidation(t *testing.T) {
+	mockSvc := new(mockMessagingService)
+	mockSvc.On("LoginDrom", mock.Anything, drom.LoginRequest{
+		Login: "+79991112233",
+	}).Return(map[string]interface{}{"success": false, "need_code": true}, nil).Once()
+	mockSvc.On("LoginDrom", mock.Anything, drom.LoginRequest{
+		Login: "+79995556677",
+		Phone: "+79995556677",
+	}).Return(map[string]interface{}{"success": false, "need_code": true}, nil).Once()
+
+	r := setupMessagingTestRouter(mockSvc)
+
+	// 1. Passwordless login by phone number in login field
+	w1 := httptest.NewRecorder()
+	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/messaging/drom/auth/login", strings.NewReader(`{"login":"+79991112233"}`))
+	req1.Header.Set("Content-Type", "application/json")
+	req1.Header.Set("X-User-ID", "7")
+	req1.Header.Set("X-User-Role", "admin")
+	r.ServeHTTP(w1, req1)
+	require.Equal(t, http.StatusOK, w1.Code)
+	require.Contains(t, w1.Body.String(), `"need_code":true`)
+
+	// 2. Phone-only request falls back login = phone
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/messaging/drom/auth/login", strings.NewReader(`{"phone":"+79995556677"}`))
+	req2.Header.Set("Content-Type", "application/json")
+	req2.Header.Set("X-User-ID", "7")
+	req2.Header.Set("X-User-Role", "manager")
+	r.ServeHTTP(w2, req2)
+	require.Equal(t, http.StatusOK, w2.Code)
+
+	// 3. Non-phone login without password still rejected
+	w3 := httptest.NewRecorder()
+	req3 := httptest.NewRequest(http.MethodPost, "/api/v1/messaging/drom/auth/login", strings.NewReader(`{"login":"avto-planeta"}`))
+	req3.Header.Set("Content-Type", "application/json")
+	req3.Header.Set("X-User-ID", "7")
+	req3.Header.Set("X-User-Role", "admin")
+	r.ServeHTTP(w3, req3)
+	require.Equal(t, http.StatusBadRequest, w3.Code)
+
+	mockSvc.AssertExpectations(t)
 }
