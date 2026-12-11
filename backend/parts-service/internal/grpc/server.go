@@ -173,6 +173,25 @@ func (s *partsGRPCServer) IncreasePartQuantity(ctx context.Context, req *partsv1
 	return &partsv1.IncreasePartQuantityResponse{Success: true, NewQuantity: int32(part.Quantity)}, nil
 }
 
+// EnsureOrderStockDeducted идемпотентно сверяет нетто-списание по заказу и досписывает недостающую дельту.
+func (s *partsGRPCServer) EnsureOrderStockDeducted(ctx context.Context, req *partsv1.EnsureOrderStockDeductedRequest) (*partsv1.EnsureOrderStockDeductedResponse, error) {
+	items := make([]domain.OrderStockItem, 0, len(req.GetItems()))
+	for _, item := range req.GetItems() {
+		items = append(items, domain.OrderStockItem{
+			PartID:   item.GetPartId(),
+			Quantity: int(item.GetQuantity()),
+		})
+	}
+	deducted, err := s.service.EnsureOrderStockDeducted(ctx, req.GetOrderId(), items)
+	if err != nil {
+		return nil, mapDomainErrorToGRPC(err, "ошибка сверки остатков заказа")
+	}
+	return &partsv1.EnsureOrderStockDeductedResponse{
+		Success:       true,
+		DeductedItems: int32(deducted),
+	}, nil
+}
+
 // AddPart добавляет новую запчасть
 func (s *partsGRPCServer) AddPart(ctx context.Context, req *partsv1.AddPartRequest) (*partsv1.AddPartResponse, error) {
 	part := &domain.Part{

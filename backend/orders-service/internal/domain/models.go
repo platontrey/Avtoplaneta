@@ -182,3 +182,9 @@ type UpdateCustomerInput struct {
 	DiscountPercent float64
 	Notes           string
 }
+
+// OrderStockItem описывает требуемое к списанию количество запчасти в заказе.
+type OrderStockItem struct {
+	PartID   int64
+	Quantity int
+}

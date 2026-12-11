@@ -153,6 +153,9 @@ func (s *inventoryParamsCaptureService) DecreasePartQuantity(context.Context, in
 func (s *inventoryParamsCaptureService) IncreasePartQuantity(context.Context, int64, int, string) error {
 	return s.increaseErr
 }
+func (s *inventoryParamsCaptureService) EnsureOrderStockDeducted(context.Context, int64, []domain.OrderStockItem) (int, error) {
+	return 0, s.decreaseErr
+}
 func (s *inventoryParamsCaptureService) GetTotalEarnings(context.Context) (float64, error) {
 	return s.totalEarnings, nil
 }
@@ -412,4 +415,46 @@ func TestPartsGRPCServerDuplicatePart(t *testing.T) {
 	require.NotEqual(t, created.GetPart().GetId(), dup.GetPart().GetId())
 	require.Equal(t, created.GetPart().GetName(), dup.GetPart().GetName())
 	require.Empty(t, dup.GetPart().GetPhotos())
+}
+
+func TestPartsGRPCServerEnsureOrderStockDeducted(t *testing.T) {
+	t.Run("Success", func(t *testing.T) {
+		svc := &inventoryParamsCaptureService{}
+		srv := NewPartsGRPCServer(svc, nil)
+		resp, err := srv.EnsureOrderStockDeducted(context.Background(), &partsv1.EnsureOrderStockDeductedRequest{
+			OrderId: 123,
+			Items: []*partsv1.OrderStockItem{
+				{PartId: 10, Quantity: 2},
+			},
+		})
+		require.NoError(t, err)
+		require.True(t, resp.GetSuccess())
+	})
+
+	t.Run("MapsDomainErrors", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			err      error
+			wantCode codes.Code
+		}{
+			{"not_found", domain.ErrPartNotFound, codes.NotFound},
+			{"insufficient", domain.ErrInsufficientQuantity, codes.FailedPrecondition},
+			{"marked_for_deletion", domain.ErrPartMarkedForDeletion, codes.FailedPrecondition},
+			{"already_sold", domain.ErrPartAlreadySold, codes.FailedPrecondition},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				svc := &inventoryParamsCaptureService{decreaseErr: tc.err}
+				srv := NewPartsGRPCServer(svc, nil)
+				_, err := srv.EnsureOrderStockDeducted(context.Background(), &partsv1.EnsureOrderStockDeductedRequest{
+					OrderId: 123,
+					Items: []*partsv1.OrderStockItem{
+						{PartId: 10, Quantity: 1},
+					},
+				})
+				require.Error(t, err)
+				require.Equal(t, tc.wantCode, status.Code(err))
+			})
+		}
+	})
 }

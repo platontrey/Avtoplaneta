@@ -144,6 +144,7 @@ func (q *Queries) DeleteOrder(ctx context.Context, id int64) (int64, error) {
 const FindAllOrders = `-- name: FindAllOrders :many
 SELECT id, customer_id, seller_id, part_id, created_at, auto_deleted, status, seller, part, location, buyer_number, status_text, order_number, source, payment_status, warehouse_status, delivery_method, transport_company, tracking_number, notes, discount, completed_at, updated_at FROM orders
 WHERE auto_deleted = FALSE
+  AND status NOT IN ('completed', 'green')
 ORDER BY created_at DESC
 `
 

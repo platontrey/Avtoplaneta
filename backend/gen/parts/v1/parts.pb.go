@@ -1379,6 +1379,162 @@ func (x *IncreasePartQuantityResponse) GetNewQuantity() int32 {
 	return 0
 }
 
+type OrderStockItem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PartId        int64                  `protobuf:"varint,1,opt,name=part_id,json=partId,proto3" json:"part_id,omitempty"`
+	Quantity      int32                  `protobuf:"varint,2,opt,name=quantity,proto3" json:"quantity,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OrderStockItem) Reset() {
+	*x = OrderStockItem{}
+	mi := &file_parts_v1_parts_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OrderStockItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OrderStockItem) ProtoMessage() {}
+
+func (x *OrderStockItem) ProtoReflect() protoreflect.Message {
+	mi := &file_parts_v1_parts_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OrderStockItem.ProtoReflect.Descriptor instead.
+func (*OrderStockItem) Descriptor() ([]byte, []int) {
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *OrderStockItem) GetPartId() int64 {
+	if x != nil {
+		return x.PartId
+	}
+	return 0
+}
+
+func (x *OrderStockItem) GetQuantity() int32 {
+	if x != nil {
+		return x.Quantity
+	}
+	return 0
+}
+
+type EnsureOrderStockDeductedRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OrderId       int64                  `protobuf:"varint,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	Items         []*OrderStockItem      `protobuf:"bytes,2,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EnsureOrderStockDeductedRequest) Reset() {
+	*x = EnsureOrderStockDeductedRequest{}
+	mi := &file_parts_v1_parts_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnsureOrderStockDeductedRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnsureOrderStockDeductedRequest) ProtoMessage() {}
+
+func (x *EnsureOrderStockDeductedRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_parts_v1_parts_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnsureOrderStockDeductedRequest.ProtoReflect.Descriptor instead.
+func (*EnsureOrderStockDeductedRequest) Descriptor() ([]byte, []int) {
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *EnsureOrderStockDeductedRequest) GetOrderId() int64 {
+	if x != nil {
+		return x.OrderId
+	}
+	return 0
+}
+
+func (x *EnsureOrderStockDeductedRequest) GetItems() []*OrderStockItem {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+type EnsureOrderStockDeductedResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Success       bool                   `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
+	DeductedItems int32                  `protobuf:"varint,2,opt,name=deducted_items,json=deductedItems,proto3" json:"deducted_items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EnsureOrderStockDeductedResponse) Reset() {
+	*x = EnsureOrderStockDeductedResponse{}
+	mi := &file_parts_v1_parts_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnsureOrderStockDeductedResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnsureOrderStockDeductedResponse) ProtoMessage() {}
+
+func (x *EnsureOrderStockDeductedResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_parts_v1_parts_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnsureOrderStockDeductedResponse.ProtoReflect.Descriptor instead.
+func (*EnsureOrderStockDeductedResponse) Descriptor() ([]byte, []int) {
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *EnsureOrderStockDeductedResponse) GetSuccess() bool {
+	if x != nil {
+		return x.Success
+	}
+	return false
+}
+
+func (x *EnsureOrderStockDeductedResponse) GetDeductedItems() int32 {
+	if x != nil {
+		return x.DeductedItems
+	}
+	return 0
+}
+
 type AddPartRequest struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1430,7 +1586,7 @@ type AddPartRequest struct {
 
 func (x *AddPartRequest) Reset() {
 	*x = AddPartRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[11]
+	mi := &file_parts_v1_parts_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1442,7 +1598,7 @@ func (x *AddPartRequest) String() string {
 func (*AddPartRequest) ProtoMessage() {}
 
 func (x *AddPartRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[11]
+	mi := &file_parts_v1_parts_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1455,7 +1611,7 @@ func (x *AddPartRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddPartRequest.ProtoReflect.Descriptor instead.
 func (*AddPartRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{11}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *AddPartRequest) GetName() string {
@@ -1754,7 +1910,7 @@ type AddPartResponse struct {
 
 func (x *AddPartResponse) Reset() {
 	*x = AddPartResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[12]
+	mi := &file_parts_v1_parts_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1766,7 +1922,7 @@ func (x *AddPartResponse) String() string {
 func (*AddPartResponse) ProtoMessage() {}
 
 func (x *AddPartResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[12]
+	mi := &file_parts_v1_parts_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1779,7 +1935,7 @@ func (x *AddPartResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddPartResponse.ProtoReflect.Descriptor instead.
 func (*AddPartResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{12}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *AddPartResponse) GetPart() *Part {
@@ -1840,7 +1996,7 @@ type UpdatePartRequest struct {
 
 func (x *UpdatePartRequest) Reset() {
 	*x = UpdatePartRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[13]
+	mi := &file_parts_v1_parts_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1852,7 +2008,7 @@ func (x *UpdatePartRequest) String() string {
 func (*UpdatePartRequest) ProtoMessage() {}
 
 func (x *UpdatePartRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[13]
+	mi := &file_parts_v1_parts_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1865,7 +2021,7 @@ func (x *UpdatePartRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatePartRequest.ProtoReflect.Descriptor instead.
 func (*UpdatePartRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{13}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *UpdatePartRequest) GetId() int64 {
@@ -2171,7 +2327,7 @@ type UpdatePartResponse struct {
 
 func (x *UpdatePartResponse) Reset() {
 	*x = UpdatePartResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[14]
+	mi := &file_parts_v1_parts_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2183,7 +2339,7 @@ func (x *UpdatePartResponse) String() string {
 func (*UpdatePartResponse) ProtoMessage() {}
 
 func (x *UpdatePartResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[14]
+	mi := &file_parts_v1_parts_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2196,7 +2352,7 @@ func (x *UpdatePartResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatePartResponse.ProtoReflect.Descriptor instead.
 func (*UpdatePartResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{14}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *UpdatePartResponse) GetPart() *Part {
@@ -2215,7 +2371,7 @@ type DeletePartRequest struct {
 
 func (x *DeletePartRequest) Reset() {
 	*x = DeletePartRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[15]
+	mi := &file_parts_v1_parts_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2227,7 +2383,7 @@ func (x *DeletePartRequest) String() string {
 func (*DeletePartRequest) ProtoMessage() {}
 
 func (x *DeletePartRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[15]
+	mi := &file_parts_v1_parts_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2240,7 +2396,7 @@ func (x *DeletePartRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePartRequest.ProtoReflect.Descriptor instead.
 func (*DeletePartRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{15}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *DeletePartRequest) GetId() int64 {
@@ -2258,7 +2414,7 @@ type DeletePartResponse struct {
 
 func (x *DeletePartResponse) Reset() {
 	*x = DeletePartResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[16]
+	mi := &file_parts_v1_parts_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2270,7 +2426,7 @@ func (x *DeletePartResponse) String() string {
 func (*DeletePartResponse) ProtoMessage() {}
 
 func (x *DeletePartResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[16]
+	mi := &file_parts_v1_parts_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2283,7 +2439,7 @@ func (x *DeletePartResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePartResponse.ProtoReflect.Descriptor instead.
 func (*DeletePartResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{16}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{19}
 }
 
 type MarkPartForDeletionRequest struct {
@@ -2295,7 +2451,7 @@ type MarkPartForDeletionRequest struct {
 
 func (x *MarkPartForDeletionRequest) Reset() {
 	*x = MarkPartForDeletionRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[17]
+	mi := &file_parts_v1_parts_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2307,7 +2463,7 @@ func (x *MarkPartForDeletionRequest) String() string {
 func (*MarkPartForDeletionRequest) ProtoMessage() {}
 
 func (x *MarkPartForDeletionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[17]
+	mi := &file_parts_v1_parts_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2320,7 +2476,7 @@ func (x *MarkPartForDeletionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MarkPartForDeletionRequest.ProtoReflect.Descriptor instead.
 func (*MarkPartForDeletionRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{17}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *MarkPartForDeletionRequest) GetId() int64 {
@@ -2339,7 +2495,7 @@ type MarkPartForDeletionResponse struct {
 
 func (x *MarkPartForDeletionResponse) Reset() {
 	*x = MarkPartForDeletionResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[18]
+	mi := &file_parts_v1_parts_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2351,7 +2507,7 @@ func (x *MarkPartForDeletionResponse) String() string {
 func (*MarkPartForDeletionResponse) ProtoMessage() {}
 
 func (x *MarkPartForDeletionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[18]
+	mi := &file_parts_v1_parts_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2364,7 +2520,7 @@ func (x *MarkPartForDeletionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MarkPartForDeletionResponse.ProtoReflect.Descriptor instead.
 func (*MarkPartForDeletionResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{18}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *MarkPartForDeletionResponse) GetPart() *Part {
@@ -2386,7 +2542,7 @@ type UploadPartPhotoRequest struct {
 
 func (x *UploadPartPhotoRequest) Reset() {
 	*x = UploadPartPhotoRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[19]
+	mi := &file_parts_v1_parts_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2398,7 +2554,7 @@ func (x *UploadPartPhotoRequest) String() string {
 func (*UploadPartPhotoRequest) ProtoMessage() {}
 
 func (x *UploadPartPhotoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[19]
+	mi := &file_parts_v1_parts_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2411,7 +2567,7 @@ func (x *UploadPartPhotoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadPartPhotoRequest.ProtoReflect.Descriptor instead.
 func (*UploadPartPhotoRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{19}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *UploadPartPhotoRequest) GetPartId() int64 {
@@ -2452,7 +2608,7 @@ type UploadPartPhotoResponse struct {
 
 func (x *UploadPartPhotoResponse) Reset() {
 	*x = UploadPartPhotoResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[20]
+	mi := &file_parts_v1_parts_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2464,7 +2620,7 @@ func (x *UploadPartPhotoResponse) String() string {
 func (*UploadPartPhotoResponse) ProtoMessage() {}
 
 func (x *UploadPartPhotoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[20]
+	mi := &file_parts_v1_parts_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2477,7 +2633,7 @@ func (x *UploadPartPhotoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadPartPhotoResponse.ProtoReflect.Descriptor instead.
 func (*UploadPartPhotoResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{20}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *UploadPartPhotoResponse) GetPhotoUrl() string {
@@ -2504,7 +2660,7 @@ type DeletePartPhotoRequest struct {
 
 func (x *DeletePartPhotoRequest) Reset() {
 	*x = DeletePartPhotoRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[21]
+	mi := &file_parts_v1_parts_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2516,7 +2672,7 @@ func (x *DeletePartPhotoRequest) String() string {
 func (*DeletePartPhotoRequest) ProtoMessage() {}
 
 func (x *DeletePartPhotoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[21]
+	mi := &file_parts_v1_parts_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2529,7 +2685,7 @@ func (x *DeletePartPhotoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePartPhotoRequest.ProtoReflect.Descriptor instead.
 func (*DeletePartPhotoRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{21}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *DeletePartPhotoRequest) GetPartId() int64 {
@@ -2554,7 +2710,7 @@ type DeletePartPhotoResponse struct {
 
 func (x *DeletePartPhotoResponse) Reset() {
 	*x = DeletePartPhotoResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[22]
+	mi := &file_parts_v1_parts_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2566,7 +2722,7 @@ func (x *DeletePartPhotoResponse) String() string {
 func (*DeletePartPhotoResponse) ProtoMessage() {}
 
 func (x *DeletePartPhotoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[22]
+	mi := &file_parts_v1_parts_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2579,7 +2735,7 @@ func (x *DeletePartPhotoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePartPhotoResponse.ProtoReflect.Descriptor instead.
 func (*DeletePartPhotoResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{22}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{25}
 }
 
 type GetStatisticsRequest struct {
@@ -2590,7 +2746,7 @@ type GetStatisticsRequest struct {
 
 func (x *GetStatisticsRequest) Reset() {
 	*x = GetStatisticsRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[23]
+	mi := &file_parts_v1_parts_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2602,7 +2758,7 @@ func (x *GetStatisticsRequest) String() string {
 func (*GetStatisticsRequest) ProtoMessage() {}
 
 func (x *GetStatisticsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[23]
+	mi := &file_parts_v1_parts_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2615,7 +2771,7 @@ func (x *GetStatisticsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStatisticsRequest.ProtoReflect.Descriptor instead.
 func (*GetStatisticsRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{23}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{26}
 }
 
 type CategoryCount struct {
@@ -2628,7 +2784,7 @@ type CategoryCount struct {
 
 func (x *CategoryCount) Reset() {
 	*x = CategoryCount{}
-	mi := &file_parts_v1_parts_proto_msgTypes[24]
+	mi := &file_parts_v1_parts_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2640,7 +2796,7 @@ func (x *CategoryCount) String() string {
 func (*CategoryCount) ProtoMessage() {}
 
 func (x *CategoryCount) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[24]
+	mi := &file_parts_v1_parts_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2653,7 +2809,7 @@ func (x *CategoryCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CategoryCount.ProtoReflect.Descriptor instead.
 func (*CategoryCount) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{24}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *CategoryCount) GetName() string {
@@ -2680,7 +2836,7 @@ type MonthlySales struct {
 
 func (x *MonthlySales) Reset() {
 	*x = MonthlySales{}
-	mi := &file_parts_v1_parts_proto_msgTypes[25]
+	mi := &file_parts_v1_parts_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2692,7 +2848,7 @@ func (x *MonthlySales) String() string {
 func (*MonthlySales) ProtoMessage() {}
 
 func (x *MonthlySales) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[25]
+	mi := &file_parts_v1_parts_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2705,7 +2861,7 @@ func (x *MonthlySales) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MonthlySales.ProtoReflect.Descriptor instead.
 func (*MonthlySales) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{25}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *MonthlySales) GetMonth() string {
@@ -2740,7 +2896,7 @@ type GetStatisticsResponse struct {
 
 func (x *GetStatisticsResponse) Reset() {
 	*x = GetStatisticsResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[26]
+	mi := &file_parts_v1_parts_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2752,7 +2908,7 @@ func (x *GetStatisticsResponse) String() string {
 func (*GetStatisticsResponse) ProtoMessage() {}
 
 func (x *GetStatisticsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[26]
+	mi := &file_parts_v1_parts_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2765,7 +2921,7 @@ func (x *GetStatisticsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStatisticsResponse.ProtoReflect.Descriptor instead.
 func (*GetStatisticsResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{26}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *GetStatisticsResponse) GetTotalParts() int32 {
@@ -2847,7 +3003,7 @@ type UpdateEarningsRequest struct {
 
 func (x *UpdateEarningsRequest) Reset() {
 	*x = UpdateEarningsRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[27]
+	mi := &file_parts_v1_parts_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2859,7 +3015,7 @@ func (x *UpdateEarningsRequest) String() string {
 func (*UpdateEarningsRequest) ProtoMessage() {}
 
 func (x *UpdateEarningsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[27]
+	mi := &file_parts_v1_parts_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2872,7 +3028,7 @@ func (x *UpdateEarningsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateEarningsRequest.ProtoReflect.Descriptor instead.
 func (*UpdateEarningsRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{27}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *UpdateEarningsRequest) GetAmount() float64 {
@@ -2891,7 +3047,7 @@ type UpdateEarningsResponse struct {
 
 func (x *UpdateEarningsResponse) Reset() {
 	*x = UpdateEarningsResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[28]
+	mi := &file_parts_v1_parts_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2903,7 +3059,7 @@ func (x *UpdateEarningsResponse) String() string {
 func (*UpdateEarningsResponse) ProtoMessage() {}
 
 func (x *UpdateEarningsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[28]
+	mi := &file_parts_v1_parts_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2916,7 +3072,7 @@ func (x *UpdateEarningsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateEarningsResponse.ProtoReflect.Descriptor instead.
 func (*UpdateEarningsResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{28}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *UpdateEarningsResponse) GetTotalEarnings() float64 {
@@ -2970,7 +3126,7 @@ type DefectReportPart struct {
 
 func (x *DefectReportPart) Reset() {
 	*x = DefectReportPart{}
-	mi := &file_parts_v1_parts_proto_msgTypes[29]
+	mi := &file_parts_v1_parts_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2982,7 +3138,7 @@ func (x *DefectReportPart) String() string {
 func (*DefectReportPart) ProtoMessage() {}
 
 func (x *DefectReportPart) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[29]
+	mi := &file_parts_v1_parts_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2995,7 +3151,7 @@ func (x *DefectReportPart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DefectReportPart.ProtoReflect.Descriptor instead.
 func (*DefectReportPart) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{29}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *DefectReportPart) GetName() string {
@@ -3276,7 +3432,7 @@ type CreateDefectReportRequest struct {
 
 func (x *CreateDefectReportRequest) Reset() {
 	*x = CreateDefectReportRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[30]
+	mi := &file_parts_v1_parts_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3288,7 +3444,7 @@ func (x *CreateDefectReportRequest) String() string {
 func (*CreateDefectReportRequest) ProtoMessage() {}
 
 func (x *CreateDefectReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[30]
+	mi := &file_parts_v1_parts_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3301,7 +3457,7 @@ func (x *CreateDefectReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateDefectReportRequest.ProtoReflect.Descriptor instead.
 func (*CreateDefectReportRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{30}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *CreateDefectReportRequest) GetBrand() string {
@@ -3453,7 +3609,7 @@ type PreviewDefectReportRequest struct {
 
 func (x *PreviewDefectReportRequest) Reset() {
 	*x = PreviewDefectReportRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[31]
+	mi := &file_parts_v1_parts_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3465,7 +3621,7 @@ func (x *PreviewDefectReportRequest) String() string {
 func (*PreviewDefectReportRequest) ProtoMessage() {}
 
 func (x *PreviewDefectReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[31]
+	mi := &file_parts_v1_parts_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3478,7 +3634,7 @@ func (x *PreviewDefectReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewDefectReportRequest.ProtoReflect.Descriptor instead.
 func (*PreviewDefectReportRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{31}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *PreviewDefectReportRequest) GetBrand() string {
@@ -3597,7 +3753,7 @@ type PreviewDefectReportResponse struct {
 
 func (x *PreviewDefectReportResponse) Reset() {
 	*x = PreviewDefectReportResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[32]
+	mi := &file_parts_v1_parts_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3609,7 +3765,7 @@ func (x *PreviewDefectReportResponse) String() string {
 func (*PreviewDefectReportResponse) ProtoMessage() {}
 
 func (x *PreviewDefectReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[32]
+	mi := &file_parts_v1_parts_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3622,7 +3778,7 @@ func (x *PreviewDefectReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewDefectReportResponse.ProtoReflect.Descriptor instead.
 func (*PreviewDefectReportResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{32}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *PreviewDefectReportResponse) GetCatalogVersion() string {
@@ -3660,7 +3816,7 @@ type CreateDefectReportResponse struct {
 
 func (x *CreateDefectReportResponse) Reset() {
 	*x = CreateDefectReportResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[33]
+	mi := &file_parts_v1_parts_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3672,7 +3828,7 @@ func (x *CreateDefectReportResponse) String() string {
 func (*CreateDefectReportResponse) ProtoMessage() {}
 
 func (x *CreateDefectReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[33]
+	mi := &file_parts_v1_parts_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3685,7 +3841,7 @@ func (x *CreateDefectReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateDefectReportResponse.ProtoReflect.Descriptor instead.
 func (*CreateDefectReportResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{33}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{36}
 }
 
 // Deprecated: Marked as deprecated in parts/v1/parts.proto.
@@ -3726,7 +3882,7 @@ type ListPartsForExportRequest struct {
 
 func (x *ListPartsForExportRequest) Reset() {
 	*x = ListPartsForExportRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[34]
+	mi := &file_parts_v1_parts_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3738,7 +3894,7 @@ func (x *ListPartsForExportRequest) String() string {
 func (*ListPartsForExportRequest) ProtoMessage() {}
 
 func (x *ListPartsForExportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[34]
+	mi := &file_parts_v1_parts_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3751,7 +3907,7 @@ func (x *ListPartsForExportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPartsForExportRequest.ProtoReflect.Descriptor instead.
 func (*ListPartsForExportRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{34}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{37}
 }
 
 type ListPartsForExportResponse struct {
@@ -3763,7 +3919,7 @@ type ListPartsForExportResponse struct {
 
 func (x *ListPartsForExportResponse) Reset() {
 	*x = ListPartsForExportResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[35]
+	mi := &file_parts_v1_parts_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3775,7 +3931,7 @@ func (x *ListPartsForExportResponse) String() string {
 func (*ListPartsForExportResponse) ProtoMessage() {}
 
 func (x *ListPartsForExportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[35]
+	mi := &file_parts_v1_parts_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3788,7 +3944,7 @@ func (x *ListPartsForExportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPartsForExportResponse.ProtoReflect.Descriptor instead.
 func (*ListPartsForExportResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{35}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ListPartsForExportResponse) GetPart() *Part {
@@ -3806,7 +3962,7 @@ type InventoryVersionRequest struct {
 
 func (x *InventoryVersionRequest) Reset() {
 	*x = InventoryVersionRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[36]
+	mi := &file_parts_v1_parts_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3818,7 +3974,7 @@ func (x *InventoryVersionRequest) String() string {
 func (*InventoryVersionRequest) ProtoMessage() {}
 
 func (x *InventoryVersionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[36]
+	mi := &file_parts_v1_parts_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3831,7 +3987,7 @@ func (x *InventoryVersionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InventoryVersionRequest.ProtoReflect.Descriptor instead.
 func (*InventoryVersionRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{36}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{39}
 }
 
 type InventoryVersionResponse struct {
@@ -3843,7 +3999,7 @@ type InventoryVersionResponse struct {
 
 func (x *InventoryVersionResponse) Reset() {
 	*x = InventoryVersionResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[37]
+	mi := &file_parts_v1_parts_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3855,7 +4011,7 @@ func (x *InventoryVersionResponse) String() string {
 func (*InventoryVersionResponse) ProtoMessage() {}
 
 func (x *InventoryVersionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[37]
+	mi := &file_parts_v1_parts_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3868,7 +4024,7 @@ func (x *InventoryVersionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InventoryVersionResponse.ProtoReflect.Descriptor instead.
 func (*InventoryVersionResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{37}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *InventoryVersionResponse) GetVersion() string {
@@ -3889,7 +4045,7 @@ type BulkDeletePartsRequest struct {
 
 func (x *BulkDeletePartsRequest) Reset() {
 	*x = BulkDeletePartsRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[38]
+	mi := &file_parts_v1_parts_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3901,7 +4057,7 @@ func (x *BulkDeletePartsRequest) String() string {
 func (*BulkDeletePartsRequest) ProtoMessage() {}
 
 func (x *BulkDeletePartsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[38]
+	mi := &file_parts_v1_parts_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3914,7 +4070,7 @@ func (x *BulkDeletePartsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BulkDeletePartsRequest.ProtoReflect.Descriptor instead.
 func (*BulkDeletePartsRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{38}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *BulkDeletePartsRequest) GetIds() []int64 {
@@ -3947,7 +4103,7 @@ type BulkDeletePartsResponse struct {
 
 func (x *BulkDeletePartsResponse) Reset() {
 	*x = BulkDeletePartsResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[39]
+	mi := &file_parts_v1_parts_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3959,7 +4115,7 @@ func (x *BulkDeletePartsResponse) String() string {
 func (*BulkDeletePartsResponse) ProtoMessage() {}
 
 func (x *BulkDeletePartsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[39]
+	mi := &file_parts_v1_parts_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3972,7 +4128,7 @@ func (x *BulkDeletePartsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BulkDeletePartsResponse.ProtoReflect.Descriptor instead.
 func (*BulkDeletePartsResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{39}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *BulkDeletePartsResponse) GetDeletedCount() int32 {
@@ -3992,7 +4148,7 @@ type BulkPriceOperation struct {
 
 func (x *BulkPriceOperation) Reset() {
 	*x = BulkPriceOperation{}
-	mi := &file_parts_v1_parts_proto_msgTypes[40]
+	mi := &file_parts_v1_parts_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4004,7 +4160,7 @@ func (x *BulkPriceOperation) String() string {
 func (*BulkPriceOperation) ProtoMessage() {}
 
 func (x *BulkPriceOperation) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[40]
+	mi := &file_parts_v1_parts_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4017,7 +4173,7 @@ func (x *BulkPriceOperation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BulkPriceOperation.ProtoReflect.Descriptor instead.
 func (*BulkPriceOperation) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{40}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *BulkPriceOperation) GetMode() PriceOperationMode {
@@ -4083,7 +4239,7 @@ type BulkFieldOperations struct {
 
 func (x *BulkFieldOperations) Reset() {
 	*x = BulkFieldOperations{}
-	mi := &file_parts_v1_parts_proto_msgTypes[41]
+	mi := &file_parts_v1_parts_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4095,7 +4251,7 @@ func (x *BulkFieldOperations) String() string {
 func (*BulkFieldOperations) ProtoMessage() {}
 
 func (x *BulkFieldOperations) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[41]
+	mi := &file_parts_v1_parts_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4108,7 +4264,7 @@ func (x *BulkFieldOperations) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BulkFieldOperations.ProtoReflect.Descriptor instead.
 func (*BulkFieldOperations) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{41}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *BulkFieldOperations) GetPrice() *BulkPriceOperation {
@@ -4409,7 +4565,7 @@ type BulkUpdateScope struct {
 
 func (x *BulkUpdateScope) Reset() {
 	*x = BulkUpdateScope{}
-	mi := &file_parts_v1_parts_proto_msgTypes[42]
+	mi := &file_parts_v1_parts_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4421,7 +4577,7 @@ func (x *BulkUpdateScope) String() string {
 func (*BulkUpdateScope) ProtoMessage() {}
 
 func (x *BulkUpdateScope) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[42]
+	mi := &file_parts_v1_parts_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4434,7 +4590,7 @@ func (x *BulkUpdateScope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BulkUpdateScope.ProtoReflect.Descriptor instead.
 func (*BulkUpdateScope) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{42}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *BulkUpdateScope) GetType() BulkScopeType {
@@ -4468,7 +4624,7 @@ type BulkUpdatePartData struct {
 
 func (x *BulkUpdatePartData) Reset() {
 	*x = BulkUpdatePartData{}
-	mi := &file_parts_v1_parts_proto_msgTypes[43]
+	mi := &file_parts_v1_parts_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4480,7 +4636,7 @@ func (x *BulkUpdatePartData) String() string {
 func (*BulkUpdatePartData) ProtoMessage() {}
 
 func (x *BulkUpdatePartData) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[43]
+	mi := &file_parts_v1_parts_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4493,7 +4649,7 @@ func (x *BulkUpdatePartData) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BulkUpdatePartData.ProtoReflect.Descriptor instead.
 func (*BulkUpdatePartData) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{43}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *BulkUpdatePartData) GetId() int64 {
@@ -4522,7 +4678,7 @@ type BulkUpdatePartsRequest struct {
 
 func (x *BulkUpdatePartsRequest) Reset() {
 	*x = BulkUpdatePartsRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[44]
+	mi := &file_parts_v1_parts_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4534,7 +4690,7 @@ func (x *BulkUpdatePartsRequest) String() string {
 func (*BulkUpdatePartsRequest) ProtoMessage() {}
 
 func (x *BulkUpdatePartsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[44]
+	mi := &file_parts_v1_parts_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4547,7 +4703,7 @@ func (x *BulkUpdatePartsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BulkUpdatePartsRequest.ProtoReflect.Descriptor instead.
 func (*BulkUpdatePartsRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{44}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *BulkUpdatePartsRequest) GetParts() []*BulkUpdatePartData {
@@ -4587,7 +4743,7 @@ type BulkUpdatePartsResponse struct {
 
 func (x *BulkUpdatePartsResponse) Reset() {
 	*x = BulkUpdatePartsResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[45]
+	mi := &file_parts_v1_parts_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4599,7 +4755,7 @@ func (x *BulkUpdatePartsResponse) String() string {
 func (*BulkUpdatePartsResponse) ProtoMessage() {}
 
 func (x *BulkUpdatePartsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[45]
+	mi := &file_parts_v1_parts_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4612,7 +4768,7 @@ func (x *BulkUpdatePartsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BulkUpdatePartsResponse.ProtoReflect.Descriptor instead.
 func (*BulkUpdatePartsResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{45}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *BulkUpdatePartsResponse) GetUpdatedCount() int32 {
@@ -4630,7 +4786,7 @@ type GetSupplierCodesRequest struct {
 
 func (x *GetSupplierCodesRequest) Reset() {
 	*x = GetSupplierCodesRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[46]
+	mi := &file_parts_v1_parts_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4642,7 +4798,7 @@ func (x *GetSupplierCodesRequest) String() string {
 func (*GetSupplierCodesRequest) ProtoMessage() {}
 
 func (x *GetSupplierCodesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[46]
+	mi := &file_parts_v1_parts_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4655,7 +4811,7 @@ func (x *GetSupplierCodesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSupplierCodesRequest.ProtoReflect.Descriptor instead.
 func (*GetSupplierCodesRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{46}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{49}
 }
 
 type GetSupplierCodesResponse struct {
@@ -4667,7 +4823,7 @@ type GetSupplierCodesResponse struct {
 
 func (x *GetSupplierCodesResponse) Reset() {
 	*x = GetSupplierCodesResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[47]
+	mi := &file_parts_v1_parts_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4679,7 +4835,7 @@ func (x *GetSupplierCodesResponse) String() string {
 func (*GetSupplierCodesResponse) ProtoMessage() {}
 
 func (x *GetSupplierCodesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[47]
+	mi := &file_parts_v1_parts_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4692,7 +4848,7 @@ func (x *GetSupplierCodesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSupplierCodesResponse.ProtoReflect.Descriptor instead.
 func (*GetSupplierCodesResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{47}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *GetSupplierCodesResponse) GetCodes() []string {
@@ -4711,7 +4867,7 @@ type DeleteZeroQuantityPartsRequest struct {
 
 func (x *DeleteZeroQuantityPartsRequest) Reset() {
 	*x = DeleteZeroQuantityPartsRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[48]
+	mi := &file_parts_v1_parts_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4723,7 +4879,7 @@ func (x *DeleteZeroQuantityPartsRequest) String() string {
 func (*DeleteZeroQuantityPartsRequest) ProtoMessage() {}
 
 func (x *DeleteZeroQuantityPartsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[48]
+	mi := &file_parts_v1_parts_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4736,7 +4892,7 @@ func (x *DeleteZeroQuantityPartsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteZeroQuantityPartsRequest.ProtoReflect.Descriptor instead.
 func (*DeleteZeroQuantityPartsRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{48}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *DeleteZeroQuantityPartsRequest) GetSupplierCode() string {
@@ -4755,7 +4911,7 @@ type DeleteZeroQuantityPartsResponse struct {
 
 func (x *DeleteZeroQuantityPartsResponse) Reset() {
 	*x = DeleteZeroQuantityPartsResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[49]
+	mi := &file_parts_v1_parts_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4767,7 +4923,7 @@ func (x *DeleteZeroQuantityPartsResponse) String() string {
 func (*DeleteZeroQuantityPartsResponse) ProtoMessage() {}
 
 func (x *DeleteZeroQuantityPartsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[49]
+	mi := &file_parts_v1_parts_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4780,7 +4936,7 @@ func (x *DeleteZeroQuantityPartsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteZeroQuantityPartsResponse.ProtoReflect.Descriptor instead.
 func (*DeleteZeroQuantityPartsResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{49}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *DeleteZeroQuantityPartsResponse) GetDeletedCount() int32 {
@@ -4801,7 +4957,7 @@ type Shelf struct {
 
 func (x *Shelf) Reset() {
 	*x = Shelf{}
-	mi := &file_parts_v1_parts_proto_msgTypes[50]
+	mi := &file_parts_v1_parts_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4813,7 +4969,7 @@ func (x *Shelf) String() string {
 func (*Shelf) ProtoMessage() {}
 
 func (x *Shelf) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[50]
+	mi := &file_parts_v1_parts_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4826,7 +4982,7 @@ func (x *Shelf) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Shelf.ProtoReflect.Descriptor instead.
 func (*Shelf) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{50}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *Shelf) GetId() int64 {
@@ -4858,7 +5014,7 @@ type GetShelvesRequest struct {
 
 func (x *GetShelvesRequest) Reset() {
 	*x = GetShelvesRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[51]
+	mi := &file_parts_v1_parts_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4870,7 +5026,7 @@ func (x *GetShelvesRequest) String() string {
 func (*GetShelvesRequest) ProtoMessage() {}
 
 func (x *GetShelvesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[51]
+	mi := &file_parts_v1_parts_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4883,7 +5039,7 @@ func (x *GetShelvesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetShelvesRequest.ProtoReflect.Descriptor instead.
 func (*GetShelvesRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{51}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{54}
 }
 
 type GetShelvesResponse struct {
@@ -4895,7 +5051,7 @@ type GetShelvesResponse struct {
 
 func (x *GetShelvesResponse) Reset() {
 	*x = GetShelvesResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[52]
+	mi := &file_parts_v1_parts_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4907,7 +5063,7 @@ func (x *GetShelvesResponse) String() string {
 func (*GetShelvesResponse) ProtoMessage() {}
 
 func (x *GetShelvesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[52]
+	mi := &file_parts_v1_parts_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4920,7 +5076,7 @@ func (x *GetShelvesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetShelvesResponse.ProtoReflect.Descriptor instead.
 func (*GetShelvesResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{52}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *GetShelvesResponse) GetShelves() []*Shelf {
@@ -4939,7 +5095,7 @@ type CreateShelfRequest struct {
 
 func (x *CreateShelfRequest) Reset() {
 	*x = CreateShelfRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[53]
+	mi := &file_parts_v1_parts_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4951,7 +5107,7 @@ func (x *CreateShelfRequest) String() string {
 func (*CreateShelfRequest) ProtoMessage() {}
 
 func (x *CreateShelfRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[53]
+	mi := &file_parts_v1_parts_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4964,7 +5120,7 @@ func (x *CreateShelfRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateShelfRequest.ProtoReflect.Descriptor instead.
 func (*CreateShelfRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{53}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *CreateShelfRequest) GetName() string {
@@ -4983,7 +5139,7 @@ type CreateShelfResponse struct {
 
 func (x *CreateShelfResponse) Reset() {
 	*x = CreateShelfResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[54]
+	mi := &file_parts_v1_parts_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4995,7 +5151,7 @@ func (x *CreateShelfResponse) String() string {
 func (*CreateShelfResponse) ProtoMessage() {}
 
 func (x *CreateShelfResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[54]
+	mi := &file_parts_v1_parts_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5008,7 +5164,7 @@ func (x *CreateShelfResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateShelfResponse.ProtoReflect.Descriptor instead.
 func (*CreateShelfResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{54}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *CreateShelfResponse) GetShelf() *Shelf {
@@ -5027,7 +5183,7 @@ type DeleteShelfRequest struct {
 
 func (x *DeleteShelfRequest) Reset() {
 	*x = DeleteShelfRequest{}
-	mi := &file_parts_v1_parts_proto_msgTypes[55]
+	mi := &file_parts_v1_parts_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5039,7 +5195,7 @@ func (x *DeleteShelfRequest) String() string {
 func (*DeleteShelfRequest) ProtoMessage() {}
 
 func (x *DeleteShelfRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[55]
+	mi := &file_parts_v1_parts_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5052,7 +5208,7 @@ func (x *DeleteShelfRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteShelfRequest.ProtoReflect.Descriptor instead.
 func (*DeleteShelfRequest) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{55}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *DeleteShelfRequest) GetId() int64 {
@@ -5071,7 +5227,7 @@ type DeleteShelfResponse struct {
 
 func (x *DeleteShelfResponse) Reset() {
 	*x = DeleteShelfResponse{}
-	mi := &file_parts_v1_parts_proto_msgTypes[56]
+	mi := &file_parts_v1_parts_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5083,7 +5239,7 @@ func (x *DeleteShelfResponse) String() string {
 func (*DeleteShelfResponse) ProtoMessage() {}
 
 func (x *DeleteShelfResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parts_v1_parts_proto_msgTypes[56]
+	mi := &file_parts_v1_parts_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5096,7 +5252,7 @@ func (x *DeleteShelfResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteShelfResponse.ProtoReflect.Descriptor instead.
 func (*DeleteShelfResponse) Descriptor() ([]byte, []int) {
-	return file_parts_v1_parts_proto_rawDescGZIP(), []int{56}
+	return file_parts_v1_parts_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *DeleteShelfResponse) GetSuccess() bool {
@@ -5245,7 +5401,16 @@ const file_parts_v1_parts_proto_rawDesc = "" +
 	"\foperation_id\x18\x03 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\voperationId\"[\n" +
 	"\x1cIncreasePartQuantityResponse\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12!\n" +
-	"\fnew_quantity\x18\x02 \x01(\x05R\vnewQuantity\"\x87\n" +
+	"\fnew_quantity\x18\x02 \x01(\x05R\vnewQuantity\"W\n" +
+	"\x0eOrderStockItem\x12 \n" +
+	"\apart_id\x18\x01 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\x06partId\x12#\n" +
+	"\bquantity\x18\x02 \x01(\x05B\a\xbaH\x04\x1a\x02 \x00R\bquantity\"u\n" +
+	"\x1fEnsureOrderStockDeductedRequest\x12\"\n" +
+	"\border_id\x18\x01 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\aorderId\x12.\n" +
+	"\x05items\x18\x02 \x03(\v2\x18.parts.v1.OrderStockItemR\x05items\"c\n" +
+	" EnsureOrderStockDeductedResponse\x12\x18\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\x12%\n" +
+	"\x0ededucted_items\x18\x02 \x01(\x05R\rdeductedItems\"\x87\n" +
 	"\n" +
 	"\x0eAddPartRequest\x12\x1b\n" +
 	"\x04name\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x04name\x12#\n" +
@@ -5691,7 +5856,7 @@ const file_parts_v1_parts_proto_rawDesc = "" +
 	"\rBulkScopeType\x12\x1f\n" +
 	"\x1bBULK_SCOPE_TYPE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13BULK_SCOPE_TYPE_IDS\x10\x01\x12\x1a\n" +
-	"\x16BULK_SCOPE_TYPE_FILTER\x10\x022\xd6\x16\n" +
+	"\x16BULK_SCOPE_TYPE_FILTER\x10\x022\xcb\x17\n" +
 	"\fPartsService\x12h\n" +
 	"\fGetInventory\x12\x1d.parts.v1.GetInventoryRequest\x1a\x1e.parts.v1.GetInventoryResponse\"\x19\x82\xd3\xe4\x93\x02\x13\x12\x11/api/v1/inventory\x12^\n" +
 	"\aAddPart\x12\x18.parts.v1.AddPartRequest\x1a\x19.parts.v1.AddPartResponse\"\x1e\x82\xd3\xe4\x93\x02\x18:\x01*b\x04part\"\r/api/v1/parts\x12l\n" +
@@ -5703,7 +5868,8 @@ const file_parts_v1_parts_proto_rawDesc = "" +
 	"\aGetPart\x12\x18.parts.v1.GetPartRequest\x1a\x19.parts.v1.GetPartResponse\"%\x82\xd3\xe4\x93\x02\x1fb\x04part\x12\x17/api/v1/parts/item/{id}\x12|\n" +
 	"\rDuplicatePart\x12\x1e.parts.v1.DuplicatePartRequest\x1a\x1f.parts.v1.DuplicatePartResponse\"*\x82\xd3\xe4\x93\x02$b\x04part\"\x1c/api/v1/parts/{id}/duplicate\x12\x8d\x01\n" +
 	"\x14DecreasePartQuantity\x12%.parts.v1.DecreasePartQuantityRequest\x1a&.parts.v1.DecreasePartQuantityResponse\"&\x82\xd3\xe4\x93\x02 :\x01*\"\x1b/api/v1/parts/{id}/decrease\x12\x8d\x01\n" +
-	"\x14IncreasePartQuantity\x12%.parts.v1.IncreasePartQuantityRequest\x1a&.parts.v1.IncreasePartQuantityResponse\"&\x82\xd3\xe4\x93\x02 :\x01*\"\x1b/api/v1/parts/{id}/increase\x12Z\n" +
+	"\x14IncreasePartQuantity\x12%.parts.v1.IncreasePartQuantityRequest\x1a&.parts.v1.IncreasePartQuantityResponse\"&\x82\xd3\xe4\x93\x02 :\x01*\"\x1b/api/v1/parts/{id}/increase\x12s\n" +
+	"\x18EnsureOrderStockDeducted\x12).parts.v1.EnsureOrderStockDeductedRequest\x1a*.parts.v1.EnsureOrderStockDeductedResponse\"\x00\x12Z\n" +
 	"\x0fUploadPartPhoto\x12 .parts.v1.UploadPartPhotoRequest\x1a!.parts.v1.UploadPartPhotoResponse\"\x00(\x01\x12}\n" +
 	"\x0fDeletePartPhoto\x12 .parts.v1.DeletePartPhotoRequest\x1a!.parts.v1.DeletePartPhotoResponse\"%\x82\xd3\xe4\x93\x02\x1f*\x1d/api/v1/parts/{part_id}/photo\x12l\n" +
 	"\rGetStatistics\x12\x1e.parts.v1.GetStatisticsRequest\x1a\x1f.parts.v1.GetStatisticsResponse\"\x1a\x82\xd3\xe4\x93\x02\x14\x12\x12/api/v1/statistics\x12{\n" +
@@ -5734,150 +5900,156 @@ func file_parts_v1_parts_proto_rawDescGZIP() []byte {
 }
 
 var file_parts_v1_parts_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_parts_v1_parts_proto_msgTypes = make([]protoimpl.MessageInfo, 58)
+var file_parts_v1_parts_proto_msgTypes = make([]protoimpl.MessageInfo, 61)
 var file_parts_v1_parts_proto_goTypes = []any{
-	(PriceOperationMode)(0),                 // 0: parts.v1.PriceOperationMode
-	(BulkScopeType)(0),                      // 1: parts.v1.BulkScopeType
-	(*Part)(nil),                            // 2: parts.v1.Part
-	(*GetInventoryRequest)(nil),             // 3: parts.v1.GetInventoryRequest
-	(*GetInventoryResponse)(nil),            // 4: parts.v1.GetInventoryResponse
-	(*GetPartRequest)(nil),                  // 5: parts.v1.GetPartRequest
-	(*GetPartResponse)(nil),                 // 6: parts.v1.GetPartResponse
-	(*DuplicatePartRequest)(nil),            // 7: parts.v1.DuplicatePartRequest
-	(*DuplicatePartResponse)(nil),           // 8: parts.v1.DuplicatePartResponse
-	(*DecreasePartQuantityRequest)(nil),     // 9: parts.v1.DecreasePartQuantityRequest
-	(*DecreasePartQuantityResponse)(nil),    // 10: parts.v1.DecreasePartQuantityResponse
-	(*IncreasePartQuantityRequest)(nil),     // 11: parts.v1.IncreasePartQuantityRequest
-	(*IncreasePartQuantityResponse)(nil),    // 12: parts.v1.IncreasePartQuantityResponse
-	(*AddPartRequest)(nil),                  // 13: parts.v1.AddPartRequest
-	(*AddPartResponse)(nil),                 // 14: parts.v1.AddPartResponse
-	(*UpdatePartRequest)(nil),               // 15: parts.v1.UpdatePartRequest
-	(*UpdatePartResponse)(nil),              // 16: parts.v1.UpdatePartResponse
-	(*DeletePartRequest)(nil),               // 17: parts.v1.DeletePartRequest
-	(*DeletePartResponse)(nil),              // 18: parts.v1.DeletePartResponse
-	(*MarkPartForDeletionRequest)(nil),      // 19: parts.v1.MarkPartForDeletionRequest
-	(*MarkPartForDeletionResponse)(nil),     // 20: parts.v1.MarkPartForDeletionResponse
-	(*UploadPartPhotoRequest)(nil),          // 21: parts.v1.UploadPartPhotoRequest
-	(*UploadPartPhotoResponse)(nil),         // 22: parts.v1.UploadPartPhotoResponse
-	(*DeletePartPhotoRequest)(nil),          // 23: parts.v1.DeletePartPhotoRequest
-	(*DeletePartPhotoResponse)(nil),         // 24: parts.v1.DeletePartPhotoResponse
-	(*GetStatisticsRequest)(nil),            // 25: parts.v1.GetStatisticsRequest
-	(*CategoryCount)(nil),                   // 26: parts.v1.CategoryCount
-	(*MonthlySales)(nil),                    // 27: parts.v1.MonthlySales
-	(*GetStatisticsResponse)(nil),           // 28: parts.v1.GetStatisticsResponse
-	(*UpdateEarningsRequest)(nil),           // 29: parts.v1.UpdateEarningsRequest
-	(*UpdateEarningsResponse)(nil),          // 30: parts.v1.UpdateEarningsResponse
-	(*DefectReportPart)(nil),                // 31: parts.v1.DefectReportPart
-	(*CreateDefectReportRequest)(nil),       // 32: parts.v1.CreateDefectReportRequest
-	(*PreviewDefectReportRequest)(nil),      // 33: parts.v1.PreviewDefectReportRequest
-	(*PreviewDefectReportResponse)(nil),     // 34: parts.v1.PreviewDefectReportResponse
-	(*CreateDefectReportResponse)(nil),      // 35: parts.v1.CreateDefectReportResponse
-	(*ListPartsForExportRequest)(nil),       // 36: parts.v1.ListPartsForExportRequest
-	(*ListPartsForExportResponse)(nil),      // 37: parts.v1.ListPartsForExportResponse
-	(*InventoryVersionRequest)(nil),         // 38: parts.v1.InventoryVersionRequest
-	(*InventoryVersionResponse)(nil),        // 39: parts.v1.InventoryVersionResponse
-	(*BulkDeletePartsRequest)(nil),          // 40: parts.v1.BulkDeletePartsRequest
-	(*BulkDeletePartsResponse)(nil),         // 41: parts.v1.BulkDeletePartsResponse
-	(*BulkPriceOperation)(nil),              // 42: parts.v1.BulkPriceOperation
-	(*BulkFieldOperations)(nil),             // 43: parts.v1.BulkFieldOperations
-	(*BulkUpdateScope)(nil),                 // 44: parts.v1.BulkUpdateScope
-	(*BulkUpdatePartData)(nil),              // 45: parts.v1.BulkUpdatePartData
-	(*BulkUpdatePartsRequest)(nil),          // 46: parts.v1.BulkUpdatePartsRequest
-	(*BulkUpdatePartsResponse)(nil),         // 47: parts.v1.BulkUpdatePartsResponse
-	(*GetSupplierCodesRequest)(nil),         // 48: parts.v1.GetSupplierCodesRequest
-	(*GetSupplierCodesResponse)(nil),        // 49: parts.v1.GetSupplierCodesResponse
-	(*DeleteZeroQuantityPartsRequest)(nil),  // 50: parts.v1.DeleteZeroQuantityPartsRequest
-	(*DeleteZeroQuantityPartsResponse)(nil), // 51: parts.v1.DeleteZeroQuantityPartsResponse
-	(*Shelf)(nil),                           // 52: parts.v1.Shelf
-	(*GetShelvesRequest)(nil),               // 53: parts.v1.GetShelvesRequest
-	(*GetShelvesResponse)(nil),              // 54: parts.v1.GetShelvesResponse
-	(*CreateShelfRequest)(nil),              // 55: parts.v1.CreateShelfRequest
-	(*CreateShelfResponse)(nil),             // 56: parts.v1.CreateShelfResponse
-	(*DeleteShelfRequest)(nil),              // 57: parts.v1.DeleteShelfRequest
-	(*DeleteShelfResponse)(nil),             // 58: parts.v1.DeleteShelfResponse
-	nil,                                     // 59: parts.v1.BulkUpdatePartData.FieldsEntry
-	(*timestamppb.Timestamp)(nil),           // 60: google.protobuf.Timestamp
+	(PriceOperationMode)(0),                  // 0: parts.v1.PriceOperationMode
+	(BulkScopeType)(0),                       // 1: parts.v1.BulkScopeType
+	(*Part)(nil),                             // 2: parts.v1.Part
+	(*GetInventoryRequest)(nil),              // 3: parts.v1.GetInventoryRequest
+	(*GetInventoryResponse)(nil),             // 4: parts.v1.GetInventoryResponse
+	(*GetPartRequest)(nil),                   // 5: parts.v1.GetPartRequest
+	(*GetPartResponse)(nil),                  // 6: parts.v1.GetPartResponse
+	(*DuplicatePartRequest)(nil),             // 7: parts.v1.DuplicatePartRequest
+	(*DuplicatePartResponse)(nil),            // 8: parts.v1.DuplicatePartResponse
+	(*DecreasePartQuantityRequest)(nil),      // 9: parts.v1.DecreasePartQuantityRequest
+	(*DecreasePartQuantityResponse)(nil),     // 10: parts.v1.DecreasePartQuantityResponse
+	(*IncreasePartQuantityRequest)(nil),      // 11: parts.v1.IncreasePartQuantityRequest
+	(*IncreasePartQuantityResponse)(nil),     // 12: parts.v1.IncreasePartQuantityResponse
+	(*OrderStockItem)(nil),                   // 13: parts.v1.OrderStockItem
+	(*EnsureOrderStockDeductedRequest)(nil),  // 14: parts.v1.EnsureOrderStockDeductedRequest
+	(*EnsureOrderStockDeductedResponse)(nil), // 15: parts.v1.EnsureOrderStockDeductedResponse
+	(*AddPartRequest)(nil),                   // 16: parts.v1.AddPartRequest
+	(*AddPartResponse)(nil),                  // 17: parts.v1.AddPartResponse
+	(*UpdatePartRequest)(nil),                // 18: parts.v1.UpdatePartRequest
+	(*UpdatePartResponse)(nil),               // 19: parts.v1.UpdatePartResponse
+	(*DeletePartRequest)(nil),                // 20: parts.v1.DeletePartRequest
+	(*DeletePartResponse)(nil),               // 21: parts.v1.DeletePartResponse
+	(*MarkPartForDeletionRequest)(nil),       // 22: parts.v1.MarkPartForDeletionRequest
+	(*MarkPartForDeletionResponse)(nil),      // 23: parts.v1.MarkPartForDeletionResponse
+	(*UploadPartPhotoRequest)(nil),           // 24: parts.v1.UploadPartPhotoRequest
+	(*UploadPartPhotoResponse)(nil),          // 25: parts.v1.UploadPartPhotoResponse
+	(*DeletePartPhotoRequest)(nil),           // 26: parts.v1.DeletePartPhotoRequest
+	(*DeletePartPhotoResponse)(nil),          // 27: parts.v1.DeletePartPhotoResponse
+	(*GetStatisticsRequest)(nil),             // 28: parts.v1.GetStatisticsRequest
+	(*CategoryCount)(nil),                    // 29: parts.v1.CategoryCount
+	(*MonthlySales)(nil),                     // 30: parts.v1.MonthlySales
+	(*GetStatisticsResponse)(nil),            // 31: parts.v1.GetStatisticsResponse
+	(*UpdateEarningsRequest)(nil),            // 32: parts.v1.UpdateEarningsRequest
+	(*UpdateEarningsResponse)(nil),           // 33: parts.v1.UpdateEarningsResponse
+	(*DefectReportPart)(nil),                 // 34: parts.v1.DefectReportPart
+	(*CreateDefectReportRequest)(nil),        // 35: parts.v1.CreateDefectReportRequest
+	(*PreviewDefectReportRequest)(nil),       // 36: parts.v1.PreviewDefectReportRequest
+	(*PreviewDefectReportResponse)(nil),      // 37: parts.v1.PreviewDefectReportResponse
+	(*CreateDefectReportResponse)(nil),       // 38: parts.v1.CreateDefectReportResponse
+	(*ListPartsForExportRequest)(nil),        // 39: parts.v1.ListPartsForExportRequest
+	(*ListPartsForExportResponse)(nil),       // 40: parts.v1.ListPartsForExportResponse
+	(*InventoryVersionRequest)(nil),          // 41: parts.v1.InventoryVersionRequest
+	(*InventoryVersionResponse)(nil),         // 42: parts.v1.InventoryVersionResponse
+	(*BulkDeletePartsRequest)(nil),           // 43: parts.v1.BulkDeletePartsRequest
+	(*BulkDeletePartsResponse)(nil),          // 44: parts.v1.BulkDeletePartsResponse
+	(*BulkPriceOperation)(nil),               // 45: parts.v1.BulkPriceOperation
+	(*BulkFieldOperations)(nil),              // 46: parts.v1.BulkFieldOperations
+	(*BulkUpdateScope)(nil),                  // 47: parts.v1.BulkUpdateScope
+	(*BulkUpdatePartData)(nil),               // 48: parts.v1.BulkUpdatePartData
+	(*BulkUpdatePartsRequest)(nil),           // 49: parts.v1.BulkUpdatePartsRequest
+	(*BulkUpdatePartsResponse)(nil),          // 50: parts.v1.BulkUpdatePartsResponse
+	(*GetSupplierCodesRequest)(nil),          // 51: parts.v1.GetSupplierCodesRequest
+	(*GetSupplierCodesResponse)(nil),         // 52: parts.v1.GetSupplierCodesResponse
+	(*DeleteZeroQuantityPartsRequest)(nil),   // 53: parts.v1.DeleteZeroQuantityPartsRequest
+	(*DeleteZeroQuantityPartsResponse)(nil),  // 54: parts.v1.DeleteZeroQuantityPartsResponse
+	(*Shelf)(nil),                            // 55: parts.v1.Shelf
+	(*GetShelvesRequest)(nil),                // 56: parts.v1.GetShelvesRequest
+	(*GetShelvesResponse)(nil),               // 57: parts.v1.GetShelvesResponse
+	(*CreateShelfRequest)(nil),               // 58: parts.v1.CreateShelfRequest
+	(*CreateShelfResponse)(nil),              // 59: parts.v1.CreateShelfResponse
+	(*DeleteShelfRequest)(nil),               // 60: parts.v1.DeleteShelfRequest
+	(*DeleteShelfResponse)(nil),              // 61: parts.v1.DeleteShelfResponse
+	nil,                                      // 62: parts.v1.BulkUpdatePartData.FieldsEntry
+	(*timestamppb.Timestamp)(nil),            // 63: google.protobuf.Timestamp
 }
 var file_parts_v1_parts_proto_depIdxs = []int32{
-	60, // 0: parts.v1.Part.to_delete_at:type_name -> google.protobuf.Timestamp
+	63, // 0: parts.v1.Part.to_delete_at:type_name -> google.protobuf.Timestamp
 	2,  // 1: parts.v1.GetInventoryResponse.parts:type_name -> parts.v1.Part
 	2,  // 2: parts.v1.GetPartResponse.part:type_name -> parts.v1.Part
 	2,  // 3: parts.v1.DuplicatePartResponse.part:type_name -> parts.v1.Part
-	2,  // 4: parts.v1.AddPartResponse.part:type_name -> parts.v1.Part
-	2,  // 5: parts.v1.UpdatePartResponse.part:type_name -> parts.v1.Part
-	2,  // 6: parts.v1.MarkPartForDeletionResponse.part:type_name -> parts.v1.Part
-	2,  // 7: parts.v1.UploadPartPhotoResponse.part:type_name -> parts.v1.Part
-	26, // 8: parts.v1.GetStatisticsResponse.categories:type_name -> parts.v1.CategoryCount
-	27, // 9: parts.v1.GetStatisticsResponse.monthly_sales:type_name -> parts.v1.MonthlySales
-	31, // 10: parts.v1.CreateDefectReportRequest.selected_parts:type_name -> parts.v1.DefectReportPart
-	31, // 11: parts.v1.PreviewDefectReportResponse.parts:type_name -> parts.v1.DefectReportPart
-	2,  // 12: parts.v1.CreateDefectReportResponse.parts:type_name -> parts.v1.Part
-	2,  // 13: parts.v1.ListPartsForExportResponse.part:type_name -> parts.v1.Part
-	44, // 14: parts.v1.BulkDeletePartsRequest.scope:type_name -> parts.v1.BulkUpdateScope
-	0,  // 15: parts.v1.BulkPriceOperation.mode:type_name -> parts.v1.PriceOperationMode
-	42, // 16: parts.v1.BulkFieldOperations.price:type_name -> parts.v1.BulkPriceOperation
-	1,  // 17: parts.v1.BulkUpdateScope.type:type_name -> parts.v1.BulkScopeType
-	3,  // 18: parts.v1.BulkUpdateScope.filter:type_name -> parts.v1.GetInventoryRequest
-	59, // 19: parts.v1.BulkUpdatePartData.fields:type_name -> parts.v1.BulkUpdatePartData.FieldsEntry
-	45, // 20: parts.v1.BulkUpdatePartsRequest.parts:type_name -> parts.v1.BulkUpdatePartData
-	44, // 21: parts.v1.BulkUpdatePartsRequest.scope:type_name -> parts.v1.BulkUpdateScope
-	43, // 22: parts.v1.BulkUpdatePartsRequest.operations:type_name -> parts.v1.BulkFieldOperations
-	60, // 23: parts.v1.Shelf.created_at:type_name -> google.protobuf.Timestamp
-	52, // 24: parts.v1.GetShelvesResponse.shelves:type_name -> parts.v1.Shelf
-	52, // 25: parts.v1.CreateShelfResponse.shelf:type_name -> parts.v1.Shelf
-	3,  // 26: parts.v1.PartsService.GetInventory:input_type -> parts.v1.GetInventoryRequest
-	13, // 27: parts.v1.PartsService.AddPart:input_type -> parts.v1.AddPartRequest
-	15, // 28: parts.v1.PartsService.UpdatePart:input_type -> parts.v1.UpdatePartRequest
-	17, // 29: parts.v1.PartsService.DeletePart:input_type -> parts.v1.DeletePartRequest
-	19, // 30: parts.v1.PartsService.MarkPartForDeletion:input_type -> parts.v1.MarkPartForDeletionRequest
-	5,  // 31: parts.v1.PartsService.GetPart:input_type -> parts.v1.GetPartRequest
-	7,  // 32: parts.v1.PartsService.DuplicatePart:input_type -> parts.v1.DuplicatePartRequest
-	9,  // 33: parts.v1.PartsService.DecreasePartQuantity:input_type -> parts.v1.DecreasePartQuantityRequest
-	11, // 34: parts.v1.PartsService.IncreasePartQuantity:input_type -> parts.v1.IncreasePartQuantityRequest
-	21, // 35: parts.v1.PartsService.UploadPartPhoto:input_type -> parts.v1.UploadPartPhotoRequest
-	23, // 36: parts.v1.PartsService.DeletePartPhoto:input_type -> parts.v1.DeletePartPhotoRequest
-	25, // 37: parts.v1.PartsService.GetStatistics:input_type -> parts.v1.GetStatisticsRequest
-	29, // 38: parts.v1.PartsService.UpdateEarnings:input_type -> parts.v1.UpdateEarningsRequest
-	32, // 39: parts.v1.PartsService.CreateDefectReport:input_type -> parts.v1.CreateDefectReportRequest
-	33, // 40: parts.v1.PartsService.PreviewDefectReport:input_type -> parts.v1.PreviewDefectReportRequest
-	36, // 41: parts.v1.PartsService.ListPartsForExport:input_type -> parts.v1.ListPartsForExportRequest
-	38, // 42: parts.v1.PartsService.InventoryVersion:input_type -> parts.v1.InventoryVersionRequest
-	40, // 43: parts.v1.PartsService.BulkDeleteParts:input_type -> parts.v1.BulkDeletePartsRequest
-	46, // 44: parts.v1.PartsService.BulkUpdateParts:input_type -> parts.v1.BulkUpdatePartsRequest
-	48, // 45: parts.v1.PartsService.GetSupplierCodes:input_type -> parts.v1.GetSupplierCodesRequest
-	50, // 46: parts.v1.PartsService.DeleteZeroQuantityParts:input_type -> parts.v1.DeleteZeroQuantityPartsRequest
-	53, // 47: parts.v1.PartsService.GetShelves:input_type -> parts.v1.GetShelvesRequest
-	55, // 48: parts.v1.PartsService.CreateShelf:input_type -> parts.v1.CreateShelfRequest
-	57, // 49: parts.v1.PartsService.DeleteShelf:input_type -> parts.v1.DeleteShelfRequest
-	4,  // 50: parts.v1.PartsService.GetInventory:output_type -> parts.v1.GetInventoryResponse
-	14, // 51: parts.v1.PartsService.AddPart:output_type -> parts.v1.AddPartResponse
-	16, // 52: parts.v1.PartsService.UpdatePart:output_type -> parts.v1.UpdatePartResponse
-	18, // 53: parts.v1.PartsService.DeletePart:output_type -> parts.v1.DeletePartResponse
-	20, // 54: parts.v1.PartsService.MarkPartForDeletion:output_type -> parts.v1.MarkPartForDeletionResponse
-	6,  // 55: parts.v1.PartsService.GetPart:output_type -> parts.v1.GetPartResponse
-	8,  // 56: parts.v1.PartsService.DuplicatePart:output_type -> parts.v1.DuplicatePartResponse
-	10, // 57: parts.v1.PartsService.DecreasePartQuantity:output_type -> parts.v1.DecreasePartQuantityResponse
-	12, // 58: parts.v1.PartsService.IncreasePartQuantity:output_type -> parts.v1.IncreasePartQuantityResponse
-	22, // 59: parts.v1.PartsService.UploadPartPhoto:output_type -> parts.v1.UploadPartPhotoResponse
-	24, // 60: parts.v1.PartsService.DeletePartPhoto:output_type -> parts.v1.DeletePartPhotoResponse
-	28, // 61: parts.v1.PartsService.GetStatistics:output_type -> parts.v1.GetStatisticsResponse
-	30, // 62: parts.v1.PartsService.UpdateEarnings:output_type -> parts.v1.UpdateEarningsResponse
-	35, // 63: parts.v1.PartsService.CreateDefectReport:output_type -> parts.v1.CreateDefectReportResponse
-	34, // 64: parts.v1.PartsService.PreviewDefectReport:output_type -> parts.v1.PreviewDefectReportResponse
-	37, // 65: parts.v1.PartsService.ListPartsForExport:output_type -> parts.v1.ListPartsForExportResponse
-	39, // 66: parts.v1.PartsService.InventoryVersion:output_type -> parts.v1.InventoryVersionResponse
-	41, // 67: parts.v1.PartsService.BulkDeleteParts:output_type -> parts.v1.BulkDeletePartsResponse
-	47, // 68: parts.v1.PartsService.BulkUpdateParts:output_type -> parts.v1.BulkUpdatePartsResponse
-	49, // 69: parts.v1.PartsService.GetSupplierCodes:output_type -> parts.v1.GetSupplierCodesResponse
-	51, // 70: parts.v1.PartsService.DeleteZeroQuantityParts:output_type -> parts.v1.DeleteZeroQuantityPartsResponse
-	54, // 71: parts.v1.PartsService.GetShelves:output_type -> parts.v1.GetShelvesResponse
-	56, // 72: parts.v1.PartsService.CreateShelf:output_type -> parts.v1.CreateShelfResponse
-	58, // 73: parts.v1.PartsService.DeleteShelf:output_type -> parts.v1.DeleteShelfResponse
-	50, // [50:74] is the sub-list for method output_type
-	26, // [26:50] is the sub-list for method input_type
-	26, // [26:26] is the sub-list for extension type_name
-	26, // [26:26] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	13, // 4: parts.v1.EnsureOrderStockDeductedRequest.items:type_name -> parts.v1.OrderStockItem
+	2,  // 5: parts.v1.AddPartResponse.part:type_name -> parts.v1.Part
+	2,  // 6: parts.v1.UpdatePartResponse.part:type_name -> parts.v1.Part
+	2,  // 7: parts.v1.MarkPartForDeletionResponse.part:type_name -> parts.v1.Part
+	2,  // 8: parts.v1.UploadPartPhotoResponse.part:type_name -> parts.v1.Part
+	29, // 9: parts.v1.GetStatisticsResponse.categories:type_name -> parts.v1.CategoryCount
+	30, // 10: parts.v1.GetStatisticsResponse.monthly_sales:type_name -> parts.v1.MonthlySales
+	34, // 11: parts.v1.CreateDefectReportRequest.selected_parts:type_name -> parts.v1.DefectReportPart
+	34, // 12: parts.v1.PreviewDefectReportResponse.parts:type_name -> parts.v1.DefectReportPart
+	2,  // 13: parts.v1.CreateDefectReportResponse.parts:type_name -> parts.v1.Part
+	2,  // 14: parts.v1.ListPartsForExportResponse.part:type_name -> parts.v1.Part
+	47, // 15: parts.v1.BulkDeletePartsRequest.scope:type_name -> parts.v1.BulkUpdateScope
+	0,  // 16: parts.v1.BulkPriceOperation.mode:type_name -> parts.v1.PriceOperationMode
+	45, // 17: parts.v1.BulkFieldOperations.price:type_name -> parts.v1.BulkPriceOperation
+	1,  // 18: parts.v1.BulkUpdateScope.type:type_name -> parts.v1.BulkScopeType
+	3,  // 19: parts.v1.BulkUpdateScope.filter:type_name -> parts.v1.GetInventoryRequest
+	62, // 20: parts.v1.BulkUpdatePartData.fields:type_name -> parts.v1.BulkUpdatePartData.FieldsEntry
+	48, // 21: parts.v1.BulkUpdatePartsRequest.parts:type_name -> parts.v1.BulkUpdatePartData
+	47, // 22: parts.v1.BulkUpdatePartsRequest.scope:type_name -> parts.v1.BulkUpdateScope
+	46, // 23: parts.v1.BulkUpdatePartsRequest.operations:type_name -> parts.v1.BulkFieldOperations
+	63, // 24: parts.v1.Shelf.created_at:type_name -> google.protobuf.Timestamp
+	55, // 25: parts.v1.GetShelvesResponse.shelves:type_name -> parts.v1.Shelf
+	55, // 26: parts.v1.CreateShelfResponse.shelf:type_name -> parts.v1.Shelf
+	3,  // 27: parts.v1.PartsService.GetInventory:input_type -> parts.v1.GetInventoryRequest
+	16, // 28: parts.v1.PartsService.AddPart:input_type -> parts.v1.AddPartRequest
+	18, // 29: parts.v1.PartsService.UpdatePart:input_type -> parts.v1.UpdatePartRequest
+	20, // 30: parts.v1.PartsService.DeletePart:input_type -> parts.v1.DeletePartRequest
+	22, // 31: parts.v1.PartsService.MarkPartForDeletion:input_type -> parts.v1.MarkPartForDeletionRequest
+	5,  // 32: parts.v1.PartsService.GetPart:input_type -> parts.v1.GetPartRequest
+	7,  // 33: parts.v1.PartsService.DuplicatePart:input_type -> parts.v1.DuplicatePartRequest
+	9,  // 34: parts.v1.PartsService.DecreasePartQuantity:input_type -> parts.v1.DecreasePartQuantityRequest
+	11, // 35: parts.v1.PartsService.IncreasePartQuantity:input_type -> parts.v1.IncreasePartQuantityRequest
+	14, // 36: parts.v1.PartsService.EnsureOrderStockDeducted:input_type -> parts.v1.EnsureOrderStockDeductedRequest
+	24, // 37: parts.v1.PartsService.UploadPartPhoto:input_type -> parts.v1.UploadPartPhotoRequest
+	26, // 38: parts.v1.PartsService.DeletePartPhoto:input_type -> parts.v1.DeletePartPhotoRequest
+	28, // 39: parts.v1.PartsService.GetStatistics:input_type -> parts.v1.GetStatisticsRequest
+	32, // 40: parts.v1.PartsService.UpdateEarnings:input_type -> parts.v1.UpdateEarningsRequest
+	35, // 41: parts.v1.PartsService.CreateDefectReport:input_type -> parts.v1.CreateDefectReportRequest
+	36, // 42: parts.v1.PartsService.PreviewDefectReport:input_type -> parts.v1.PreviewDefectReportRequest
+	39, // 43: parts.v1.PartsService.ListPartsForExport:input_type -> parts.v1.ListPartsForExportRequest
+	41, // 44: parts.v1.PartsService.InventoryVersion:input_type -> parts.v1.InventoryVersionRequest
+	43, // 45: parts.v1.PartsService.BulkDeleteParts:input_type -> parts.v1.BulkDeletePartsRequest
+	49, // 46: parts.v1.PartsService.BulkUpdateParts:input_type -> parts.v1.BulkUpdatePartsRequest
+	51, // 47: parts.v1.PartsService.GetSupplierCodes:input_type -> parts.v1.GetSupplierCodesRequest
+	53, // 48: parts.v1.PartsService.DeleteZeroQuantityParts:input_type -> parts.v1.DeleteZeroQuantityPartsRequest
+	56, // 49: parts.v1.PartsService.GetShelves:input_type -> parts.v1.GetShelvesRequest
+	58, // 50: parts.v1.PartsService.CreateShelf:input_type -> parts.v1.CreateShelfRequest
+	60, // 51: parts.v1.PartsService.DeleteShelf:input_type -> parts.v1.DeleteShelfRequest
+	4,  // 52: parts.v1.PartsService.GetInventory:output_type -> parts.v1.GetInventoryResponse
+	17, // 53: parts.v1.PartsService.AddPart:output_type -> parts.v1.AddPartResponse
+	19, // 54: parts.v1.PartsService.UpdatePart:output_type -> parts.v1.UpdatePartResponse
+	21, // 55: parts.v1.PartsService.DeletePart:output_type -> parts.v1.DeletePartResponse
+	23, // 56: parts.v1.PartsService.MarkPartForDeletion:output_type -> parts.v1.MarkPartForDeletionResponse
+	6,  // 57: parts.v1.PartsService.GetPart:output_type -> parts.v1.GetPartResponse
+	8,  // 58: parts.v1.PartsService.DuplicatePart:output_type -> parts.v1.DuplicatePartResponse
+	10, // 59: parts.v1.PartsService.DecreasePartQuantity:output_type -> parts.v1.DecreasePartQuantityResponse
+	12, // 60: parts.v1.PartsService.IncreasePartQuantity:output_type -> parts.v1.IncreasePartQuantityResponse
+	15, // 61: parts.v1.PartsService.EnsureOrderStockDeducted:output_type -> parts.v1.EnsureOrderStockDeductedResponse
+	25, // 62: parts.v1.PartsService.UploadPartPhoto:output_type -> parts.v1.UploadPartPhotoResponse
+	27, // 63: parts.v1.PartsService.DeletePartPhoto:output_type -> parts.v1.DeletePartPhotoResponse
+	31, // 64: parts.v1.PartsService.GetStatistics:output_type -> parts.v1.GetStatisticsResponse
+	33, // 65: parts.v1.PartsService.UpdateEarnings:output_type -> parts.v1.UpdateEarningsResponse
+	38, // 66: parts.v1.PartsService.CreateDefectReport:output_type -> parts.v1.CreateDefectReportResponse
+	37, // 67: parts.v1.PartsService.PreviewDefectReport:output_type -> parts.v1.PreviewDefectReportResponse
+	40, // 68: parts.v1.PartsService.ListPartsForExport:output_type -> parts.v1.ListPartsForExportResponse
+	42, // 69: parts.v1.PartsService.InventoryVersion:output_type -> parts.v1.InventoryVersionResponse
+	44, // 70: parts.v1.PartsService.BulkDeleteParts:output_type -> parts.v1.BulkDeletePartsResponse
+	50, // 71: parts.v1.PartsService.BulkUpdateParts:output_type -> parts.v1.BulkUpdatePartsResponse
+	52, // 72: parts.v1.PartsService.GetSupplierCodes:output_type -> parts.v1.GetSupplierCodesResponse
+	54, // 73: parts.v1.PartsService.DeleteZeroQuantityParts:output_type -> parts.v1.DeleteZeroQuantityPartsResponse
+	57, // 74: parts.v1.PartsService.GetShelves:output_type -> parts.v1.GetShelvesResponse
+	59, // 75: parts.v1.PartsService.CreateShelf:output_type -> parts.v1.CreateShelfResponse
+	61, // 76: parts.v1.PartsService.DeleteShelf:output_type -> parts.v1.DeleteShelfResponse
+	52, // [52:77] is the sub-list for method output_type
+	27, // [27:52] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_parts_v1_parts_proto_init() }
@@ -5885,15 +6057,15 @@ func file_parts_v1_parts_proto_init() {
 	if File_parts_v1_parts_proto != nil {
 		return
 	}
-	file_parts_v1_parts_proto_msgTypes[13].OneofWrappers = []any{}
-	file_parts_v1_parts_proto_msgTypes[41].OneofWrappers = []any{}
+	file_parts_v1_parts_proto_msgTypes[16].OneofWrappers = []any{}
+	file_parts_v1_parts_proto_msgTypes[44].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_parts_v1_parts_proto_rawDesc), len(file_parts_v1_parts_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   58,
+			NumMessages:   61,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

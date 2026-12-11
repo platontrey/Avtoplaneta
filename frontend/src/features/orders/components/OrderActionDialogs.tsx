@@ -22,6 +22,7 @@ interface CompleteOrderDialogProps {
   onClose: () => void;
   onConfirm: (order: Order) => void;
   isPending?: boolean;
+  error?: string | null;
 }
 
 export const CompleteOrderDialog: React.FC<CompleteOrderDialogProps> = ({
@@ -30,6 +31,7 @@ export const CompleteOrderDialog: React.FC<CompleteOrderDialogProps> = ({
   onClose,
   onConfirm,
   isPending = false,
+  error = null,
 }) => {
   return (
     <AlertDialog open={isOpen} onOpenChange={(open) => !open && !isPending && onClose()}>
@@ -41,12 +43,18 @@ export const CompleteOrderDialog: React.FC<CompleteOrderDialogProps> = ({
             <strong>₽{order ? calcOrderTotal(order).toLocaleString('ru-RU') : 0}</strong>.
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {error && (
+          <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            {error}
+          </div>
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isPending}>Отмена</AlertDialogCancel>
           <AlertDialogAction
             disabled={isPending}
-            onClick={() => {
-              if (order) onConfirm(order);
+            onClick={(e) => {
+              e.preventDefault();
+              if (order && !isPending) onConfirm(order);
             }}
           >
             {isPending ? 'Завершение...' : 'Завершить продажу'}
@@ -63,6 +71,7 @@ interface DeleteOrderDialogProps {
   onClose: () => void;
   onConfirm: (order: Order) => void;
   isPending?: boolean;
+  error?: string | null;
 }
 
 export const DeleteOrderDialog: React.FC<DeleteOrderDialogProps> = ({
@@ -71,6 +80,7 @@ export const DeleteOrderDialog: React.FC<DeleteOrderDialogProps> = ({
   onClose,
   onConfirm,
   isPending = false,
+  error = null,
 }) => {
   return (
     <AlertDialog open={isOpen} onOpenChange={(open) => !open && !isPending && onClose()}>
@@ -81,12 +91,18 @@ export const DeleteOrderDialog: React.FC<DeleteOrderDialogProps> = ({
             Заказ #{order?.id} ({order?.buyer_number}) будет удалён из активных заказов, а запчасти останутся на складе.
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {error && (
+          <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            {error}
+          </div>
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isPending}>Назад</AlertDialogCancel>
           <AlertDialogAction
             disabled={isPending}
-            onClick={() => {
-              if (order) onConfirm(order);
+            onClick={(e) => {
+              e.preventDefault();
+              if (order && !isPending) onConfirm(order);
             }}
             className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
           >

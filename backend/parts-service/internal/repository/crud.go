@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"time"
 
 	"github.com/Masterminds/squirrel"
@@ -465,6 +466,14 @@ func (r *partRepository) DecreaseQuantity(ctx context.Context, id int64, amount 
 		}
 	}
 
+	if err := decreasePartInTx(ctx, q, id, amount); err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
+}
+
+func decreasePartInTx(ctx context.Context, q *sqlc.Queries, id int64, amount int) error {
 	affected, err := q.DecreasePartQuantity(ctx, sqlc.DecreasePartQuantityParams{
 		ID:     id,
 		Amount: int32(amount),
@@ -499,8 +508,89 @@ func (r *partRepository) DecreaseQuantity(ctx context.Context, id int64, amount 
 	if err != nil {
 		return fmt.Errorf("failed to create outbox event: %w", err)
 	}
+	return nil
+}
 
-	return tx.Commit(ctx)
+// EnsureOrderStockDeducted идемпотентно сверяет нетто-списание в part_stock_operations по заказу и досписывает только недостающую дельту.
+func (r *partRepository) EnsureOrderStockDeducted(ctx context.Context, orderID int64, items []domain.OrderStockItem) (int, error) {
+	if orderID <= 0 {
+		return 0, fmt.Errorf("invalid order id %d: %w", orderID, domain.ErrValidation)
+	}
+	if len(items) == 0 {
+		return 0, nil
+	}
+
+	aggregated := make(map[int64]int, len(items))
+	for _, it := range items {
+		if it.PartID <= 0 || it.Quantity <= 0 {
+			return 0, fmt.Errorf("invalid stock item (part_id=%d, qty=%d): %w", it.PartID, it.Quantity, domain.ErrInvalidStockAmount)
+		}
+		aggregated[it.PartID] += it.Quantity
+	}
+
+	partIDs := make([]int64, 0, len(aggregated))
+	for partID := range aggregated {
+		partIDs = append(partIDs, partID)
+	}
+	sort.Slice(partIDs, func(i, j int) bool { return partIDs[i] < partIDs[j] })
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	q := r.queries.WithTx(tx)
+	if err := q.AcquireOrderStockLock(ctx, orderID); err != nil {
+		return 0, fmt.Errorf("failed to lock order %d stock reconciliation: %w", orderID, err)
+	}
+
+	deductedCount := 0
+	for _, partID := range partIDs {
+		expectedQty := aggregated[partID]
+
+		_, lockErr := q.GetPartStockStateForUpdate(ctx, partID)
+		if lockErr != nil && !errors.Is(lockErr, pgx.ErrNoRows) {
+			return 0, fmt.Errorf("failed to lock part %d state: %w", partID, lockErr)
+		}
+
+		netDeducted, err := q.GetOrderPartNetDeducted(ctx, sqlc.GetOrderPartNetDeductedParams{
+			PartID:  partID,
+			OrderID: orderID,
+		})
+		if err != nil {
+			return 0, fmt.Errorf("failed to read stock ledger for order %d part %d: %w", orderID, partID, err)
+		}
+
+		missing := expectedQty - int(netDeducted)
+		if missing <= 0 {
+			continue
+		}
+
+		if errors.Is(lockErr, pgx.ErrNoRows) {
+			return 0, fmt.Errorf("part %d not found for order %d completion: %w", partID, orderID, domain.ErrPartNotFound)
+		}
+
+		opID := fmt.Sprintf("complete-order-%d-part-%d-ts-%d", orderID, partID, time.Now().UnixNano())
+		if _, err := q.RecordStockOperation(ctx, sqlc.RecordStockOperationParams{
+			OperationID:   opID,
+			PartID:        partID,
+			OperationType: "decrease",
+			Amount:        int32(missing),
+		}); err != nil {
+			return 0, fmt.Errorf("failed to record order %d completion stock operation: %w", orderID, err)
+		}
+
+		if err := decreasePartInTx(ctx, q, partID, missing); err != nil {
+			return 0, err
+		}
+		deductedCount++
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("failed to commit order %d stock reconciliation: %w", orderID, err)
+	}
+	return deductedCount, nil
 }
 
 func (r *partRepository) IncreaseQuantity(ctx context.Context, id int64, amount int, operationID string) error {

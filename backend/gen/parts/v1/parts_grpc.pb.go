@@ -19,30 +19,31 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	PartsService_GetInventory_FullMethodName            = "/parts.v1.PartsService/GetInventory"
-	PartsService_AddPart_FullMethodName                 = "/parts.v1.PartsService/AddPart"
-	PartsService_UpdatePart_FullMethodName              = "/parts.v1.PartsService/UpdatePart"
-	PartsService_DeletePart_FullMethodName              = "/parts.v1.PartsService/DeletePart"
-	PartsService_MarkPartForDeletion_FullMethodName     = "/parts.v1.PartsService/MarkPartForDeletion"
-	PartsService_GetPart_FullMethodName                 = "/parts.v1.PartsService/GetPart"
-	PartsService_DuplicatePart_FullMethodName           = "/parts.v1.PartsService/DuplicatePart"
-	PartsService_DecreasePartQuantity_FullMethodName    = "/parts.v1.PartsService/DecreasePartQuantity"
-	PartsService_IncreasePartQuantity_FullMethodName    = "/parts.v1.PartsService/IncreasePartQuantity"
-	PartsService_UploadPartPhoto_FullMethodName         = "/parts.v1.PartsService/UploadPartPhoto"
-	PartsService_DeletePartPhoto_FullMethodName         = "/parts.v1.PartsService/DeletePartPhoto"
-	PartsService_GetStatistics_FullMethodName           = "/parts.v1.PartsService/GetStatistics"
-	PartsService_UpdateEarnings_FullMethodName          = "/parts.v1.PartsService/UpdateEarnings"
-	PartsService_CreateDefectReport_FullMethodName      = "/parts.v1.PartsService/CreateDefectReport"
-	PartsService_PreviewDefectReport_FullMethodName     = "/parts.v1.PartsService/PreviewDefectReport"
-	PartsService_ListPartsForExport_FullMethodName      = "/parts.v1.PartsService/ListPartsForExport"
-	PartsService_InventoryVersion_FullMethodName        = "/parts.v1.PartsService/InventoryVersion"
-	PartsService_BulkDeleteParts_FullMethodName         = "/parts.v1.PartsService/BulkDeleteParts"
-	PartsService_BulkUpdateParts_FullMethodName         = "/parts.v1.PartsService/BulkUpdateParts"
-	PartsService_GetSupplierCodes_FullMethodName        = "/parts.v1.PartsService/GetSupplierCodes"
-	PartsService_DeleteZeroQuantityParts_FullMethodName = "/parts.v1.PartsService/DeleteZeroQuantityParts"
-	PartsService_GetShelves_FullMethodName              = "/parts.v1.PartsService/GetShelves"
-	PartsService_CreateShelf_FullMethodName             = "/parts.v1.PartsService/CreateShelf"
-	PartsService_DeleteShelf_FullMethodName             = "/parts.v1.PartsService/DeleteShelf"
+	PartsService_GetInventory_FullMethodName             = "/parts.v1.PartsService/GetInventory"
+	PartsService_AddPart_FullMethodName                  = "/parts.v1.PartsService/AddPart"
+	PartsService_UpdatePart_FullMethodName               = "/parts.v1.PartsService/UpdatePart"
+	PartsService_DeletePart_FullMethodName               = "/parts.v1.PartsService/DeletePart"
+	PartsService_MarkPartForDeletion_FullMethodName      = "/parts.v1.PartsService/MarkPartForDeletion"
+	PartsService_GetPart_FullMethodName                  = "/parts.v1.PartsService/GetPart"
+	PartsService_DuplicatePart_FullMethodName            = "/parts.v1.PartsService/DuplicatePart"
+	PartsService_DecreasePartQuantity_FullMethodName     = "/parts.v1.PartsService/DecreasePartQuantity"
+	PartsService_IncreasePartQuantity_FullMethodName     = "/parts.v1.PartsService/IncreasePartQuantity"
+	PartsService_EnsureOrderStockDeducted_FullMethodName = "/parts.v1.PartsService/EnsureOrderStockDeducted"
+	PartsService_UploadPartPhoto_FullMethodName          = "/parts.v1.PartsService/UploadPartPhoto"
+	PartsService_DeletePartPhoto_FullMethodName          = "/parts.v1.PartsService/DeletePartPhoto"
+	PartsService_GetStatistics_FullMethodName            = "/parts.v1.PartsService/GetStatistics"
+	PartsService_UpdateEarnings_FullMethodName           = "/parts.v1.PartsService/UpdateEarnings"
+	PartsService_CreateDefectReport_FullMethodName       = "/parts.v1.PartsService/CreateDefectReport"
+	PartsService_PreviewDefectReport_FullMethodName      = "/parts.v1.PartsService/PreviewDefectReport"
+	PartsService_ListPartsForExport_FullMethodName       = "/parts.v1.PartsService/ListPartsForExport"
+	PartsService_InventoryVersion_FullMethodName         = "/parts.v1.PartsService/InventoryVersion"
+	PartsService_BulkDeleteParts_FullMethodName          = "/parts.v1.PartsService/BulkDeleteParts"
+	PartsService_BulkUpdateParts_FullMethodName          = "/parts.v1.PartsService/BulkUpdateParts"
+	PartsService_GetSupplierCodes_FullMethodName         = "/parts.v1.PartsService/GetSupplierCodes"
+	PartsService_DeleteZeroQuantityParts_FullMethodName  = "/parts.v1.PartsService/DeleteZeroQuantityParts"
+	PartsService_GetShelves_FullMethodName               = "/parts.v1.PartsService/GetShelves"
+	PartsService_CreateShelf_FullMethodName              = "/parts.v1.PartsService/CreateShelf"
+	PartsService_DeleteShelf_FullMethodName              = "/parts.v1.PartsService/DeleteShelf"
 )
 
 // PartsServiceClient is the client API for PartsService service.
@@ -60,6 +61,7 @@ type PartsServiceClient interface {
 	// Изменение количества
 	DecreasePartQuantity(ctx context.Context, in *DecreasePartQuantityRequest, opts ...grpc.CallOption) (*DecreasePartQuantityResponse, error)
 	IncreasePartQuantity(ctx context.Context, in *IncreasePartQuantityRequest, opts ...grpc.CallOption) (*IncreasePartQuantityResponse, error)
+	EnsureOrderStockDeducted(ctx context.Context, in *EnsureOrderStockDeductedRequest, opts ...grpc.CallOption) (*EnsureOrderStockDeductedResponse, error)
 	// Фото
 	UploadPartPhoto(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[UploadPartPhotoRequest, UploadPartPhotoResponse], error)
 	DeletePartPhoto(ctx context.Context, in *DeletePartPhotoRequest, opts ...grpc.CallOption) (*DeletePartPhotoResponse, error)
@@ -175,6 +177,16 @@ func (c *partsServiceClient) IncreasePartQuantity(ctx context.Context, in *Incre
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(IncreasePartQuantityResponse)
 	err := c.cc.Invoke(ctx, PartsService_IncreasePartQuantity_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *partsServiceClient) EnsureOrderStockDeducted(ctx context.Context, in *EnsureOrderStockDeductedRequest, opts ...grpc.CallOption) (*EnsureOrderStockDeductedResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EnsureOrderStockDeductedResponse)
+	err := c.cc.Invoke(ctx, PartsService_EnsureOrderStockDeducted_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -358,6 +370,7 @@ type PartsServiceServer interface {
 	// Изменение количества
 	DecreasePartQuantity(context.Context, *DecreasePartQuantityRequest) (*DecreasePartQuantityResponse, error)
 	IncreasePartQuantity(context.Context, *IncreasePartQuantityRequest) (*IncreasePartQuantityResponse, error)
+	EnsureOrderStockDeducted(context.Context, *EnsureOrderStockDeductedRequest) (*EnsureOrderStockDeductedResponse, error)
 	// Фото
 	UploadPartPhoto(grpc.ClientStreamingServer[UploadPartPhotoRequest, UploadPartPhotoResponse]) error
 	DeletePartPhoto(context.Context, *DeletePartPhotoRequest) (*DeletePartPhotoResponse, error)
@@ -415,6 +428,9 @@ func (UnimplementedPartsServiceServer) DecreasePartQuantity(context.Context, *De
 }
 func (UnimplementedPartsServiceServer) IncreasePartQuantity(context.Context, *IncreasePartQuantityRequest) (*IncreasePartQuantityResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method IncreasePartQuantity not implemented")
+}
+func (UnimplementedPartsServiceServer) EnsureOrderStockDeducted(context.Context, *EnsureOrderStockDeductedRequest) (*EnsureOrderStockDeductedResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method EnsureOrderStockDeducted not implemented")
 }
 func (UnimplementedPartsServiceServer) UploadPartPhoto(grpc.ClientStreamingServer[UploadPartPhotoRequest, UploadPartPhotoResponse]) error {
 	return status.Error(codes.Unimplemented, "method UploadPartPhoto not implemented")
@@ -640,6 +656,24 @@ func _PartsService_IncreasePartQuantity_Handler(srv interface{}, ctx context.Con
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(PartsServiceServer).IncreasePartQuantity(ctx, req.(*IncreasePartQuantityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PartsService_EnsureOrderStockDeducted_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EnsureOrderStockDeductedRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PartsServiceServer).EnsureOrderStockDeducted(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PartsService_EnsureOrderStockDeducted_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PartsServiceServer).EnsureOrderStockDeducted(ctx, req.(*EnsureOrderStockDeductedRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -938,6 +972,10 @@ var PartsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "IncreasePartQuantity",
 			Handler:    _PartsService_IncreasePartQuantity_Handler,
+		},
+		{
+			MethodName: "EnsureOrderStockDeducted",
+			Handler:    _PartsService_EnsureOrderStockDeducted_Handler,
 		},
 		{
 			MethodName: "DeletePartPhoto",

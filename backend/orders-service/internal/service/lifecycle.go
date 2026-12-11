@@ -140,6 +140,8 @@ func (s *ordersService) compensateFailedOrder(ctx context.Context, orderID int64
 
 // GetOrders получает все активные заказы с использованием кеша
 func (s *ordersService) GetOrders(ctx context.Context) ([]domain.Order, error) {
+	var cacheVersion int64
+	var hasVersionedCache bool
 	if s.cache != nil {
 		cachedOrders, err := s.cache.GetOrders(ctx)
 		if err != nil {
@@ -147,6 +149,14 @@ func (s *ordersService) GetOrders(ctx context.Context) ([]domain.Order, error) {
 		} else if cachedOrders != nil {
 			slog.InfoContext(ctx, "Returning orders from cache")
 			return cachedOrders, nil
+		}
+		if vc, ok := s.cache.(repository.VersionedCacheService); ok {
+			if v, vErr := vc.GetOrdersVersion(ctx); vErr == nil {
+				cacheVersion = v
+				hasVersionedCache = true
+			} else {
+				slog.WarnContext(ctx, "Failed to read orders cache version", logger.Err(vErr))
+			}
 		}
 	}
 
@@ -159,7 +169,11 @@ func (s *ordersService) GetOrders(ctx context.Context) ([]domain.Order, error) {
 	s.enrichOrders(ctx, orders, true)
 
 	if s.cache != nil {
-		if err := s.cache.SetOrders(ctx, orders); err != nil {
+		if hasVersionedCache {
+			if err := s.cache.(repository.VersionedCacheService).SetOrdersIfVersion(ctx, orders, cacheVersion); err != nil {
+				slog.WarnContext(ctx, "Failed to cache orders with version check", logger.Err(err))
+			}
+		} else if err := s.cache.SetOrders(ctx, orders); err != nil {
 			slog.WarnContext(ctx, "Failed to cache orders", logger.Err(err))
 		}
 	}
@@ -613,7 +627,7 @@ func (s *ordersService) UpdateOrderDetails(ctx context.Context, orderID int64, r
 			ws = "pending"
 		}
 		updates["warehouse_status"] = ws
-		if req.Status == nil {
+		if req.Status == nil || strings.TrimSpace(*req.Status) == "" {
 			switch ws {
 			case "pending":
 				updates["status"] = "new"
@@ -643,7 +657,7 @@ func (s *ordersService) UpdateOrderDetails(ctx context.Context, orderID int64, r
 	if req.TrackingNumber != nil {
 		tn := strings.TrimSpace(*req.TrackingNumber)
 		updates["tracking_number"] = tn
-		if tn != "" && req.Status == nil && targetStatus == "" {
+		if tn != "" && (req.Status == nil || strings.TrimSpace(*req.Status) == "") && targetStatus == "" {
 			updates["status"] = "processing"
 			updates["status_text"] = "Отправлен"
 		}
@@ -711,19 +725,24 @@ func (s *ordersService) CompleteOrder(ctx context.Context, orderID int64) error 
 	}
 
 	stockItems := buildOrderStockItems(order)
+	ensureItems := make([]domain.OrderStockItem, 0, len(stockItems))
 	outboxItems := make([]outboxOrderItemPayload, 0, len(stockItems))
 
-	// Синхронное идемпотентное контрольное списание ДО фиксации завершения заказа в БД.
+	// Синхронная идемпотентная сверка и досписание недостающих остатков ДО фиксации завершения заказа в БД.
 	for _, item := range stockItems {
-		opID := fmt.Sprintf("create-order-%d-part-%d", orderID, item.PartID)
-		if err := s.partRepo.DecreaseQuantity(ctx, item.PartID, item.Quantity, opID); err != nil {
-			return classifyPartRepoError(err, fmt.Sprintf("failed to deduct part %d before completing order %d", item.PartID, orderID))
-		}
-		outboxItems = append(outboxItems, outboxOrderItemPayload{
-			PartID:      item.PartID,
-			Quantity:    item.Quantity,
-			OperationID: opID,
+		ensureItems = append(ensureItems, domain.OrderStockItem{
+			PartID:   item.PartID,
+			Quantity: item.Quantity,
 		})
+		outboxItems = append(outboxItems, outboxOrderItemPayload{
+			PartID:   item.PartID,
+			Quantity: item.Quantity,
+		})
+	}
+	if len(ensureItems) > 0 {
+		if _, err := s.partRepo.EnsureOrderStockDeducted(ctx, orderID, ensureItems); err != nil {
+			return classifyPartRepoError(err, fmt.Sprintf("failed to reconcile stock before completing order %d", orderID))
+		}
 	}
 
 	order.RecalculateTotal()

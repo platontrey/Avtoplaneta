@@ -62,6 +62,7 @@ service PartsService {
       body: "*"
     };
   }
+  rpc EnsureOrderStockDeducted(EnsureOrderStockDeductedRequest) returns (EnsureOrderStockDeductedResponse) {}
 
   // Фото
   rpc UploadPartPhoto(stream UploadPartPhotoRequest) returns (UploadPartPhotoResponse) {}
@@ -291,6 +292,21 @@ message IncreasePartQuantityRequest {
 message IncreasePartQuantityResponse {
   bool success = 1;
   int32 new_quantity = 2;
+}
+
+message OrderStockItem {
+  int64 part_id = 1 [(buf.validate.field).int64.gt = 0];
+  int32 quantity = 2 [(buf.validate.field).int32.gt = 0];
+}
+
+message EnsureOrderStockDeductedRequest {
+  int64 order_id = 1 [(buf.validate.field).int64.gt = 0];
+  repeated OrderStockItem items = 2;
+}
+
+message EnsureOrderStockDeductedResponse {
+  bool success = 1;
+  int32 deducted_items = 2;
 }
 
 // ─── Add/Update/Delete ──────────────────────────────────────────────────────

@@ -56,6 +56,10 @@ func (m *MockRepository) DecreaseQuantity(ctx context.Context, id int64, amount 
 func (m *MockRepository) IncreaseQuantity(ctx context.Context, id int64, amount int, operationID string) error {
 	return m.Called(ctx, id, amount, operationID).Error(0)
 }
+func (m *MockRepository) EnsureOrderStockDeducted(ctx context.Context, orderID int64, items []domain.OrderStockItem) (int, error) {
+	args := m.Called(ctx, orderID, items)
+	return args.Int(0), args.Error(1)
+}
 func (m *MockRepository) FindWithFilters(ctx context.Context, filters map[string]interface{}, cursorID int64, limit int) ([]domain.Part, error) {
 	args := m.Called(ctx, filters, cursorID, limit)
 	return args.Get(0).([]domain.Part), args.Error(1)

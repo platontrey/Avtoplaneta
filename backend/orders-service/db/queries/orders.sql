@@ -25,6 +25,7 @@ FOR UPDATE;
 -- name: FindAllOrders :many
 SELECT * FROM orders
 WHERE auto_deleted = FALSE
+  AND status NOT IN ('completed', 'green')
 ORDER BY created_at DESC;
 
 -- name: FindCompletedOrders :many

@@ -38,6 +38,7 @@ interface EditOrderDialogProps {
   }) => Promise<void>;
   onDeleteItem: (orderId: number, itemId: number) => Promise<void>;
   isSaving: boolean;
+  error?: string | null;
 }
 
 export const EditOrderDialog: React.FC<EditOrderDialogProps> = ({
@@ -47,6 +48,7 @@ export const EditOrderDialog: React.FC<EditOrderDialogProps> = ({
   onSave,
   onDeleteItem,
   isSaving,
+  error = null,
 }) => {
   const [buyer, setBuyer] = useState('');
   const [orderNumber, setOrderNumber] = useState('');
@@ -284,8 +286,14 @@ export const EditOrderDialog: React.FC<EditOrderDialogProps> = ({
           )}
         </div>
 
+        {error && (
+          <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            {error}
+          </div>
+        )}
+
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={onClose} disabled={isSaving}>
             Отмена
           </Button>
           <Button onClick={handleSave} disabled={isSaving}>

@@ -492,29 +492,26 @@ func (d *Dispatcher) handleOrderCompleted(ctx context.Context, event outbox.Even
 }
 
 func (d *Dispatcher) deductOrderItems(ctx context.Context, orderID int64, tasks []orderStockTask) error {
-	if d.partRepo == nil {
+	if d.partRepo == nil || len(tasks) == 0 {
 		return nil
 	}
 
+	items := make([]domain.OrderStockItem, 0, len(tasks))
 	for _, task := range tasks {
-		if err := d.deductSingleItem(ctx, orderID, task); err != nil {
-			return err
+		if task.partID <= 0 || task.quantity <= 0 {
+			continue
 		}
+		items = append(items, domain.OrderStockItem{
+			PartID:   task.partID,
+			Quantity: task.quantity,
+		})
 	}
-	return nil
-}
-
-func (d *Dispatcher) deductSingleItem(ctx context.Context, orderID int64, task orderStockTask) error {
-	if task.partID <= 0 || task.quantity <= 0 {
+	if len(items) == 0 {
 		return nil
 	}
 
-	opID := task.operationID
-	if opID == "" {
-		opID = fmt.Sprintf("create-order-%d-part-%d", orderID, task.partID)
-	}
-	if err := d.partRepo.DecreaseQuantity(ctx, task.partID, task.quantity, opID); err != nil {
-		return fmt.Errorf("failed to decrease part %d quantity: %w", task.partID, err)
+	if _, err := d.partRepo.EnsureOrderStockDeducted(ctx, orderID, items); err != nil {
+		return fmt.Errorf("failed to reconcile order %d stock via outbox: %w", orderID, err)
 	}
 	return nil
 }

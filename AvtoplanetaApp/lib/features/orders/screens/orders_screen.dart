@@ -1386,10 +1386,9 @@ class _EditOrderSheetState extends ConsumerState<_EditOrderSheet> {
         updatePayload['discount'] = double.tryParse(_discountController.text) ?? 0;
       }
 
-      await repo.updateOrder(widget.order.id, updatePayload);
-
-      // Operator cannot edit item prices
-      if (!isOperator) {
+      // Operator cannot edit item prices; update items BEFORE updateOrder so warehouse_status='shipped'
+      // does not complete the order prior to item updates (which would return 409 Conflict).
+      if (!isOperator && !widget.order.autoDeleted) {
         for (final item in widget.order.items) {
           final newQty = int.tryParse(_qtyControllers[item.id]?.text ?? '') ?? item.quantity;
           final newPrice = double.tryParse(_priceControllers[item.id]?.text ?? '') ?? item.price;
@@ -1402,6 +1401,8 @@ class _EditOrderSheetState extends ConsumerState<_EditOrderSheet> {
           }
         }
       }
+
+      await repo.updateOrder(widget.order.id, updatePayload);
 
       if (!mounted) return;
       widget.onChanged();

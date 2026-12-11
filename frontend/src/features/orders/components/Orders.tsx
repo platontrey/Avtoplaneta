@@ -6,6 +6,7 @@ import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useOrders, useCompletedOrders } from '@/hooks/useOrders';
+import { invalidatePartsQueries } from '@/hooks/useParts';
 import { useCurrentUser } from '@/features/auth/hooks/useCurrentUser';
 import {
   updateOrderDetails,
@@ -50,16 +51,33 @@ export const Orders: React.FC = () => {
   const [orderToDelete, setOrderToDelete] = useState<Order | null>(null);
   const [orderToComplete, setOrderToComplete] = useState<Order | null>(null);
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [dialogError, setDialogError] = useState<string | null>(null);
+
+  const extractErrorMessage = (err: unknown, fallback: string) =>
+    err instanceof Error && err.message ? err.message : fallback;
 
   const invalidateAll = () => {
     void queryClient.invalidateQueries({ queryKey: ['orders'] });
     void queryClient.invalidateQueries({ queryKey: ['orders', 'completed'] });
   };
 
+  const removeActiveOrderFromCache = (orderId: number) => {
+    queryClient.setQueryData<Order[]>(['orders'], (old) =>
+      old ? old.filter((ord) => ord.id !== orderId) : old
+    );
+  };
+
+  const refreshInventoryAndStats = () => {
+    invalidatePartsQueries(queryClient, {});
+    void queryClient.invalidateQueries({ queryKey: ['statistics'] });
+  };
+
   const quickUpdateMutation = useMutation({
     mutationFn: ({ orderId, payload }: { orderId: number; payload: Parameters<typeof updateOrderDetails>[1] }) =>
       updateOrderDetails(orderId, payload),
     onMutate: async ({ orderId, payload }) => {
+      setActionError(null);
       await queryClient.cancelQueries({ queryKey: ['orders'] });
       await queryClient.cancelQueries({ queryKey: ['orders', 'completed'] });
 
@@ -67,9 +85,13 @@ export const Orders: React.FC = () => {
       const previousCompleted = queryClient.getQueryData<Order[]>(['orders', 'completed']);
 
       if (previousActive) {
-        queryClient.setQueryData<Order[]>(['orders'], (old) =>
-          old ? old.map((ord) => (ord.id === orderId ? { ...ord, ...payload } : ord)) : []
-        );
+        queryClient.setQueryData<Order[]>(['orders'], (old) => {
+          if (!old) return [];
+          if (payload.warehouse_status === 'shipped') {
+            return old.filter((ord) => ord.id !== orderId);
+          }
+          return old.map((ord) => (ord.id === orderId ? { ...ord, ...payload } : ord));
+        });
       }
 
       if (previousCompleted) {
@@ -80,13 +102,19 @@ export const Orders: React.FC = () => {
 
       return { previousActive, previousCompleted };
     },
-    onError: (_err, _variables, context) => {
+    onSuccess: (_data, { payload }) => {
+      if (payload.warehouse_status === 'shipped') {
+        refreshInventoryAndStats();
+      }
+    },
+    onError: (err, _variables, context) => {
       if (context?.previousActive) {
         queryClient.setQueryData(['orders'], context.previousActive);
       }
       if (context?.previousCompleted) {
         queryClient.setQueryData(['orders', 'completed'], context.previousCompleted);
       }
+      setActionError(extractErrorMessage(err, 'Не удалось обновить статус заказа'));
     },
     onSettled: () => {
       invalidateAll();
@@ -95,20 +123,28 @@ export const Orders: React.FC = () => {
 
   const deleteOrderMutation = useMutation({
     mutationFn: deleteOrder,
-    onSuccess: () => {
+    onSuccess: (_data, orderId) => {
+      setDialogError(null);
+      removeActiveOrderFromCache(orderId);
       invalidateAll();
       setOrderToDelete(null);
+    },
+    onError: (err) => {
+      setDialogError(extractErrorMessage(err, 'Не удалось удалить заказ'));
     },
   });
 
   const completeOrderMutation = useMutation({
     mutationFn: completeOrder,
-    onSuccess: () => {
+    onSuccess: (_data, orderId) => {
+      setDialogError(null);
+      removeActiveOrderFromCache(orderId);
       invalidateAll();
-      void queryClient.invalidateQueries({ queryKey: ['parts'] });
-      void queryClient.invalidateQueries({ queryKey: ['inventory'] });
-      void queryClient.invalidateQueries({ queryKey: ['statistics'] });
+      refreshInventoryAndStats();
       setOrderToComplete(null);
+    },
+    onError: (err) => {
+      setDialogError(extractErrorMessage(err, 'Не удалось завершить заказ'));
     },
   });
 
@@ -132,6 +168,26 @@ export const Orders: React.FC = () => {
         items: OrderItem[];
       };
     }) => {
+      // Сначала обновляем позиции (пока заказ ещё не переведён в completed/shipped),
+      // иначе updateOrderDetails завершит заказ и updateOrderItem вернёт 409 Conflict.
+      if (!editingOrder?.auto_deleted) {
+        const originalItemsById = new Map(
+          (editingOrder?.items || []).map((it) => [it.id, it])
+        );
+        for (const item of details.items) {
+          const nextQty = Math.max(1, Number(item.quantity) || 1);
+          const nextPrice = Math.max(0, Number(item.price) || 0);
+          const orig = originalItemsById.get(item.id);
+          if (orig && orig.quantity === nextQty && orig.price === nextPrice) {
+            continue;
+          }
+          await updateOrderItem(orderId, item.id, {
+            quantity: nextQty,
+            price: nextPrice,
+          });
+        }
+      }
+
       await updateOrderDetails(orderId, {
         buyer_number: details.buyer_number,
         order_number: details.order_number,
@@ -144,17 +200,18 @@ export const Orders: React.FC = () => {
         notes: details.notes,
         discount: details.discount,
       });
-
-      for (const item of details.items) {
-        await updateOrderItem(orderId, item.id, {
-          quantity: Math.max(1, Number(item.quantity) || 1),
-          price: Math.max(0, Number(item.price) || 0),
-        });
-      }
     },
-    onSuccess: () => {
+    onSuccess: (_data, { orderId, details }) => {
+      setDialogError(null);
+      if (details.warehouse_status === 'shipped') {
+        removeActiveOrderFromCache(orderId);
+        refreshInventoryAndStats();
+      }
       invalidateAll();
       setEditingOrder(null);
+    },
+    onError: (err) => {
+      setDialogError(extractErrorMessage(err, 'Не удалось сохранить изменения заказа'));
     },
   });
 
@@ -162,7 +219,12 @@ export const Orders: React.FC = () => {
     mutationFn: ({ orderId, itemId }: { orderId: number; itemId: number }) =>
       deleteOrderItem(orderId, itemId),
     onSuccess: () => {
+      setDialogError(null);
       invalidateAll();
+      refreshInventoryAndStats();
+    },
+    onError: (err) => {
+      setDialogError(extractErrorMessage(err, 'Не удалось удалить позицию из заказа'));
     },
   });
 
@@ -424,6 +486,15 @@ export const Orders: React.FC = () => {
         </div>
       </div>
 
+      {actionError && (
+        <div className="mb-3 flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <span>{actionError}</span>
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setActionError(null)}>
+            Скрыть
+          </Button>
+        </div>
+      )}
+
       {activeTab === 'customers' ? (
         <CustomersTab />
       ) : (
@@ -468,9 +539,18 @@ export const Orders: React.FC = () => {
                       order={order}
                       isCompleted={activeTab === 'completed'}
                       onQuickUpdate={handleQuickUpdate}
-                      onOpenEdit={(o) => setEditingOrder(o)}
-                      onComplete={(o) => setOrderToComplete(o)}
-                      onDelete={(o) => setOrderToDelete(o)}
+                      onOpenEdit={(o) => {
+                        setDialogError(null);
+                        setEditingOrder(o);
+                      }}
+                      onComplete={(o) => {
+                        setDialogError(null);
+                        setOrderToComplete(o);
+                      }}
+                      onDelete={(o) => {
+                        setDialogError(null);
+                        setOrderToDelete(o);
+                      }}
                       userRole={userRole}
                     />
                   ))}
@@ -481,9 +561,18 @@ export const Orders: React.FC = () => {
                   orders={filteredOrders}
                   activeTab={activeTab}
                   onQuickUpdate={handleQuickUpdate}
-                  onOpenEdit={(o) => setEditingOrder(o)}
-                  onComplete={(o) => setOrderToComplete(o)}
-                  onDelete={(o) => setOrderToDelete(o)}
+                  onOpenEdit={(o) => {
+                    setDialogError(null);
+                    setEditingOrder(o);
+                  }}
+                  onComplete={(o) => {
+                    setDialogError(null);
+                    setOrderToComplete(o);
+                  }}
+                  onDelete={(o) => {
+                    setDialogError(null);
+                    setOrderToDelete(o);
+                  }}
                   userRole={userRole}
                 />
               </>
@@ -496,22 +585,38 @@ export const Orders: React.FC = () => {
       <EditOrderDialog
         order={editingOrder}
         isOpen={Boolean(editingOrder)}
-        onClose={() => setEditingOrder(null)}
+        onClose={() => {
+          setDialogError(null);
+          setEditingOrder(null);
+        }}
         onSave={async (orderId, details) => {
-          await saveOrderDetailsMutation.mutateAsync({ orderId, details });
+          try {
+            await saveOrderDetailsMutation.mutateAsync({ orderId, details });
+          } catch {
+            // Ошибка уже отображается в dialogError
+          }
         }}
         onDeleteItem={async (orderId, itemId) => {
-          await removeOrderItemMutation.mutateAsync({ orderId, itemId });
+          try {
+            await removeOrderItemMutation.mutateAsync({ orderId, itemId });
+          } catch {
+            // Ошибка уже отображается в dialogError
+          }
         }}
         isSaving={saveOrderDetailsMutation.isPending}
+        error={dialogError}
       />
 
       {/* Диалог подтверждения завершения */}
       <CompleteOrderDialog
         order={orderToComplete}
         isOpen={Boolean(orderToComplete)}
-        onClose={() => setOrderToComplete(null)}
+        onClose={() => {
+          setDialogError(null);
+          setOrderToComplete(null);
+        }}
         isPending={completeOrderMutation.isPending}
+        error={dialogError}
         onConfirm={(order) => {
           completeOrderMutation.mutate(order.id);
         }}
@@ -521,8 +626,12 @@ export const Orders: React.FC = () => {
       <DeleteOrderDialog
         order={orderToDelete}
         isOpen={Boolean(orderToDelete)}
-        onClose={() => setOrderToDelete(null)}
+        onClose={() => {
+          setDialogError(null);
+          setOrderToDelete(null);
+        }}
         isPending={deleteOrderMutation.isPending}
+        error={dialogError}
         onConfirm={(order) => {
           deleteOrderMutation.mutate(order.id);
         }}

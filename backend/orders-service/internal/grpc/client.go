@@ -17,6 +17,7 @@ type PartsGRPCClient interface {
 	GetPartByID(ctx context.Context, id int64) (*domain.Part, error)
 	DecreaseQuantity(ctx context.Context, id int64, amount int, operationID string) error
 	IncreaseQuantity(ctx context.Context, id int64, amount int, operationID string) error
+	EnsureOrderStockDeducted(ctx context.Context, orderID int64, items []domain.OrderStockItem) (int, error)
 	DeletePart(ctx context.Context, id int64) error
 	Close() error
 }
@@ -96,6 +97,27 @@ func (c *partsGRPCClient) IncreaseQuantity(ctx context.Context, id int64, amount
 	}
 	_, err := c.client.IncreasePartQuantity(callCtx, req)
 	return err
+}
+
+func (c *partsGRPCClient) EnsureOrderStockDeducted(ctx context.Context, orderID int64, items []domain.OrderStockItem) (int, error) {
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	protoItems := make([]*partsv1.OrderStockItem, 0, len(items))
+	for _, it := range items {
+		protoItems = append(protoItems, &partsv1.OrderStockItem{
+			PartId:   it.PartID,
+			Quantity: int32(it.Quantity),
+		})
+	}
+	resp, err := c.client.EnsureOrderStockDeducted(callCtx, &partsv1.EnsureOrderStockDeductedRequest{
+		OrderId: orderID,
+		Items:   protoItems,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return int(resp.GetDeductedItems()), nil
 }
 
 func (c *partsGRPCClient) DeletePart(ctx context.Context, id int64) error {

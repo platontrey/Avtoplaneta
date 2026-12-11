@@ -34,3 +34,32 @@ ON CONFLICT (operation_id, part_id, operation_type) DO NOTHING;
 SELECT MAX(updated_at)::timestamptz AS last_change, COUNT(*)::bigint AS alive
 FROM parts
 WHERE deleted_at IS NULL;
+
+-- name: AcquireOrderStockLock :exec
+SELECT pg_advisory_xact_lock(sqlc.arg(order_id)::bigint);
+
+-- name: GetPartStockStateForUpdate :one
+SELECT id, quantity, to_delete_at, deleted_at
+FROM parts
+WHERE id = sqlc.arg(id)
+FOR UPDATE;
+
+-- name: GetOrderPartNetDeducted :one
+SELECT COALESCE(SUM(
+    CASE
+        WHEN operation_type = 'decrease' THEN amount
+        WHEN operation_type = 'increase' THEN -amount
+        ELSE 0
+    END
+), 0)::bigint AS net_deducted
+FROM part_stock_operations
+WHERE part_id = sqlc.arg(part_id)
+  AND (
+    operation_id LIKE 'create-order-' || sqlc.arg(order_id)::bigint || '-%'
+    OR operation_id LIKE 'compensate-create-order-' || sqlc.arg(order_id)::bigint || '-%'
+    OR operation_id LIKE 'order-' || sqlc.arg(order_id)::bigint || '-%'
+    OR operation_id LIKE 'cancel-order-' || sqlc.arg(order_id)::bigint || '-%'
+    OR operation_id LIKE 'delete-order-' || sqlc.arg(order_id)::bigint || '-%'
+    OR operation_id LIKE 'reconcile-order-' || sqlc.arg(order_id)::bigint || '-%'
+    OR operation_id LIKE 'complete-order-' || sqlc.arg(order_id)::bigint || '-%'
+  );

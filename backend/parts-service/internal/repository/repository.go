@@ -24,6 +24,7 @@ type PartRepository interface {
 
 	DecreaseQuantity(ctx context.Context, id int64, amount int, operationID string) error
 	IncreaseQuantity(ctx context.Context, id int64, amount int, operationID string) error
+	EnsureOrderStockDeducted(ctx context.Context, orderID int64, items []domain.OrderStockItem) (int, error)
 
 	FindWithFilters(ctx context.Context, filters map[string]interface{}, cursorID int64, limit int) ([]domain.Part, error)
 	CountWithFilters(ctx context.Context, filters map[string]interface{}) (int64, error)

@@ -183,6 +183,11 @@ func (m *MockInventoryService) IncreasePartQuantity(ctx context.Context, id int6
 	return args.Error(0)
 }
 
+func (m *MockInventoryService) EnsureOrderStockDeducted(ctx context.Context, orderID int64, items []domain.OrderStockItem) (int, error) {
+	args := m.Called(ctx, orderID, items)
+	return args.Int(0), args.Error(1)
+}
+
 func (m *MockInventoryService) GetTotalEarnings(context.Context) (float64, error) {
 	return 0, nil
 }

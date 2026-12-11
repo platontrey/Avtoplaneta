@@ -259,6 +259,11 @@ func (m *MockPartRepositoryForOrders) IncreaseQuantity(ctx context.Context, id i
 	return args.Error(0)
 }
 
+func (m *MockPartRepositoryForOrders) EnsureOrderStockDeducted(ctx context.Context, orderID int64, items []domain.OrderStockItem) (int, error) {
+	args := m.Called(ctx, orderID, items)
+	return args.Int(0), args.Error(1)
+}
+
 func (m *MockPartRepositoryForOrders) DeletePart(ctx context.Context, id int64) error {
 	args := m.Called(ctx, id)
 	return args.Error(0)
@@ -817,7 +822,7 @@ func TestCompleteOrder_SyncControlAndWritesOutboxWithItems(t *testing.T) {
 	}
 
 	mockOrderRepo.On("FindWithItemsByID", ctx, int64(77)).Return(order, nil).Once()
-	mockPartRepo.On("DecreaseQuantity", ctx, int64(10), 2, "create-order-77-part-10").Return(nil).Once()
+	mockPartRepo.On("EnsureOrderStockDeducted", ctx, int64(77), []domain.OrderStockItem{{PartID: 10, Quantity: 2}}).Return(0, nil).Once()
 	mockOrderRepo.On("CompleteRecord", ctx, int64(77)).Return(nil).Once()
 	mockOrderRepo.On("CreateSalesHistory", ctx, mock.AnythingOfType("*domain.SalesHistory")).Return(nil).Once()
 	mockOrderRepo.On("CreateOutboxEvent", ctx, "order", int64(77), "order_completed", mock.MatchedBy(func(raw []byte) bool {
@@ -856,8 +861,8 @@ func TestCompleteOrder_PartsUnavailableDoesNotCommit(t *testing.T) {
 	}
 
 	mockOrderRepo.On("FindWithItemsByID", ctx, int64(78)).Return(order, nil).Once()
-	mockPartRepo.On("DecreaseQuantity", ctx, int64(15), 1, "create-order-78-part-15").
-		Return(status.Error(codes.Unavailable, "parts-service down")).Once()
+	mockPartRepo.On("EnsureOrderStockDeducted", ctx, int64(78), []domain.OrderStockItem{{PartID: 15, Quantity: 1}}).
+		Return(0, status.Error(codes.Unavailable, "parts-service down")).Once()
 
 	err := svc.CompleteOrder(ctx, 78)
 	require.Error(t, err)
@@ -919,5 +924,134 @@ func TestAddOrderItem_SyncReserveAndTXCompensation(t *testing.T) {
 	err := svc.AddOrderItem(ctx, 30, domain.AddOrderItemInput{PartID: 70, Quantity: 2})
 	require.Error(t, err)
 	mockPartRepo.AssertExpectations(t)
+	mockOrderRepo.AssertExpectations(t)
+}
+
+type versionedMockCacheService struct {
+	MockCacheService
+}
+
+func (m *versionedMockCacheService) GetOrdersVersion(ctx context.Context) (int64, error) {
+	args := m.Called(ctx)
+	return args.Get(0).(int64), args.Error(1)
+}
+
+func (m *versionedMockCacheService) SetOrdersIfVersion(ctx context.Context, orders []domain.Order, expectedVersion int64) error {
+	args := m.Called(ctx, orders, expectedVersion)
+	return args.Error(0)
+}
+
+func TestAddOrderItem_ThenCompleteOrderReconcilesStockWithoutConflict(t *testing.T) {
+	mockOrderRepo := new(MockOrderRepository)
+	mockPartRepo := new(MockPartRepositoryForOrders)
+	mockCache := new(MockCacheService)
+	mockPublisher := new(MockEventPublisher)
+
+	svc := NewOrdersService(mockOrderRepo, mockPartRepo, mockCache, mockPublisher)
+	ctx := context.Background()
+
+	// 1. Добавляем запчасть к уже существующему заказу (напр., предоплаченному)
+	mockOrderRepo.On("FindByID", ctx, int64(44)).Return(&domain.Order{ID: 44, Status: "processing", PaymentStatus: "prepaid"}, nil).Twice()
+	mockPartRepo.On("FindByID", ctx, int64(88)).Return(&domain.Part{ID: 88, Name: "Фара", Quantity: 1, Price: 5000}, nil).Once()
+	mockPartRepo.On("DecreaseQuantity", ctx, int64(88), 1, mock.MatchedBy(func(op string) bool {
+		return len(op) > len("order-44-add-part-88-")
+	})).Return(nil).Once()
+	mockOrderRepo.On("FindOrderItem", ctx, int64(44), int64(88)).Return((*domain.OrderItem)(nil), errors.New("not found")).Once()
+	mockOrderRepo.On("CreateItem", ctx, mock.AnythingOfType("*domain.OrderItem")).Return(nil).Once()
+	mockOrderRepo.On("CreateOutboxEvent", ctx, "order", int64(44), "order_item_added", mock.Anything).Return(nil).Once()
+	mockCache.On("InvalidateOrders", ctx).Return(nil).Twice()
+
+	err := svc.AddOrderItem(ctx, 44, domain.AddOrderItemInput{PartID: 88, Quantity: 1})
+	require.NoError(t, err)
+
+	// 2. Завершение заказа должно вызвать EnsureOrderStockDeducted (учитывающее order-44-add-part-...),
+	// а не жёсткий DecreaseQuantity("create-order-44-part-88").
+	completedOrder := &domain.Order{
+		ID:            44,
+		Status:        "processing",
+		PaymentStatus: "prepaid",
+		Items:         []domain.OrderItem{{ID: 1, OrderID: 44, PartID: 88, Quantity: 1, Price: 5000}},
+	}
+	mockOrderRepo.On("FindWithItemsByID", ctx, int64(44)).Return(completedOrder, nil).Once()
+	mockPartRepo.On("EnsureOrderStockDeducted", ctx, int64(44), []domain.OrderStockItem{{PartID: 88, Quantity: 1}}).Return(0, nil).Once()
+	mockOrderRepo.On("CompleteRecord", ctx, int64(44)).Return(nil).Once()
+	mockOrderRepo.On("CreateSalesHistory", ctx, mock.AnythingOfType("*domain.SalesHistory")).Return(nil).Once()
+	mockOrderRepo.On("CreateOutboxEvent", ctx, "order", int64(44), "order_completed", mock.Anything).Return(nil).Once()
+
+	err = svc.CompleteOrder(ctx, 44)
+	require.NoError(t, err)
+	mockOrderRepo.AssertExpectations(t)
+	mockPartRepo.AssertExpectations(t)
+	mockCache.AssertExpectations(t)
+}
+
+func TestUpdateOrderDetails_EmptyStatusWithShippedCompletesOrder(t *testing.T) {
+	mockOrderRepo := new(MockOrderRepository)
+	mockPartRepo := new(MockPartRepositoryForOrders)
+	mockCache := new(MockCacheService)
+	mockPublisher := new(MockEventPublisher)
+
+	svc := NewOrdersService(mockOrderRepo, mockPartRepo, mockCache, mockPublisher)
+	ctx := context.Background()
+
+	activeOrder := &domain.Order{
+		ID:              51,
+		Status:          "processing",
+		WarehouseStatus: "packed",
+		PaymentStatus:   "prepaid",
+		Items:           []domain.OrderItem{{ID: 1, OrderID: 51, PartID: 91, Quantity: 1, Price: 3200}},
+	}
+	finishedOrder := &domain.Order{
+		ID:              51,
+		Status:          "completed",
+		WarehouseStatus: "shipped",
+		PaymentStatus:   "paid",
+		AutoDeleted:     true,
+		Items:           []domain.OrderItem{{ID: 1, OrderID: 51, PartID: 91, Quantity: 1, Price: 3200}},
+	}
+
+	emptyStatus := ""
+	shipped := "shipped"
+
+	mockOrderRepo.On("FindWithItemsByID", ctx, int64(51)).Return(activeOrder, nil).Twice()
+	mockPartRepo.On("EnsureOrderStockDeducted", ctx, int64(51), []domain.OrderStockItem{{PartID: 91, Quantity: 1}}).Return(0, nil).Once()
+	mockOrderRepo.On("CompleteRecord", ctx, int64(51)).Return(nil).Once()
+	mockOrderRepo.On("CreateSalesHistory", ctx, mock.AnythingOfType("*domain.SalesHistory")).Return(nil).Once()
+	mockOrderRepo.On("CreateOutboxEvent", ctx, "order", int64(51), "order_completed", mock.Anything).Return(nil).Once()
+	mockCache.On("InvalidateOrders", ctx).Return(nil).Once()
+	mockOrderRepo.On("FindWithItemsByID", ctx, int64(51)).Return(finishedOrder, nil).Once()
+
+	res, err := svc.UpdateOrderDetails(ctx, 51, domain.UpdateOrderDetailsInput{
+		Status:          &emptyStatus,
+		WarehouseStatus: &shipped,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, domain.OrderStatusCompleted, res.Status)
+	assert.True(t, res.AutoDeleted)
+	mockOrderRepo.AssertExpectations(t)
+	mockPartRepo.AssertExpectations(t)
+	mockCache.AssertExpectations(t)
+}
+
+func TestGetOrders_UsesVersionedCacheToPreventStaleOverwrite(t *testing.T) {
+	mockOrderRepo := new(MockOrderRepository)
+	mockPartRepo := new(MockPartRepositoryForOrders)
+	mockCache := new(versionedMockCacheService)
+	mockPublisher := new(MockEventPublisher)
+
+	svc := NewOrdersService(mockOrderRepo, mockPartRepo, mockCache, mockPublisher)
+	ctx := context.Background()
+
+	orders := []domain.Order{{ID: 1, Status: "new"}}
+	mockCache.On("GetOrders", ctx).Return(([]domain.Order)(nil), nil).Once()
+	mockCache.On("GetOrdersVersion", ctx).Return(int64(7), nil).Once()
+	mockOrderRepo.On("FindActive", ctx).Return(orders, nil).Once()
+	mockCache.On("SetOrdersIfVersion", ctx, orders, int64(7)).Return(nil).Once()
+
+	got, err := svc.GetOrders(ctx)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	mockCache.AssertNotCalled(t, "SetOrders", mock.Anything, mock.Anything)
+	mockCache.AssertExpectations(t)
 	mockOrderRepo.AssertExpectations(t)
 }

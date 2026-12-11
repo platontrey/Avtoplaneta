@@ -162,3 +162,8 @@ func (s *inventoryService) DecreasePartQuantity(ctx context.Context, id int64, a
 func (s *inventoryService) IncreasePartQuantity(ctx context.Context, id int64, amount int, operationID string) error {
 	return s.repo.IncreaseQuantity(ctx, id, amount, operationID)
 }
+
+// EnsureOrderStockDeducted сверяет нетто-списание по заказу и досписывает недостающие остатки.
+func (s *inventoryService) EnsureOrderStockDeducted(ctx context.Context, orderID int64, items []domain.OrderStockItem) (int, error) {
+	return s.repo.EnsureOrderStockDeducted(ctx, orderID, items)
+}

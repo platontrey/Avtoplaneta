@@ -187,6 +187,10 @@ func (m *MockPartRepoForOrders) DecreaseQuantity(ctx context.Context, id int64, 
 func (m *MockPartRepoForOrders) IncreaseQuantity(ctx context.Context, id int64, amount int, operationID string) error {
 	return m.Called(ctx, id, amount, operationID).Error(0)
 }
+func (m *MockPartRepoForOrders) EnsureOrderStockDeducted(ctx context.Context, orderID int64, items []domain.OrderStockItem) (int, error) {
+	args := m.Called(ctx, orderID, items)
+	return args.Int(0), args.Error(1)
+}
 func (m *MockPartRepoForOrders) DeletePart(ctx context.Context, id int64) error {
 	return m.Called(ctx, id).Error(0)
 }
@@ -237,7 +241,7 @@ func TestDispatcher_ProcessOrderCreated_Success(t *testing.T) {
 
 	mockOrderRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
 	mockOrderRepo.On("FindWithItemsByID", mock.Anything, int64(55)).Return(testOrder, nil)
-	mockPartRepo.On("DecreaseQuantity", mock.Anything, int64(201), 1, "create-order-55-part-201").Return(nil)
+	mockPartRepo.On("EnsureOrderStockDeducted", mock.Anything, int64(55), []domain.OrderStockItem{{PartID: 201, Quantity: 1}}).Return(0, nil)
 	mockOrderRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(1)).Return(nil)
 	mockOrderRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
 
@@ -319,9 +323,9 @@ func TestDispatcher_ProcessOrderCreated_PartsServiceFailure(t *testing.T) {
 
 	mockOrderRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
 	mockOrderRepo.On("FindWithItemsByID", mock.Anything, int64(57)).Return(testOrder, nil)
-	mockPartRepo.On("DecreaseQuantity", mock.Anything, int64(203), 2, "create-order-57-part-203").Return(gRPCErr)
+	mockPartRepo.On("EnsureOrderStockDeducted", mock.Anything, int64(57), []domain.OrderStockItem{{PartID: 203, Quantity: 2}}).Return(0, gRPCErr)
 	mockOrderRepo.On("MarkOutboxEventFailed", mock.Anything, int64(3), mock.MatchedBy(func(errStr string) bool {
-		return assert.Contains(t, errStr, "failed to decrease part 203 quantity")
+		return assert.Contains(t, errStr, "failed to reconcile order 57 stock via outbox")
 	})).Return(nil)
 	mockOrderRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
 
@@ -361,7 +365,7 @@ func TestDispatcher_ProcessOrderCompleted_GuaranteedDelivery(t *testing.T) {
 		}
 
 		mockOrderRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
-		mockPartRepo.On("DecreaseQuantity", mock.Anything, int64(204), 1, "create-order-58-part-204").Return(nil).Once()
+		mockPartRepo.On("EnsureOrderStockDeducted", mock.Anything, int64(58), []domain.OrderStockItem{{PartID: 204, Quantity: 1}}).Return(0, nil).Once()
 		mockCache.On("InvalidateOrders", mock.Anything).Return(nil)
 		mockOrderRepo.On("MarkOutboxEventProcessed", mock.Anything, int64(4)).Return(nil)
 		mockOrderRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
@@ -401,10 +405,10 @@ func TestDispatcher_ProcessOrderCompleted_GuaranteedDelivery(t *testing.T) {
 		}
 
 		mockOrderRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{event}, nil).Once()
-		mockPartRepo.On("DecreaseQuantity", mock.Anything, int64(205), 2, "create-order-59-part-205").
-			Return(status.Error(codes.Unavailable, "parts-service unreachable")).Once()
+		mockPartRepo.On("EnsureOrderStockDeducted", mock.Anything, int64(59), []domain.OrderStockItem{{PartID: 205, Quantity: 2}}).
+			Return(0, status.Error(codes.Unavailable, "parts-service unreachable")).Once()
 		mockOrderRepo.On("MarkOutboxEventFailed", mock.Anything, int64(5), mock.MatchedBy(func(errStr string) bool {
-			return assert.Contains(t, errStr, "failed to decrease part 205 quantity")
+			return assert.Contains(t, errStr, "failed to reconcile order 59 stock via outbox")
 		})).Return(nil).Once()
 		mockOrderRepo.On("FetchPendingOutboxEvents", mock.Anything, int32(50)).Return([]sqlc.OutboxEvent{}, nil)
 

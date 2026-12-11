@@ -11,6 +11,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const AcquireOrderStockLock = `-- name: AcquireOrderStockLock :exec
+SELECT pg_advisory_xact_lock($1::bigint)
+`
+
+func (q *Queries) AcquireOrderStockLock(ctx context.Context, orderID int64) error {
+	_, err := q.db.Exec(ctx, AcquireOrderStockLock, orderID)
+	return err
+}
+
 const DecreasePartQuantity = `-- name: DecreasePartQuantity :execrows
 UPDATE parts
 SET quantity = CASE
@@ -55,6 +64,39 @@ func (q *Queries) GetInventoryVersion(ctx context.Context) (GetInventoryVersionR
 	return i, err
 }
 
+const GetOrderPartNetDeducted = `-- name: GetOrderPartNetDeducted :one
+SELECT COALESCE(SUM(
+    CASE
+        WHEN operation_type = 'decrease' THEN amount
+        WHEN operation_type = 'increase' THEN -amount
+        ELSE 0
+    END
+), 0)::bigint AS net_deducted
+FROM part_stock_operations
+WHERE part_id = $1
+  AND (
+    operation_id LIKE 'create-order-' || $2::bigint || '-%'
+    OR operation_id LIKE 'compensate-create-order-' || $2::bigint || '-%'
+    OR operation_id LIKE 'order-' || $2::bigint || '-%'
+    OR operation_id LIKE 'cancel-order-' || $2::bigint || '-%'
+    OR operation_id LIKE 'delete-order-' || $2::bigint || '-%'
+    OR operation_id LIKE 'reconcile-order-' || $2::bigint || '-%'
+    OR operation_id LIKE 'complete-order-' || $2::bigint || '-%'
+  )
+`
+
+type GetOrderPartNetDeductedParams struct {
+	PartID  int64 `json:"part_id"`
+	OrderID int64 `json:"order_id"`
+}
+
+func (q *Queries) GetOrderPartNetDeducted(ctx context.Context, arg GetOrderPartNetDeductedParams) (int64, error) {
+	row := q.db.QueryRow(ctx, GetOrderPartNetDeducted, arg.PartID, arg.OrderID)
+	var net_deducted int64
+	err := row.Scan(&net_deducted)
+	return net_deducted, err
+}
+
 const GetPartStockState = `-- name: GetPartStockState :one
 SELECT id, quantity, to_delete_at, deleted_at
 FROM parts
@@ -71,6 +113,32 @@ type GetPartStockStateRow struct {
 func (q *Queries) GetPartStockState(ctx context.Context, id int64) (GetPartStockStateRow, error) {
 	row := q.db.QueryRow(ctx, GetPartStockState, id)
 	var i GetPartStockStateRow
+	err := row.Scan(
+		&i.ID,
+		&i.Quantity,
+		&i.ToDeleteAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const GetPartStockStateForUpdate = `-- name: GetPartStockStateForUpdate :one
+SELECT id, quantity, to_delete_at, deleted_at
+FROM parts
+WHERE id = $1
+FOR UPDATE
+`
+
+type GetPartStockStateForUpdateRow struct {
+	ID         int64              `json:"id"`
+	Quantity   int32              `json:"quantity"`
+	ToDeleteAt pgtype.Timestamptz `json:"to_delete_at"`
+	DeletedAt  pgtype.Timestamptz `json:"deleted_at"`
+}
+
+func (q *Queries) GetPartStockStateForUpdate(ctx context.Context, id int64) (GetPartStockStateForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, GetPartStockStateForUpdate, id)
+	var i GetPartStockStateForUpdateRow
 	err := row.Scan(
 		&i.ID,
 		&i.Quantity,

@@ -19,6 +19,7 @@ func TestParseOrderIDFromOperationID(t *testing.T) {
 		{"cancel-order-77-part-9", 77, true},
 		{"delete-order-88-part-12", 88, true},
 		{"reconcile-order-301-part-55", 301, true},
+		{"complete-order-302-part-55-ts-12345", 302, true},
 		{"order-99-item-55-delta-2", 99, true},
 		{"order-99-add-part-55-event-14", 99, true},
 		{"manual-adjustment", 0, false},

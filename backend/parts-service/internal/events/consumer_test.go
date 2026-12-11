@@ -96,6 +96,9 @@ func (m *mockInventoryService) DecreasePartQuantity(context.Context, int64, int,
 func (m *mockInventoryService) IncreasePartQuantity(context.Context, int64, int, string) error {
 	return nil
 }
+func (m *mockInventoryService) EnsureOrderStockDeducted(context.Context, int64, []domain.OrderStockItem) (int, error) {
+	return 0, nil
+}
 func (m *mockInventoryService) GetTotalEarnings(context.Context) (float64, error) {
 	return m.updatedEarnings, nil
 }

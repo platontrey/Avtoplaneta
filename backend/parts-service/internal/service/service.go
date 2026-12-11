@@ -68,6 +68,7 @@ type InventoryService interface {
 
 	DecreasePartQuantity(ctx context.Context, id int64, amount int, operationID string) error
 	IncreasePartQuantity(ctx context.Context, id int64, amount int, operationID string) error
+	EnsureOrderStockDeducted(ctx context.Context, orderID int64, items []domain.OrderStockItem) (int, error)
 
 	// UpdateEarnings Обновление общего заработка
 	GetTotalEarnings(ctx context.Context) (float64, error)

@@ -82,6 +82,11 @@ func (m *MockPartRepository) IncreaseQuantity(ctx context.Context, id int64, amo
 	return args.Error(0)
 }
 
+func (m *MockPartRepository) EnsureOrderStockDeducted(ctx context.Context, orderID int64, items []domain.OrderStockItem) (int, error) {
+	args := m.Called(ctx, orderID, items)
+	return args.Int(0), args.Error(1)
+}
+
 func (m *MockPartRepository) MarkForDeletion(ctx context.Context, id int64, deleteAt time.Time) error {
 	args := m.Called(ctx, id, deleteAt)
 	return args.Error(0)

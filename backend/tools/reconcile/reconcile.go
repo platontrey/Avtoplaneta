@@ -132,6 +132,7 @@ func ParseOrderIDFromOperationID(opID string) (int64, bool) {
 		"cancel-order-",
 		"delete-order-",
 		"reconcile-order-",
+		"complete-order-",
 		"order-",
 	}
 	for _, prefix := range prefixes {

@@ -309,3 +309,9 @@ type Shelf struct {
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
 }
+
+// OrderStockItem описывает требуемое количество запчасти в рамках заказа.
+type OrderStockItem struct {
+	PartID   int64
+	Quantity int
+}

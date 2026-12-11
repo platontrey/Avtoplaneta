@@ -163,6 +163,9 @@ func (m *mockPartRepository) IncreaseQuantity(ctx context.Context, id int64, amo
 	args := m.Called(ctx, id, amount, operationID)
 	return args.Error(0)
 }
+func (m *mockPartRepository) EnsureOrderStockDeducted(ctx context.Context, orderID int64, items []domain.OrderStockItem) (int, error) {
+	return 0, nil
+}
 func (m *mockPartRepository) GetNextSupplierCode(ctx context.Context) (string, error) {
 	return "1", nil
 }

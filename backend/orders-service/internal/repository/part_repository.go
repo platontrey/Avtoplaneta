@@ -14,6 +14,7 @@ type PartsGRPCClient interface {
 	GetPartByID(ctx context.Context, id int64) (*domain.Part, error)
 	DecreaseQuantity(ctx context.Context, id int64, amount int, operationID string) error
 	IncreaseQuantity(ctx context.Context, id int64, amount int, operationID string) error
+	EnsureOrderStockDeducted(ctx context.Context, orderID int64, items []domain.OrderStockItem) (int, error)
 	DeletePart(ctx context.Context, id int64) error
 	Close() error
 }
@@ -24,6 +25,7 @@ type PartRepositoryForOrders interface {
 	UpdateQuantity(ctx context.Context, id int64, newQuantity int) error
 	DecreaseQuantity(ctx context.Context, id int64, amount int, operationID string) error
 	IncreaseQuantity(ctx context.Context, id int64, amount int, operationID string) error
+	EnsureOrderStockDeducted(ctx context.Context, orderID int64, items []domain.OrderStockItem) (int, error)
 	DeletePart(ctx context.Context, id int64) error
 }
 
@@ -65,6 +67,14 @@ func (r *partRepositoryForOrders) IncreaseQuantity(ctx context.Context, id int64
 		return fmt.Errorf("failed to increase quantity for part %d by %d: %w", id, amount, err)
 	}
 	return nil
+}
+
+func (r *partRepositoryForOrders) EnsureOrderStockDeducted(ctx context.Context, orderID int64, items []domain.OrderStockItem) (int, error) {
+	deducted, err := r.client.EnsureOrderStockDeducted(ctx, orderID, items)
+	if err != nil {
+		return 0, fmt.Errorf("failed to reconcile stock for order %d via gRPC: %w", orderID, err)
+	}
+	return deducted, nil
 }
 
 func (r *partRepositoryForOrders) DeletePart(ctx context.Context, id int64) error {
