@@ -150,18 +150,21 @@ function Statistics() {
     fill: chartPalette[index % chartPalette.length]
   })) || [];
 
-  const monthlySalesData = data?.monthlySales?.map((item) => ({
+  // Показываем только последние 12 месяцев, чтобы старые мелкие периоды не искажали годовую статистику и график
+  const visibleMonthlySales = data?.monthlySales?.slice(0, 12) || [];
+
+  const monthlySalesData = visibleMonthlySales.map((item) => ({
     name: item.month,
     sales: item.sales,
-  })) || [];
+  }));
 
   // Анализ продаж и расчет метрик роста
-  const totalPeriodSales = data?.monthlySales?.reduce((acc, curr) => acc + curr.sales, 0) || 0;
-  const recentMonthSales = data?.monthlySales && data.monthlySales.length > 0
-    ? data.monthlySales[0].sales
+  const totalPeriodSales = visibleMonthlySales.reduce((acc, curr) => acc + curr.sales, 0);
+  const recentMonthSales = visibleMonthlySales.length > 0
+    ? visibleMonthlySales[0].sales
     : 0;
-  const prevMonthSales = data?.monthlySales && data.monthlySales.length > 1
-    ? data.monthlySales[1].sales
+  const prevMonthSales = visibleMonthlySales.length > 1
+    ? visibleMonthlySales[1].sales
     : undefined;
 
   // 1. Месячный рост (MoM) для карточки "Продажи за последний месяц"
@@ -172,7 +175,7 @@ function Statistics() {
     : data?.earningsGrowth;
 
   // 2. Среднемесячная выручка и сравнение текущего месяца со средним
-  const activeMonthsCount = data?.monthlySales?.length || 1;
+  const activeMonthsCount = visibleMonthlySales.length || 1;
   const averageMonthlySales = totalPeriodSales / activeMonthsCount;
   const vsAverageGrowth = averageMonthlySales > 0
     ? ((recentMonthSales - averageMonthlySales) / averageMonthlySales) * 100
@@ -186,10 +189,10 @@ function Statistics() {
     if (prevYear > 0) {
       periodGrowth = ((curYear - prevYear) / prevYear) * 100;
     }
-  } else if (data?.monthlySales && data.monthlySales.length >= 2) {
-    const half = Math.floor(data.monthlySales.length / 2);
-    const recentHalf = data.monthlySales.slice(0, half).reduce((a, b) => a + b.sales, 0) / half;
-    const olderHalf = data.monthlySales.slice(half).reduce((a, b) => a + b.sales, 0) / (data.monthlySales.length - half);
+  } else if (visibleMonthlySales.length >= 2) {
+    const half = Math.floor(visibleMonthlySales.length / 2);
+    const recentHalf = visibleMonthlySales.slice(0, half).reduce((a, b) => a + b.sales, 0) / half;
+    const olderHalf = visibleMonthlySales.slice(half).reduce((a, b) => a + b.sales, 0) / (visibleMonthlySales.length - half);
     if (olderHalf > 0) {
       periodGrowth = ((recentHalf - olderHalf) / olderHalf) * 100;
     }
@@ -258,7 +261,7 @@ function Statistics() {
                 <CardContent>
                   <div className="text-2xl sm:text-3xl font-bold">₽{formatPrice(recentMonthSales)}</div>
                   <p className="text-xs text-muted-foreground mt-1">
-                    {data.monthlySales.length > 0 ? data.monthlySales[0].month : 'Текущий период'} (динамика MoM)
+                    {visibleMonthlySales.length > 0 ? visibleMonthlySales[0].month : 'Текущий период'} (динамика MoM)
                   </p>
                 </CardContent>
               </Card>
@@ -287,7 +290,7 @@ function Statistics() {
                 </CardHeader>
                 <CardContent>
                   <div className="text-2xl sm:text-3xl font-bold">₽{formatPrice(averageMonthlySales)}</div>
-                  <p className="text-xs text-muted-foreground mt-1">В среднем за {data.monthlySales.length} мес.</p>
+                  <p className="text-xs text-muted-foreground mt-1">В среднем за {visibleMonthlySales.length} мес.</p>
                 </CardContent>
               </Card>
             </div>
@@ -333,11 +336,11 @@ function Statistics() {
             </Card>
 
             {/* Сетка помесячной детализации */}
-            {data.monthlySales.length > 0 && (
+            {visibleMonthlySales.length > 0 && (
               <div className="space-y-3">
                 <h3 className="text-lg font-semibold tracking-tight">Помесячная детализация выручки</h3>
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-                  {data.monthlySales.map((item, index) => (
+                  {visibleMonthlySales.map((item, index) => (
                     <Card key={index} className="p-3">
                       <div className="text-xs font-medium text-muted-foreground">{item.month}</div>
                       <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400 mt-1">

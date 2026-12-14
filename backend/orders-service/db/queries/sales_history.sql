@@ -6,7 +6,7 @@ RETURNING *;
 -- name: GetMonthlySales :many
 WITH completed_orders AS (
     SELECT
-        TO_CHAR(COALESCE(orders.completed_at, orders.created_at), 'YYYY-MM')::text AS month,
+        TO_CHAR((COALESCE(orders.completed_at, orders.created_at) AT TIME ZONE 'Asia/Tomsk'), 'YYYY-MM')::text AS month,
         GREATEST(COALESCE(SUM(order_items.price * order_items.quantity), 0) - orders.discount, 0)::double precision AS order_total
     FROM orders
     JOIN order_items ON order_items.order_id = orders.id
