@@ -4,7 +4,7 @@
   <shop>
     <name>АВТОПЛАНЕТА</name>
     <company>АВТОПЛАНЕТА</company>
-    <url>http://backend-server.ru/</url>
+    <url>https://avtoplaneta70.ru/</url>
     <platform>Avtoplaneta</platform>
     <email>Planeta.zap@mail.ru</email>
     <currencies>
@@ -15,7 +15,7 @@
     </categories>
     <offers>
       <offer id="0" available="true" bid="3">
-        <url>http://backend-server.ru/parts/0</url>
+        <url>https://avtoplaneta70.ru/parts/0</url>
         <price>25000</price>
         <currencyId>РУБ</currencyId>
         <categoryId>1</categoryId>
@@ -44,7 +44,7 @@
         <param name="Код производителя">AP-1001</param>
       </offer>
       <offer id="0" available="true" bid="3">
-        <url>http://backend-server.ru/parts/0</url>
+        <url>https://avtoplaneta70.ru/parts/0</url>
         <price>65000</price>
         <currencyId>РУБ</currencyId>
         <categoryId>1</categoryId>
@@ -69,7 +69,7 @@
         <param name="Код производителя">ENG-1NZ-092</param>
       </offer>
       <offer id="0" available="true" bid="3">
-        <url>http://backend-server.ru/parts/0</url>
+        <url>https://avtoplaneta70.ru/parts/0</url>
         <price>7000</price>
         <currencyId>РУБ</currencyId>
         <categoryId>1</categoryId>

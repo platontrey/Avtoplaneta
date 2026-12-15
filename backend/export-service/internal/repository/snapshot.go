@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
+	"avtoplaneta/pkg/constants"
 	"export-service/internal/domain"
 	"go.etcd.io/bbolt"
 )
@@ -36,13 +38,19 @@ type SnapshotRepository interface {
 
 // BoltSnapshotRepository реализует хранение слепка в локальной базе bbolt
 type BoltSnapshotRepository struct {
-	db   *bbolt.DB
-	path string
-	mu   sync.RWMutex
+	db      *bbolt.DB
+	path    string
+	baseURL string
+	mu      sync.RWMutex
 }
 
-// NewBoltSnapshotRepository открывает или создает файл базы bbolt
+// NewBoltSnapshotRepository открывает или создает файл базы bbolt с базовым доменом по умолчанию
 func NewBoltSnapshotRepository(dbPath string) (*BoltSnapshotRepository, error) {
+	return NewBoltSnapshotRepositoryWithBaseURL(dbPath, constants.DefaultPublicOrigin)
+}
+
+// NewBoltSnapshotRepositoryWithBaseURL открывает или создает файл базы bbolt с заданным базовым URL витрины
+func NewBoltSnapshotRepositoryWithBaseURL(dbPath string, baseURL string) (*BoltSnapshotRepository, error) {
 	dir := filepath.Dir(dbPath)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("создать директорию базы слепка: %w", err)
@@ -67,7 +75,28 @@ func NewBoltSnapshotRepository(dbPath string) (*BoltSnapshotRepository, error) {
 		return nil, fmt.Errorf("инициализировать buckets bbolt: %w", err)
 	}
 
-	return &BoltSnapshotRepository{db: db, path: dbPath}, nil
+	return &BoltSnapshotRepository{
+		db:      db,
+		path:    dbPath,
+		baseURL: normalizeShopBaseURL(baseURL),
+	}, nil
+}
+
+func normalizeShopBaseURL(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return constants.DefaultPublicOrigin
+	}
+	return trimmed
+}
+
+func formatYMLHeader(shopURL string) string {
+	nowStr := time.Now().Format("2006-01-02 15:04")
+	return fmt.Sprintf(
+		"<yml_catalog date=\"%s\">\n<shop>\n  <name>АВТОПЛАНЕТА</name>\n  <company>АВТОПЛАНЕТА</company>\n  <url>%s/</url>\n  <platform>Avtoplaneta</platform>\n  <email>Planeta.zap@mail.ru</email>\n  <currencies>\n    <currency id=\"РУБ\" rate=\"1\"/>\n  </currencies>\n  <categories>\n    <category id=\"1\">Автозапчасти</category>\n  </categories>\n  <offers>\n",
+		nowStr,
+		normalizeShopBaseURL(shopURL),
+	)
 }
 
 // Close закрывает базу данных
@@ -90,6 +119,10 @@ func encodePartKey(id int64) []byte {
 func (r *BoltSnapshotRepository) SaveOffer(part domain.Part, sellerINN string, baseImageURL string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
+	if trimmed := strings.TrimRight(strings.TrimSpace(baseImageURL), "/"); trimmed != "" {
+		r.baseURL = trimmed
+	}
 
 	key := encodePartKey(part.ID)
 
@@ -127,6 +160,10 @@ func (r *BoltSnapshotRepository) DeleteOffer(partID int64) error {
 func (r *BoltSnapshotRepository) BulkLoad(parts []domain.Part, sellerINNs map[int64]string, baseImageURL string, version string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
+	if trimmed := strings.TrimRight(strings.TrimSpace(baseImageURL), "/"); trimmed != "" {
+		r.baseURL = trimmed
+	}
 
 	return r.db.Update(func(tx *bbolt.Tx) error {
 		if err := tx.DeleteBucket(bucketOffers); err != nil && !errors.Is(err, bbolt.ErrBucketNotFound) {
@@ -196,8 +233,7 @@ func (r *BoltSnapshotRepository) WriteFullXML(targetPath string) (int, error) {
 		_ = os.Remove(tmpPath)
 		return 0, err
 	}
-	nowStr := time.Now().Format("2006-01-02 15:04")
-	header := fmt.Sprintf("<yml_catalog date=\"%s\">\n<shop>\n  <name>АВТОПЛАНЕТА</name>\n  <company>АВТОПЛАНЕТА</company>\n  <url>http://backend-server.ru/</url>\n  <platform>Avtoplaneta</platform>\n  <email>Planeta.zap@mail.ru</email>\n  <currencies>\n    <currency id=\"РУБ\" rate=\"1\"/>\n  </currencies>\n  <categories>\n    <category id=\"1\">Автозапчасти</category>\n  </categories>\n  <offers>\n", nowStr)
+	header := formatYMLHeader(r.baseURL)
 	if _, err := bw.WriteString(header); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmpPath)
@@ -274,8 +310,7 @@ func (r *BoltSnapshotRepository) GenerateFullXMLBytes() ([]byte, int, error) {
 	var buf bytes.Buffer
 	buf.WriteString(xml.Header)
 	buf.WriteString("<!DOCTYPE yml_catalog SYSTEM \"shops.dtd\">\n")
-	nowStr := time.Now().Format("2006-01-02 15:04")
-	buf.WriteString(fmt.Sprintf("<yml_catalog date=\"%s\">\n<shop>\n  <name>АВТОПЛАНЕТА</name>\n  <company>АВТОПЛАНЕТА</company>\n  <url>http://backend-server.ru/</url>\n  <platform>Avtoplaneta</platform>\n  <email>Planeta.zap@mail.ru</email>\n  <currencies>\n    <currency id=\"РУБ\" rate=\"1\"/>\n  </currencies>\n  <categories>\n    <category id=\"1\">Автозапчасти</category>\n  </categories>\n  <offers>\n", nowStr))
+	buf.WriteString(formatYMLHeader(r.baseURL))
 
 	count := 0
 	err := r.db.View(func(tx *bbolt.Tx) error {

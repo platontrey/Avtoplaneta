@@ -76,7 +76,7 @@ func main() {
 	}
 
 	// 3. Репозиторий инкрементального слепка bbolt
-	snapshotRepo, err := repository.NewBoltSnapshotRepository(cfg.CatalogDBPath)
+	snapshotRepo, err := repository.NewBoltSnapshotRepositoryWithBaseURL(cfg.CatalogDBPath, cfg.BaseImageURL)
 	if err != nil {
 		slog.Error("Не удалось инициализировать базу слепка каталога bbolt", logger.Err(err))
 		os.Exit(1)

@@ -37,7 +37,7 @@ func BenchmarkGenerateXMLPriceList1000(b *testing.B) {
 	b.ResetTimer()
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		_, err := service.GenerateXMLPriceList(parts, sellerINNs, "https://backend-server.ru")
+		_, err := service.GenerateXMLPriceList(parts, sellerINNs, "https://avtoplaneta70.ru")
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -77,7 +77,7 @@ func BenchmarkSnapshotStore_WriteFullXML1000(b *testing.B) {
 		}
 	}
 
-	if err := store.BulkLoad(parts, sellerINNs, "https://backend-server.ru", "v1"); err != nil {
+	if err := store.BulkLoad(parts, sellerINNs, "https://avtoplaneta70.ru", "v1"); err != nil {
 		b.Fatal(err)
 	}
 

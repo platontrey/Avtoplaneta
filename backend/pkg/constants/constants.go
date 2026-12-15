@@ -1,6 +1,9 @@
 // Package constants содержит общесистемные доменные константы и инварианты Avtoplaneta
 package constants
 
+// DefaultPublicOrigin канонический публичный домен Avtoplaneta по умолчанию
+const DefaultPublicOrigin = "https://avtoplaneta70.ru"
+
 // Инварианты количества деталей на складе (Inventory Invariants)
 const (
 	// PartQuantitySold маркер полностью проданной/списанной детали (-1).

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"avtoplaneta/pkg/constants"
 	"export-service/internal/config"
 	"export-service/internal/domain"
 )
@@ -35,7 +36,7 @@ func GenerateXMLPriceList(parts []domain.Part, sellerINNs map[int64]string, base
 
 	shopURL := strings.TrimRight(strings.TrimSpace(baseImageURL), "/")
 	if shopURL == "" {
-		shopURL = "http://backend-server.ru"
+		shopURL = constants.DefaultPublicOrigin
 	}
 
 	catalog := domain.YMLCatalog{

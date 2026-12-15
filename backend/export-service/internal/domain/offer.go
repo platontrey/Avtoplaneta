@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"avtoplaneta/pkg/constants"
 )
 
 // YMLCatalog представляет корневой элемент выгрузки в формате Yandex Market Language (YML) для Drom.ru
@@ -148,12 +150,11 @@ func BuildYMLOffer(part Part, sellerINN string, baseImageURL string) YMLOffer {
 	}
 
 	partIDStr := strconv.FormatInt(part.ID, 10)
-	offerURL := ""
-	if baseImageURL != "" {
-		offerURL = fmt.Sprintf("%s/parts/%d", baseImageURL, part.ID)
-	} else {
-		offerURL = fmt.Sprintf("http://backend-server.ru/parts/%d", part.ID)
+	trimmedBase := strings.TrimRight(strings.TrimSpace(baseImageURL), "/")
+	if trimmedBase == "" {
+		trimmedBase = constants.DefaultPublicOrigin
 	}
+	offerURL := fmt.Sprintf("%s/parts/%d", trimmedBase, part.ID)
 
 	var desc *CDATA
 	descText := strings.TrimSpace(part.Description)

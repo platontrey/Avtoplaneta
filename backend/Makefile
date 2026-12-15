@@ -3,7 +3,7 @@ export PATH := $(PATH):$(HOME)/go/bin:$(shell go env GOPATH 2>/dev/null)/bin
 .DEFAULT_GOAL := help
 .PHONY: help proto proto-lint proto-format proto-breaking proto-clean proto-deps proto-rebuild \
         build-all build-services build-binaries deps start-dev test test-integration \
-        lint vet check-schema db-diff db-schema-check check-docs check vehicle-catalog setup-hooks new-service swagger-ui godoc \
+        lint vet check-schema check-domain db-diff db-schema-check check-docs check vehicle-catalog setup-hooks new-service swagger-ui godoc \
         reconcile-dry-run reconcile-apply drom-login
 
 GO_MODULES := pkg auth-service orders-service parts-service messaging-service export-service template-service
@@ -97,12 +97,20 @@ db-diff: ## Сгенерировать SQL-миграцию из изменен�
 db-schema-check: ## Проверить консистентность db/schema/ и db/migrations/ через pgschema
 	@bash scripts/db-diff.sh check "$(SVC)"
 
+# Проверка отсутствия устаревшего домена в коде, тестах и конфигах
+check-domain: ## Проверить отсутствие старого домена в репозитории
+	@if git -C .. grep -nI -E '[b]ackend-server\.ru' -- ':!backend/migration/' ':!*.log'; then \
+		echo "❌ Найден устаревший домен! Используйте constants.DefaultPublicOrigin (https://avtoplaneta70.ru)." >&2; \
+		exit 1; \
+	fi
+	@echo "Legacy domain check passed."
+
 # Проверка актуальности и синхронизации документации (ADR, pkg/*, tools/*, зеркало frontend/src/docs)
 check-docs: ## Проверить актуальность документации и синхронизацию с frontend/src/docs
 	@bash ../scripts/check_docs.sh
 
-# Кастомный AST-анализатор (avtolint) + стандартный go vet + структура схем + документация
-vet: check-schema check-docs ## Прогнать go vet, avtolint, проверку схем и документации
+# Кастомный AST-анализатор (avtolint) + стандартный go vet + структура схем + домен + документация
+vet: check-schema check-domain check-docs ## Прогнать go vet, avtolint, проверку схем, домена и документации
 	@echo "Building avtolint AST analyzer..."
 	@mkdir -p bin
 	cd tools/avtolint && go test ./... && go build -o ../../bin/avtolint .

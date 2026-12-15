@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/xml"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -279,7 +280,7 @@ func TestGenerateXMLPriceListAllFieldsMapping(t *testing.T) {
 		Transmission:   "АКПП",
 	}
 
-	base := "https://backend-server.ru"
+	base := "https://avtoplaneta70.ru"
 	data, err := service.GenerateXMLPriceList([]domain.Part{part}, sellerINNs, base)
 	if err != nil {
 		t.Fatalf("GenerateXMLPriceList: %v", err)
@@ -316,11 +317,11 @@ func TestGenerateXMLPriceListAllFieldsMapping(t *testing.T) {
 	if len(o.Pictures) != 2 {
 		t.Fatalf("Pictures: ожидалось 2 фото, получено %d", len(o.Pictures))
 	}
-	if o.Pictures[0] != "https://backend-server.ru/uploads/parts/camry_light_1.jpg" {
-		t.Errorf("Pictures[0]: got %q, want https://backend-server.ru/uploads/parts/camry_light_1.jpg", o.Pictures[0])
+	if o.Pictures[0] != "https://avtoplaneta70.ru/uploads/parts/camry_light_1.jpg" {
+		t.Errorf("Pictures[0]: got %q, want https://avtoplaneta70.ru/uploads/parts/camry_light_1.jpg", o.Pictures[0])
 	}
-	if o.Pictures[1] != "https://backend-server.ru/uploads/parts/camry_light_2.jpg" {
-		t.Errorf("Pictures[1]: got %q, want https://backend-server.ru/uploads/parts/camry_light_2.jpg", o.Pictures[1])
+	if o.Pictures[1] != "https://avtoplaneta70.ru/uploads/parts/camry_light_2.jpg" {
+		t.Errorf("Pictures[1]: got %q, want https://avtoplaneta70.ru/uploads/parts/camry_light_2.jpg", o.Pictures[1])
 	}
 	if o.Store != "true" || o.Pickup != "true" || o.Delivery != "true" {
 		t.Errorf("Store/Pickup/Delivery flags: %v / %v / %v", o.Store, o.Pickup, o.Delivery)
@@ -383,7 +384,7 @@ func TestGenerateXMLPriceListStrictlyExcludesVINAndFrameNumber(t *testing.T) {
 		SupplierCode:   "WING-121",
 	}
 
-	data, err := service.GenerateXMLPriceList([]domain.Part{part}, nil, "https://backend-server.ru")
+	data, err := service.GenerateXMLPriceList([]domain.Part{part}, nil, "https://avtoplaneta70.ru")
 	if err != nil {
 		t.Fatalf("GenerateXMLPriceList failed: %v", err)
 	}
@@ -521,13 +522,15 @@ func TestGenerateSampleXMLFile(t *testing.T) {
 		t.Fatalf("Ошибка генерации XML: %v", err)
 	}
 
-	_ = os.MkdirAll("testdata", 0o755)
-	outPath := "testdata/sample_drom.xml"
+	outPath := filepath.Join(t.TempDir(), "sample_drom.xml")
 	if err := os.WriteFile(outPath, data, 0o644); err != nil {
 		t.Fatalf("Не удалось записать sample_drom.xml: %v", err)
 	}
 
 	offers := parse(t, data)
+	if offers.Catalog.Shop.URL != "https://avtoplaneta70.ru/" {
+		t.Fatalf("ожидался shop.url https://avtoplaneta70.ru/, получено %q", offers.Catalog.Shop.URL)
+	}
 	// Все 3 позиции (включая quantity = 0) должны попасть в XML
 	if len(offers.Offers) != 3 {
 		t.Fatalf("Ожидалось 3 позиции (quantity >= 0), получено %d", len(offers.Offers))
@@ -568,7 +571,7 @@ func TestGenerateXMLPriceListTiresAndWheels(t *testing.T) {
 		CenterHoleDiameter: "72",
 	}
 
-	data, err := service.GenerateXMLPriceList([]domain.Part{tirePart, wheelPart}, nil, "https://backend-server.ru")
+	data, err := service.GenerateXMLPriceList([]domain.Part{tirePart, wheelPart}, nil, "https://avtoplaneta70.ru")
 	if err != nil {
 		t.Fatalf("GenerateXMLPriceList failed: %v", err)
 	}

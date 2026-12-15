@@ -50,7 +50,7 @@ func TestSnapshotStore_UpsertAndWriteFullXML(t *testing.T) {
 		},
 	}
 	sellerINNs := map[int64]string{10: "7701123456"}
-	baseURL := "https://backend-server.ru"
+	baseURL := "https://avtoplaneta70.ru"
 
 	// 1. Первичная загрузка BulkLoad
 	if err := store.BulkLoad(parts, sellerINNs, baseURL, "v1"); err != nil {
@@ -82,6 +82,9 @@ func TestSnapshotStore_UpsertAndWriteFullXML(t *testing.T) {
 	var parsed domain.YMLCatalog
 	if err := xml.Unmarshal(xmlBytes, &parsed); err != nil {
 		t.Fatalf("ошибка разбора сгенерированного XML: %v", err)
+	}
+	if parsed.Shop.URL != "https://avtoplaneta70.ru/" {
+		t.Fatalf("ожидался shop.url https://avtoplaneta70.ru/, получено %q", parsed.Shop.URL)
 	}
 	if len(parsed.Shop.Offers) != 2 {
 		t.Fatalf("ожидалось 2 предложения в XML, получено %d", len(parsed.Shop.Offers))
@@ -180,7 +183,7 @@ func TestSnapshotStore_PersistenceAcrossReopen(t *testing.T) {
 		Condition: "Новый",
 		Photos:    []string{"/photo100.jpg"},
 	}
-	_ = store1.SaveOffer(part, "1234567890", "https://backend-server.ru")
+	_ = store1.SaveOffer(part, "1234567890", "https://avtoplaneta70.ru")
 	_ = store1.SetVersion("version-xyz")
 	_ = store1.Close()
 

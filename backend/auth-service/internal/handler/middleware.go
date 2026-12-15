@@ -44,8 +44,6 @@ func (h *Handler) CORSMiddleware() gin.HandlerFunc {
 				"http://192.168.51.2:5173",
 				"https://avtoplaneta70.ru",
 				"https://www.avtoplaneta70.ru",
-				"https://backend-server.ru",
-				"https://www.backend-server.ru",
 				"https://192.168.1.108",
 			}
 		}
