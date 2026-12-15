@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
 
+	"auth-service/db"
 	"auth-service/internal/domain"
 )
 
@@ -98,10 +99,10 @@ func (s *IntegrationTestSuite) SetupTest() {
 }
 
 func runMigrationsForTest(pool *pgxpool.Pool) error {
-	entries, _ := migrationsFS.ReadDir("migrations")
+	entries, _ := db.MigrationsFS.ReadDir("migrations")
 	for _, entry := range entries {
 		if len(entry.Name()) > 7 && entry.Name()[len(entry.Name())-7:] == ".up.sql" {
-			data, _ := migrationsFS.ReadFile("migrations/" + entry.Name())
+			data, _ := db.MigrationsFS.ReadFile("migrations/" + entry.Name())
 			_, err := pool.Exec(context.Background(), string(data))
 			if err != nil {
 				return err

@@ -121,7 +121,7 @@ Avtoplaneta - это комплексная система управления 
 ### Настройка локальных Git hooks
 ```bash
 cd backend
-make setup-hooks   # Подключает .githooks/pre-commit (proto/swagger, check-migrations, check-docs, go vet, avtolint, tsc)
+make setup-hooks   # Подключает .githooks/pre-commit (proto/swagger, check-schema, check-docs, go vet, avtolint, tsc)
 ```
 
 ### Запуск с Docker Compose
@@ -138,7 +138,7 @@ docker compose up -d --build
 cd backend
 make proto         # Генерация Go-кода и api.swagger.json (требуется buf)
 make deps          # Загрузка Go-зависимостей всех сервисов, pkg и tools
-make check         # Полная проверка: check-migrations + check-docs + go vet + avtolint + build-services + test (-race)
+make check         # Полная проверка: check-schema + check-docs + go vet + avtolint + build-services + test (-race)
 make start-dev     # Локальный запуск сервисов
 ```
 

@@ -168,7 +168,7 @@ Transport (handler, grpc) ──► Application (service) ──► Domain (doma
 
 1. **`internal/domain`:** чистые бизнес-сущности, инварианты и типизированные ошибки. Запрещён импорт `repository`, `service`, `handler`, `grpc`, `gin`, `pgx`, `redis` (контролируется `avtolint` `layerboundary`).
 2. **`internal/service`:** оркестрация сценариев, транзакции `pgx.Tx`, межсервисные gRPC-вызовы и запись Outbox-событий.
-3. **`internal/repository`:** типобезопасный SQL на базе `sqlc` + `pgx/v5` (и `squirrel` только для сложных каталожных фильтров / whitelist PATCH). Миграции дублируются синхронно в `db/migrations/` и `internal/repository/migrations/` (проверяется `make check-migrations`).
+3. **`internal/repository`:** типобезопасный SQL на базе `sqlc` + `pgx/v5` (и `squirrel` только для сложных каталожных фильтров / whitelist PATCH). Актуальная схема БД описана декларативно в `db/schema/` (для `sqlc` и `pgschema`), инкрементальные миграции генерируются через `make db-diff` в `db/migrations/` и встраиваются через единый `db/embed.go` (`check-schema`).
 4. **`internal/handler` и `internal/grpc`:** парсинг DTO, проверка прав (`pkg/authcontext`, `pkg/ginmw`), сериализация ответов без утечки внутренних ошибок БД клиентам.
 5. **Lease-based Transactional Outbox (`pkg/outbox`):** короткая транзакция захвата (`locked_until`, `status = 'processing'`) с пробуждением через PostgreSQL `LISTEN/NOTIFY` без удержания `pgx.Tx` поверх внешнего I/O.
 
@@ -271,7 +271,7 @@ erDiagram
 - **Трейсинг (`pkg/tracing` + Grafana Tempo 3.0):** экспорт по OTLP gRPC (`tempo:4317`) / HTTP (`:4318`) с инструментированием HTTP (`otelgin`), gRPC (`otelgrpc`), PostgreSQL (`otelpgx`) и Redis (`otelredis`).
 - **Метрики и алертинг (`pkg/metrics` + Prometheus `:9090` + Alertmanager `:9093`):** `/metrics` всех сервисов, счётчики Outbox (`avtoplaneta_outbox_*`), Node Exporter (`:9100`), cAdvisor (`:8080`), уведомления в Telegram/Email и готовый provisioning в Grafana (`:3000`).
 - **Инструменты проверки и восстановления:**
-  - `make check` — миграции (`check-migrations`), документация (`check-docs`), `go vet` + AST-линтер `avtolint`, сборка с `-tags="sonic avx"`, unit-тесты с `-race`.
+  - `make check` — структура схем (`check-schema`), документация (`check-docs`), `go vet` + AST-линтер `avtolint`, сборка с `-tags="sonic avx"`, unit-тесты с `-race`.
   - `make reconcile-dry-run` / `make reconcile-apply` — CLI [`backend/tools/reconcile`](tools/reconcile/main.go) для идемпотентной сверки завершённых заказов, остатков в `parts-db`, `processed_order_earnings` и зависших событий `outbox_events`.
 
 ---

@@ -136,6 +136,7 @@ const pkgRows = pkgNames.map((pkg) => {
 
 // Ключевые Go / SQL паттерны
 const sqlQueryFiles = [];
+const sqlSchemaFiles = [];
 const sqlMigrationFiles = [];
 for (const dir of goDirs) {
   walkFiles(
@@ -145,11 +146,17 @@ for (const dir of goDirs) {
   );
   walkFiles(
     dir,
+    (full, name) => name.endsWith('.sql') && full.includes(`${path.sep}db${path.sep}schema${path.sep}`),
+    sqlSchemaFiles
+  );
+  walkFiles(
+    dir,
     (full, name) =>
       name.endsWith('.up.sql') && full.includes(`${path.sep}db${path.sep}migrations${path.sep}`),
     sqlMigrationFiles
   );
 }
+const sqlDdlFiles = sqlSchemaFiles.length > 0 ? sqlSchemaFiles : sqlMigrationFiles;
 
 function findGoByContent(regex) {
   const matched = [];
@@ -225,19 +232,19 @@ const backendPatternRows = [
     '**Идемпотентность склада и выручки**',
     'Дедупликация по `operation_id` (`part_stock_operations`) и `order_id` (`processed_order_earnings`)',
     [
-      ...findSqlByContent(sqlMigrationFiles, /part_stock_operations|processed_order_earnings/),
+      ...findSqlByContent(sqlDdlFiles, /part_stock_operations|processed_order_earnings/),
       ...findSqlByContent(sqlQueryFiles, /part_stock_operations|processed_order_earnings/),
     ],
   ],
   [
     '**HOT Updates (`fillfactor = 85`)**',
     'Резерв страницы PostgreSQL для уменьшения Index Bloat',
-    findSqlByContent(sqlMigrationFiles, /fillfactor\s*=/i),
+    findSqlByContent(sqlDdlFiles, /fillfactor\s*=/i),
   ],
   [
     '**Триграммы (`gin_trgm_ops`) и BRIN**',
     'Индексация `ILIKE` поиска и временных рядов логов',
-    findSqlByContent(sqlMigrationFiles, /gin_trgm_ops|USING\s+BRIN/i),
+    findSqlByContent(sqlDdlFiles, /gin_trgm_ops|USING\s+BRIN/i),
   ],
 ];
 

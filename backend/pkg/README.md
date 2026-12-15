@@ -114,5 +114,5 @@ createdAt, id, err := cursor.DecodeTimeID(rawCursor)
 Для проверки пакетов и архитектурных инвариантов (`go vet` + `avtolint` + `check-docs`):
 ```bash
 cd backend
-make check     # Полная проверка: check-migrations + check-docs + go vet + avtolint + build-services + test (-race)
+make check     # Полная проверка: check-schema + check-docs + go vet + avtolint + build-services + test (-race)
 ```

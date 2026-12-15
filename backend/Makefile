@@ -3,7 +3,7 @@ export PATH := $(PATH):$(HOME)/go/bin:$(shell go env GOPATH 2>/dev/null)/bin
 .DEFAULT_GOAL := help
 .PHONY: help proto proto-lint proto-format proto-breaking proto-clean proto-deps proto-rebuild \
         build-all build-services build-binaries deps start-dev test test-integration \
-        lint vet check-migrations check-docs check vehicle-catalog setup-hooks new-service swagger-ui godoc \
+        lint vet check-schema db-diff db-schema-check check-docs check vehicle-catalog setup-hooks new-service swagger-ui godoc \
         reconcile-dry-run reconcile-apply drom-login
 
 GO_MODULES := pkg auth-service orders-service parts-service messaging-service export-service template-service
@@ -17,6 +17,9 @@ help: ## Показать интерактивную справку по все�
 	@echo "  make proto                  - Скомпилировать protobuf и обновить OpenAPI"
 	@echo "  make swagger-ui             - Запустить локальный Swagger UI на http://localhost:8088"
 	@echo "  make lint                   - Запустить go vet, avtolint (AST-инварианты) и golangci-lint"
+	@echo "  make check-schema           - Проверить структуру db/schema, db/embed.go и sqlc.yaml"
+	@echo "  make db-diff SVC=.. NAME=.. - Сгенерировать миграцию из изменений db/schema/"
+	@echo "  make db-schema-check        - Сверить db/schema/ и db/migrations/ через pgschema (Docker)"
 	@echo "  make check-docs             - Проверить актуальность документации, ADR и зеркала frontend/src/docs"
 	@echo "  make check                  - Полная проверка: lint + build-services + test"
 	@echo "  make test                   - Запустить юнит-тесты всех микросервисов (-race)"
@@ -84,22 +87,22 @@ proto-deps: ## Установить генераторы Protobuf, gRPC-Gateway,
 # Полная перегенерация
 proto-rebuild: proto-clean proto ## Полная перегенерация Protobuf с предварительной очисткой
 
-# Проверка синхронности db/migrations и internal/repository/migrations (Go embed rule)
-check-migrations: ## Проверить синхронзацию db/migrations и internal/repository/migrations
-	@for mod in $(GO_MODULES); do \
-		if [ -d "$$mod/db/migrations" ] && [ -d "$$mod/internal/repository/migrations" ]; then \
-			echo ">>> check-migrations: $$mod"; \
-			diff -ruN "$$mod/db/migrations" "$$mod/internal/repository/migrations" || exit 1; \
-		fi; \
-	done
-	@echo "All service migrations are synchronized!"
+# Проверка структуры db/schema, db/embed.go и sqlc.yaml (единый источник правды без дубля миграций)
+check-schema: ## Проверить структуру db/schema, db/embed.go и sqlc.yaml
+	@bash scripts/check-schema.sh
+
+db-diff: ## Сгенерировать SQL-миграцию из изменений db/schema/: make db-diff SVC=parts-service NAME=add_col
+	@bash scripts/db-diff.sh diff "$(SVC)" "$(NAME)"
+
+db-schema-check: ## Проверить консистентность db/schema/ и db/migrations/ через pgschema
+	@bash scripts/db-diff.sh check "$(SVC)"
 
 # Проверка актуальности и синхронизации документации (ADR, pkg/*, tools/*, зеркало frontend/src/docs)
 check-docs: ## Проверить актуальность документации и синхронизацию с frontend/src/docs
 	@bash ../scripts/check_docs.sh
 
-# Кастомный AST-анализатор (avtolint) + стандартный go vet + миграции + документация
-vet: check-migrations check-docs ## Прогнать go vet, avtolint, проверку миграций и документации
+# Кастомный AST-анализатор (avtolint) + стандартный go vet + структура схем + документация
+vet: check-schema check-docs ## Прогнать go vet, avtolint, проверку схем и документации
 	@echo "Building avtolint AST analyzer..."
 	@mkdir -p bin
 	cd tools/avtolint && go test ./... && go build -o ../../bin/avtolint .

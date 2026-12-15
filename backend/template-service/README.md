@@ -11,14 +11,15 @@ template-service/
 ├── Dockerfile                  # Оптимизированный мультистейдж Dockerfile с кешированием Go
 ├── sqlc.yaml                   # Конфигурация компилятора SQL -> Go
 ├── db/
-│   ├── migrations/             # DDL миграции (000001_*.up.sql / .down.sql) для sqlc
+│   ├── embed.go                # Единый //go:embed migrations/*.up.sql (MigrationsFS)
+│   ├── schema/                 # Декларативный Source of Truth (main.sql, tables/*.sql, functions/*.sql)
+│   ├── migrations/             # Сгенерированные инкрементальные SQL-миграции (make db-diff)
 │   ├── queries/                # Типизированные SQL-запросы (*.sql)
 │   └── sqlc/                   # Автогенерированный безопасный код sqlc
 ├── internal/
 │   ├── config/                 # Загрузка env-переменных и настройка Structured Logger
 │   ├── domain/                 # Чистые бизнес-модели, валидация и доменные ошибки
-│   ├── repository/             # Слой данных (PostgreSQL pgx/v5 + sqlc)
-│   │   └── migrations/         # Дубликат миграций для runtime //go:embed
+│   ├── repository/             # Слой данных (PostgreSQL pgx/v5 + sqlc, импортирует db.MigrationsFS)
 │   ├── service/                # Бизнес-логика и сценарии использования (Use Cases)
 │   ├── handler/                # HTTP-адаптеры (Gin, CORS, /health, Prometheus /metrics)
 │   └── grpc/                   # gRPC-сервер с Reflection и Health Check
@@ -29,9 +30,11 @@ template-service/
 
 ## Ключевые паттерны и стандарты
 
-1. **База данных и миграции (PostgreSQL + pgx/v5 + sqlc):**
+1. **База данных и декларативная схема (PostgreSQL + pgx/v5 + sqlc + pgschema):**
    - Никаких ORM. Запросы пишутся на чистом SQL в `db/queries/`.
-   - **Правило двойного размещения (Go embed trap):** Файлы миграций лежат в `db/migrations/` (для генератора `sqlc`) и в `internal/repository/migrations/` (для `//go:embed` в рантайме).
+   - **Единый Source of Truth:** актуальная структура таблиц, индексов, триггеров и параметров хранения (`WITH (fillfactor = 85)`) хранится в `db/schema/` (`tables/*.sql`), откуда `sqlc` генерирует Go-код (`schema: "db/schema/tables/"`).
+   - **Единый `//go:embed` в `db/embed.go`:** рантайм-раннер `postgres.RunMigrations` использует `db.MigrationsFS` без дублирования файлов в `internal/repository/migrations/`.
+   - **Генерация деплой-миграций:** после правки `db/schema/` выполните `cd backend && make db-diff SVC=<service> NAME=<name>`, проверьте `RENAME` / `fillfactor` / backfill и при необходимости прогоните `make db-schema-check`.
    - В рантайме миграции автоматически применяются и версионируются в таблице `schema_migrations`.
 
 2. **Параллелизм и Graceful Shutdown:**

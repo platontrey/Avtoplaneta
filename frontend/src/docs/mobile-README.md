@@ -154,6 +154,7 @@ stateDiagram-v2
 | `ApiEndpoints.dromAuthStatus` | `/api/messaging/drom/auth/status` | Статический |
 | `ApiEndpoints.dromAuthLogin` | `/api/messaging/drom/auth/login` | Статический |
 | `ApiEndpoints.dromAuthSession` | `/api/messaging/drom/auth/session` | Статический |
+| `ApiEndpoints.dromAuthLogout` | `/api/messaging/drom/auth/logout` | Статический |
 
 ## 7. Справочник команд для разработчика
 

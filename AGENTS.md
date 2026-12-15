@@ -43,11 +43,14 @@
 
 Изоляция: **Database-per-Service** (`AUTH_DATABASE_URL`, `PARTS_DATABASE_URL`, `ORDERS_DATABASE_URL`, `MESSAGING_DATABASE_URL` с fallback на `DATABASE_URL`). Прямой доступ к чужим БД запрещен.
 
-### 3.1. Миграции и правило двойного размещения (Go embed trap)
-- Именование: `0000XX_name.up.sql` и `0000XX_name.down.sql` (6 цифр, идемпотентность `IF NOT EXISTS`).
-- **Правило размещения:** Директива `//go:embed` в Go не поднимается в родительские каталоги (`../`). Новая миграция создается **ОДНОВРЕМЕННО** в двух директориях с идентичным содержимым:
-  1. `backend/<service>/db/migrations/` (для `sqlc.yaml`).
-  2. `backend/<service>/internal/repository/migrations/` (для рантайм-раннера `schema_migrations`).
+### 3.1. Декларативная схема (Source of Truth) и миграции
+- **Source of Truth — `backend/<service>/db/schema/`:** актуальная структура таблиц (`tables/*.sql`), функций/триггеров (`functions/*.sql`), последовательностей (`sequences/*.sql`) и корневой точки входа `main.sql` хранится декларативно. `sqlc.yaml` читает `schema: "db/schema/tables/"`.
+- **Единый `//go:embed` (`db/embed.go`):** каждый сервис с БД экспортирует `db.MigrationsFS` (`//go:embed migrations/*.up.sql`) из пакета `db`. Дублировать миграции в `internal/repository/migrations/` **запрещено** (проверяется `make check-schema`).
+- **Инкрементальные миграции для деплоя (`db/migrations/`):** после изменения `db/schema/` генерировать файл `0000XX_name.up.sql` через `cd backend && make db-diff SVC=<service> NAME=<name>` (на базе `pgschema`) и проверять в сгенерированном SQL:
+  1. `RENAME COLUMN/TABLE` (diff-инструмент по умолчанию может сгенерировать `DROP` + `ADD`).
+  2. Параметры хранения `WITH (fillfactor = 85, autovacuum_*)` — `pgschema` их не диффает, поэтому при изменении их добавляют в `db/migrations/` явно.
+  3. Data-backfill'ы (`UPDATE` до `NOT NULL` / `UNIQUE`) и транзакционность (`postgres.RunMigrations` выполняет миграцию внутри `pgx.Tx`, поэтому `CONCURRENTLY` в автомиграциях запрещён).
+- Именование: `0000XX_name.up.sql` и `0000XX_name.down.sql` (6 цифр, идемпотентность `IF NOT EXISTS` / `IF EXISTS`). Проверка консистентности: `make db-schema-check`.
 
 ### 3.2. Архитектура SQL слоя и sqlc
 - Запрещен монолитный `queries.sql`. Файлы декомпозируются по субдоменам в `db/queries/`: `<entity>_crud.sql`, `<entity>_stock.sql`, `<entity>_batches.sql`, `<entity>_stats.sql`, `outbox.sql`.
@@ -226,7 +229,7 @@
        - Сформулированы развилки (gRPC vs Streams; DDL; ES)? Задан ли вопрос пользователю?
        - Проверен ли затрагиваемый код на соответствие стандартам? Сообщено ли пользователю о найденных антипаттернах (сырой SQL, дублирование, засорение домена)?
 [ ] 2. БАЗА ДАННЫХ И МИГРАЦИИ:
-       - Миграции созданы одновременно в db/migrations/ И internal/repository/migrations/?
+       - Обновлена декларативная схема db/schema/ и сгенерирована миграция make db-diff (проверен RENAME, fillfactor/autovacuum, backfill)?
        - Выравнивание полей в DDL по правилу «8 -> 4 -> 2 -> 1 -> Varlena» (Zero-Padding)?
        - Добавлен WITH (fillfactor = 85) для часто обновляемых таблиц (HOT updates)?
        - Исключены неограниченные SELECT без LIMIT; добавлена keyset-пагинация?
@@ -249,7 +252,7 @@
        - Выполнена синхронизация зеркала: cd frontend && npm run sync:docs?
        - При правке AGENTS.md синхронизирована копия в .agents/AGENTS.md?
 [ ] 6. СБОРКА И ТЕСТИРОВАНИЕ (QUALITY GATE):
-       - make vet (check-migrations + check-docs + go vet + avtolint) проходит без ошибок?
+       - make vet (check-schema + check-docs + go vet + avtolint) проходит без ошибок?
        - make build-services (-tags="sonic avx") и make test (-race, включая goleak) проходят?
 [ ] 7. ЛОКАЛЬНЫЙ КОММИТ:
        - git add и git commit с осмысленным Conventional Commit сообщением.

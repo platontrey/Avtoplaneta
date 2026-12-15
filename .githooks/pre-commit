@@ -48,9 +48,9 @@ fi
 # 2. Go AST-линтер (avtolint), стандартный go vet и сборка затронутых модулей
 STAGED_GO_FILES=$(echo "$STAGED_FILES" | grep -E '^backend/.*(\.go|\.sql)$' || true)
 if [ -n "$STAGED_GO_FILES" ]; then
-    echo "🔍 [pre-commit] Проверка затронутых Go-модулей (check-migrations + go vet + avtolint + build)..."
+    echo "🔍 [pre-commit] Проверка затронутых Go-модулей (check-schema + go vet + avtolint + build)..."
     cd "$REPO_ROOT/backend"
-    make check-migrations
+    make check-schema
     mkdir -p bin
     (cd tools/avtolint && go build -o ../../bin/avtolint .)
 

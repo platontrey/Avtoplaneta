@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"embed"
 	"fmt"
 	"log/slog"
 	"os"
@@ -10,15 +9,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"auth-service/db"
 	"auth-service/internal/config"
 	"auth-service/internal/domain"
 	"auth-service/internal/security"
 	"avtoplaneta/pkg/logger"
 	"avtoplaneta/pkg/postgres"
 )
-
-//go:embed migrations/*.up.sql
-var migrationsFS embed.FS
 
 // InitDB инициализирует пул соединений с базой данных и накатывает миграции через pkg/postgres
 func InitDB(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, error) {
@@ -38,7 +35,7 @@ func InitDB(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("не удалось подключиться к базе данных auth: %w", err)
 	}
 
-	if err := postgres.RunMigrations(initCtx, pool, migrationsFS, "migrations"); err != nil {
+	if err := postgres.RunMigrations(initCtx, pool, db.MigrationsFS, "migrations"); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("ошибка выполнения миграций auth: %w", err)
 	}

@@ -2,18 +2,15 @@ package repository
 
 import (
 	"context"
-	"embed"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"avtoplaneta/pkg/postgres"
+	"messaging-service/db"
 	"messaging-service/internal/config"
 )
-
-//go:embed migrations/*.up.sql
-var migrationsFS embed.FS
 
 // InitDB подключается к PostgreSQL и применяет встроенные миграции
 func InitDB(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, error) {
@@ -33,7 +30,7 @@ func InitDB(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("connect messaging db: %w", err)
 	}
 
-	if err := postgres.RunMigrations(dbCtx, pool, migrationsFS, "migrations"); err != nil {
+	if err := postgres.RunMigrations(dbCtx, pool, db.MigrationsFS, "migrations"); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("run messaging migrations: %w", err)
 	}
