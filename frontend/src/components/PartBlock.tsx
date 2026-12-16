@@ -947,6 +947,22 @@ function PartBlock({
                                                     { code: 'location', label: 'Местоположение', value: part.location },
                                                     { code: 'address', label: 'Адрес склада', value: part.address },
                                                     { code: 'salesman', label: 'Продавец', value: part.salesman },
+                                                    {
+                                                        code: 'created_at',
+                                                        label: 'Дата создания',
+                                                        value: (() => {
+                                                            if (!part.created_at) return null;
+                                                            const dt = new Date(part.created_at);
+                                                            if (Number.isNaN(dt.getTime())) return null;
+                                                            return dt.toLocaleString('ru-RU', {
+                                                                day: '2-digit',
+                                                                month: '2-digit',
+                                                                year: 'numeric',
+                                                                hour: '2-digit',
+                                                                minute: '2-digit',
+                                                            });
+                                                        })(),
+                                                    },
                                                 ];
 
                                                 return allSpecs

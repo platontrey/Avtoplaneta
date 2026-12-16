@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/api/api_endpoints.dart';
@@ -530,6 +531,13 @@ class _PartDetailScreenState extends ConsumerState<PartDetailScreen> {
                   if (part.location.isNotEmpty) _row(part, 'Место', part.location, code: 'location'),
                   if (part.address.isNotEmpty) _row(part, 'Адрес склада', part.address, code: 'address'),
                   if (part.salesman != null) _row(part, 'Продавец', part.salesman!, code: 'salesman'),
+                  if (part.createdAt != null)
+                    _row(
+                      part,
+                      'Дата создания',
+                      DateFormat('dd.MM.yyyy HH:mm').format(part.createdAt!.toLocal()),
+                      code: 'created_at',
+                    ),
                 ]),
                 if (part.description != null && part.description!.isNotEmpty)
                   _section('Описание', [
